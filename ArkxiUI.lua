@@ -8,7 +8,7 @@
     ArkxiUI v1.0.0  |  Monochrome AMOLED Glass  |  Apple G² Squircles
     ArkxiAcrylic • Solar Icons (linear, 7,330) • Koi-A Crest Brand Kit
 
-    Arkxi-Hub: https://github.com/OwingOP/assets
+    Arkxi-Hub: https://github.com/OwingOP/ArkxiUI
     Discord:   https://discord.gg/sMCHwCjEnp
 
     MIT License — Base engine derived from Footagesus/WindUI v1.6.66
@@ -259,7 +259,7 @@ local HttpService = cloneref(game:GetService("HttpService"))
 local RunService = cloneref(game:GetService("RunService"))
 
 local PACK_URLS = {
-	solar     = "https://raw.githubusercontent.com/OwingOP/assets/main/icons/Icons.lua",
+	solar     = "https://raw.githubusercontent.com/OwingOP/ArkxiUI/main/icons/Icons.lua",
 	lucide    = "https://raw.githubusercontent.com/Footagesus/Icons/refs/heads/main/lucide/dist/Icons.lua",
 	craft     = "https://raw.githubusercontent.com/Footagesus/Icons/refs/heads/main/craft/dist/Icons.lua",
 	geist     = "https://raw.githubusercontent.com/Footagesus/Icons/refs/heads/main/geist/dist/Icons.lua",
@@ -854,7 +854,7 @@ local DynamicShapeModule = __arkxi_mods.load("src/modules/DynamicShape.lua")
 
 local RenderStepped = RunService.Heartbeat
 
-local IconsURL = "https://raw.githubusercontent.com/OwingOP/assets/main/icons/Icons.lua"
+local IconsURL = "https://raw.githubusercontent.com/OwingOP/ArkxiUI/main/icons/Icons.lua"
 
 local Icons = __arkxi_mods.load("src/Icons/Main-v2.lua")
 
@@ -2748,7 +2748,7 @@ return [[
   "name": "arkxiui",
   "version": "1.0.0",
   "main": "./ArkxiUI.lua",
-  "repository": "https://github.com/OwingOP/assets",
+  "repository": "https://github.com/OwingOP/ArkxiUI",
   "discord": "https://discord.gg/sMCHwCjEnp",
   "author": "Arkxi-Hub (based on WindUI v1.6.66 by Footagesus, MIT)",
   "description": "ArkxiUI \u2014 Monochrome AMOLED Glass Roblox UI Library (Apple G\u00b2 Squircles, ArkxiAcrylic, Solar Icons, Koi-A Crest)",
@@ -15819,7 +15819,7 @@ return function(ArkxiUI)
 	ArkxiUI.Version       = "1.0.0-Arkxi"
 	ArkxiUI.AssetsVersion = "v6"
 	ArkxiUI.IconStyle     = "linear"
-	ArkxiUI.SolarIconsUrl = "https://raw.githubusercontent.com/OwingOP/assets/main/icons/Icons.lua"
+	ArkxiUI.SolarIconsUrl = "https://raw.githubusercontent.com/OwingOP/ArkxiUI/main/icons/Icons.lua"
 	ArkxiUI.DiscordInvite = "https://discord.gg/sMCHwCjEnp"
 
 	ArkxiUI.Radii = {
@@ -15847,7 +15847,7 @@ return function(ArkxiUI)
 		["Squircle-BL-BR"] = { Image = "rbxassetid://83676684425544", Rect = Rect.new(512, 0, 512, 0),     Radius = 310, AutoChange = false },
 	}
 
-	local _BrandBase = "https://raw.githubusercontent.com/OwingOP/assets/main/brand/"
+	local _BrandBase = "https://raw.githubusercontent.com/OwingOP/ArkxiUI/main/brand/"
 	ArkxiUI.Assets = {
 		Wordmark     = _BrandBase .. "arkxi_wordmark_white.png",
 		WordmarkDark = _BrandBase .. "arkxi_wordmark_dark.png",
@@ -15859,7 +15859,7 @@ return function(ArkxiUI)
 		UiBg         = _BrandBase .. "arkxi_ui_bg.png",
 	}
 
-	local _FontBase = "https://raw.githubusercontent.com/OwingOP/assets/main/fonts/"
+	local _FontBase = "https://raw.githubusercontent.com/OwingOP/ArkxiUI/main/fonts/"
 	ArkxiUI.Fonts = {
 		["arkxi-sans"] = {
 			{ name = "Regular",  weight = 400, file = "arkxi-sans-Regular.ttf" },

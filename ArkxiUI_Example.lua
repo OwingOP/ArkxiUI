@@ -2,15 +2,15 @@
     ArkxiUI v1.0.0 — Full Component Showcase
     Monochrome AMOLED Glass • Apple G² Squircles • ArkxiAcrylic • Solar Icons • Koi-A Crest
 
-    Direct GitHub loadstring (upload ArkxiUI_GitHub_Upload.zip contents to OwingOP/assets main).
+    Direct GitHub loadstring: https://github.com/OwingOP/ArkxiUI
 ]]
 
-local ARKXI_UI_URL = "https://raw.githubusercontent.com/OwingOP/assets/main/ArkxiUI.lua"
+local ARKXI_UI_URL = "https://raw.githubusercontent.com/OwingOP/ArkxiUI/main/ArkxiUI.lua"
 
 local rawSource = game:HttpGet(ARKXI_UI_URL)
 assert(
     type(rawSource) == "string" and (rawSource:find("ArkxiUI v1.0.0", 1, true) or rawSource:find("Footagesus/WindUI", 1, true)),
-    "[ArkxiUI_Example] Old build detected on GitHub — upload the new ArkxiUI.lua from ArkxiUI_GitHub_Upload.zip to OwingOP/assets/main/ first."
+    "[ArkxiUI_Example] Old build detected on GitHub — upload the latest ArkxiUI.lua to OwingOP/ArkxiUI (main) first."
 )
 local chunk, compileErr = loadstring(rawSource)
 assert(chunk, "[ArkxiUI_Example] Failed to compile ArkxiUI.lua: " .. tostring(compileErr))
