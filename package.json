@@ -1,0 +1,13 @@
+{
+  "name": "arkxiui",
+  "version": "1.0.0",
+  "main": "./ArkxiUI.lua",
+  "repository": "https://github.com/OwingOP/assets",
+  "discord": "https://discord.gg/sMCHwCjEnp",
+  "author": "Arkxi-Hub (based on WindUI v1.6.66 by Footagesus, MIT)",
+  "description": "ArkxiUI \u2014 Monochrome AMOLED Glass Roblox UI Library (Apple G\u00b2 Squircles, ArkxiAcrylic, Solar Icons, Koi-A Crest)",
+  "license": "MIT",
+  "scripts": {
+    "build": "python3 build/bundle.py"
+  }
+}
