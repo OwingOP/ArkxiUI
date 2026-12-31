@@ -75,9 +75,32 @@ local SOLAR_ALIASES = {
 	palette   = { solar = "palette",             lucide = "palette" },
 	layers    = { solar = "layers",              lucide = "layers" },
 	refresh   = { solar = "refresh",             lucide = "refresh-cw" },
-	heart     = { solar = "heart",               lucide = "heart" },
-	swords    = { lucide = "swords" },
-	minus     = { lucide = "minus" },
+	heart                = { solar = "heart",                lucide = "heart" },
+	swords               = { solar = "shield",               lucide = "swords" },
+	minus                = { solar = "minus-circle",         lucide = "minus" },
+	expand               = { solar = "full-screen",          lucide = "expand" },
+	["chevron-down"]     = { solar = "alt-arrow-down",       lucide = "chevron-down" },
+	["chevron-left"]     = { solar = "alt-arrow-left",       lucide = "chevron-left" },
+	["chevron-right"]    = { solar = "alt-arrow-right",      lucide = "chevron-right" },
+	["chevron-up"]       = { solar = "alt-arrow-up",         lucide = "chevron-up" },
+	["chevrons-up-down"] = { solar = "sort-vertical",        lucide = "chevrons-up-down" },
+	["eye-off"]          = { solar = "eye-closed",           lucide = "eye-off" },
+	["trash-2"]          = { solar = "trash-bin-trash",      lucide = "trash-2" },
+	["triangle-alert"]   = { solar = "danger-triangle",      lucide = "triangle-alert" },
+	["chart-bar"]        = { solar = "chart-2",              lucide = "chart-bar" },
+	["columns-2"]        = { solar = "sidebar-minimalistic", lucide = "columns-2" },
+	["rows-2"]           = { solar = "hamburger-menu",       lucide = "rows-2" },
+	image                = { solar = "gallery-minimalistic", lucide = "image" },
+	["layout-grid"]      = { solar = "widget-2",             lucide = "layout-grid" },
+	["move-vertical"]    = { solar = "transfer-vertical",    lucide = "move-vertical" },
+	["sliders-horizontal"]   = { solar = "tuning-3",         lucide = "sliders-horizontal" },
+	["square-mouse-pointer"] = { solar = "cursor-square",    lucide = "square-mouse-pointer" },
+	["table-of-contents"]    = { solar = "list",             lucide = "table-of-contents" },
+	["text-cursor-input"]    = { solar = "text-field",       lucide = "text-cursor-input" },
+	["toggle-right"]         = { solar = "slider-horizontal",lucide = "toggle-right" },
+	type                 = { solar = "text-square",          lucide = "type" },
+	frown                = { solar = "sad-circle",           lucide = "frown" },
+	panda                = { solar = "shield",               lucide = "shield" },
 }
 
 local function httpGet(url)
@@ -392,7 +415,7 @@ function IconModule.Icon(Icon, Type, DefaultFormat)
 
 	local direct = lookupRawPack(targetType, iconName, DefaultFormat)
 	if direct then return direct end
-	if not iconType and targetType ~= "solar" then
+	if targetType ~= "solar" then
 		local sHit = lookupSolar(iconName, styleOverride, DefaultFormat)
 		if sHit then return sHit end
 	end

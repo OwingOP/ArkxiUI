@@ -333,37 +333,9 @@ return function(ArkxiUI)
 		if shape.AutoChange ~= false and string.find(kind, "Squircle", 1, true) then
 			local suffix = string.find(kind, "Glass", 1, true) and "Glass"
 				or (string.find(kind, "Outline", 1, true) and "Outline" or "")
-			local sizeConn, destroyConn
-			local function syncShape()
-				if not inst or not inst.Parent then return end
-				local scale = math.max((_Creator and _Creator.UIScale) or ArkxiUI.UIScale or 1, 0.05)
-				local w, h = inst.AbsoluteSize.X / scale, inst.AbsoluteSize.Y / scale
-				if w <= 0 or h <= 0 then return end
-				local mn = math.min(w, h)
-				local rUse = math.min(radius, mn / 2)
-				local pick = "Squircle" .. suffix
-				if (rUse / mn) >= (310 / 1024) then
-					if w > h * 1.12 then
-						pick = "SquircleH" .. suffix
-					elseif h > w * 1.12 then
-						pick = "SquircleV" .. suffix
-					end
-				end
-				local sp = DynamicShapeModule.Shapes[pick] or shape
-				inst.Image = sp.Image
-				inst.SliceCenter = sp.Rect
-				inst.SliceScale = math.max(rUse / sp.Radius, 0.0001)
+			if type(DynamicShapeModule.RegisterAutoShape) == "function" then
+				DynamicShapeModule.RegisterAutoShape(inst, radius, suffix, nil, kind)
 			end
-			pcall(function()
-				sizeConn = _trackConn(inst:GetPropertyChangedSignal("AbsoluteSize"):Connect(syncShape))
-				if inst.Destroying then
-					destroyConn = _trackConn(inst.Destroying:Connect(function()
-						_disconnectConn(sizeConn)
-						_disconnectConn(destroyConn)
-						sizeConn, destroyConn = nil, nil
-					end))
-				end
-			end)
 		end
 		if parent then inst.Parent = parent end
 		return inst
@@ -417,10 +389,10 @@ return function(ArkxiUI)
 
 	-- 6. Material Profiles, Accessibility State & Honest Blur Engine
 	ArkxiUI.MaterialProfileOrder = {
+		"Solid Surface",
 		"Clear Glass",
 		"Frosted Glass",
 		"Dark Glass",
-		"Solid Surface",
 		"Performance Mode",
 	}
 
@@ -507,7 +479,7 @@ return function(ArkxiUI)
 		},
 	}
 
-	ArkxiUI.MaterialProfileName = "Frosted Glass"
+	ArkxiUI.MaterialProfileName = "Solid Surface"
 	ArkxiUI.PreferredTransparency = 1
 	ArkxiUI.ReducedMotion = false
 	ArkxiUI.HighContrast = false
@@ -661,6 +633,47 @@ return function(ArkxiUI)
 		end
 	end
 
+	local function _computeAcrylicViewportRect(targetFrame, cam)
+		local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+		local pos = (targetFrame and targetFrame.AbsolutePosition) or Vector2.new(0, 0)
+		local sz = (targetFrame and targetFrame.AbsoluteSize) or Vector2.new(0, 0)
+		local sg = nil
+		if targetFrame and type(targetFrame.FindFirstAncestorOfClass) == "function" then
+			local okSg, found = pcall(function() return targetFrame:FindFirstAncestorOfClass("ScreenGui") end)
+			if okSg then sg = found end
+		end
+		local sgAbs = Vector2.new(0, 0)
+		local ignoreInset = true
+		if sg then
+			pcall(function()
+				if sg.AbsolutePosition then sgAbs = sg.AbsolutePosition end
+				ignoreInset = (sg.IgnoreGuiInset == true)
+			end)
+		end
+		-- Universal viewport alignment:
+		-- IgnoreGuiInset=true on Delta/CoreGui often reports sg.AbsolutePosition = (0, -topInset),
+		-- shifting targetFrame.AbsolutePosition up by ~36-58px; subtracting sgAbs restores exact viewport coords.
+		local vpOffset = Vector2.new(0, 0)
+		if ignoreInset then
+			vpOffset = Vector2.new(-sgAbs.X, -sgAbs.Y)
+		else
+			local topLeft = Vector2.new(0, 0)
+			if _GuiSvc and type(_GuiSvc.GetGuiInset) == "function" then
+				local okI, tl = pcall(function() return _GuiSvc:GetGuiInset() end)
+				if okI and tl then topLeft = tl end
+			end
+			vpOffset = topLeft
+		end
+		local inset = math.max(10, math.clamp(vp.Y / 2560 * 48 + 8, 8, 56) * 0.35)
+		if sz.X <= inset * 2 or sz.Y <= inset * 2 then inset = 0 end
+		local tlX = math.clamp(pos.X + vpOffset.X + inset, 0, vp.X)
+		local tlY = math.clamp(pos.Y + vpOffset.Y + inset, 0, vp.Y)
+		local brX = math.clamp(pos.X + vpOffset.X + sz.X - inset, 0, vp.X)
+		local brY = math.clamp(pos.Y + vpOffset.Y + sz.Y - inset, 0, vp.Y)
+		return tlX, tlY, brX, brY, sgAbs.X, sgAbs.Y
+	end
+	ArkxiUI._computeAcrylicViewportRect = _computeAcrylicViewportRect
+
 	-- 3D Scene Focus Blur controller (DepthOfFieldEffect — NOT native backdrop blur)
 	-- Only creates Camera GlassBody Part & connects PreRender while actively enabled!
 	local function _createAcrylicController(targetFrame, opts)
@@ -668,7 +681,7 @@ return function(ArkxiUI)
 		local ctrl = {
 			_enabled    = (opts.Enabled == true),
 			_blurSize   = math.clamp(tonumber(opts.BlurSize) or 0.85, 0, 1),
-			_glassAlpha = math.clamp(tonumber(opts.GlassAlpha) or 0.22, 0, 0.65),
+			_glassAlpha = math.clamp(tonumber(opts.GlassAlpha) or 0, 0, 0.65),
 			_visible    = true,
 			_active     = false,
 			_destroyed  = false,
@@ -724,7 +737,7 @@ return function(ArkxiUI)
 		end
 
 		local lastCF, lastVpX, lastVpY, lastFov = nil, -1, -1, -1
-		local lastPX, lastPY, lastSX, lastSY = -1, -1, -1, -1
+		local lastPX, lastPY, lastSX, lastSY, lastSgX, lastSgY = -1, -1, -1, -1, -1, -1
 
 		local function isVis()
 			if ctrl._destroyed or not ctrl._enabled or not ctrl._visible then return false end
@@ -745,19 +758,21 @@ return function(ArkxiUI)
 			if not cam then return end
 			local cf, vp, fov = cam.CFrame, cam.ViewportSize, cam.FieldOfView
 			local pos, sz = targetFrame.AbsolutePosition, targetFrame.AbsoluteSize
+			local tlX, tlY, brX, brY, sgX, sgY = _computeAcrylicViewportRect(targetFrame, cam)
 			if not force and cf == lastCF and vp.X == lastVpX and vp.Y == lastVpY and fov == lastFov
-				and pos.X == lastPX and pos.Y == lastPY and sz.X == lastSX and sz.Y == lastSY then
+				and pos.X == lastPX and pos.Y == lastPY and sz.X == lastSX and sz.Y == lastSY
+				and sgX == lastSgX and sgY == lastSgY then
 				return
 			end
 			lastCF, lastVpX, lastVpY, lastFov = cf, vp.X, vp.Y, fov
-			lastPX, lastPY, lastSX, lastSY = pos.X, pos.Y, sz.X, sz.Y
+			lastPX, lastPY, lastSX, lastSY, lastSgX, lastSgY = pos.X, pos.Y, sz.X, sz.Y, sgX, sgY
 
-			local inset = math.max(10, math.clamp(vp.Y / 2560 * 48 + 8, 8, 56) * 0.35)
+			if brX <= tlX + 2 or brY <= tlY + 2 then return end
 			local dist = 0.25
 			local okR, tl, tr, br = pcall(function()
-				local r1 = cam:ViewportPointToRay(pos.X + inset, pos.Y + inset)
-				local r2 = cam:ViewportPointToRay(pos.X + sz.X - inset, pos.Y + inset)
-				local r3 = cam:ViewportPointToRay(pos.X + sz.X - inset, pos.Y + sz.Y - inset)
+				local r1 = cam:ViewportPointToRay(tlX, tlY)
+				local r2 = cam:ViewportPointToRay(brX, tlY)
+				local r3 = cam:ViewportPointToRay(brX, brY)
 				return r1.Origin + r1.Direction * dist, r2.Origin + r2.Direction * dist, r3.Origin + r3.Direction * dist
 			end)
 			if okR and tl and tr and br then
@@ -795,7 +810,7 @@ return function(ArkxiUI)
 			ctrl._active = active
 			if active then
 				if ensureGlassPart() and ctrl._part then
-					pcall(function() ctrl._part.Transparency = 0.992 end)
+					pcall(function() ctrl._part.Transparency = 0.995 end)
 				end
 				startFrameLoop()
 				lastCF = nil
@@ -879,7 +894,7 @@ return function(ArkxiUI)
 	local _materialTargets = {}
 
 	local function _applyMaterialVisuals()
-		local profile = ArkxiUI.MaterialProfiles[ArkxiUI.MaterialProfileName] or ArkxiUI.MaterialProfiles["Frosted Glass"]
+		local profile = ArkxiUI.MaterialProfiles[ArkxiUI.MaterialProfileName] or ArkxiUI.MaterialProfiles["Solid Surface"]
 		local pref = math.clamp(ArkxiUI.PreferredTransparency or 1, 0, 1)
 		local shellAlpha = profile.ShellTransparency * pref
 		if ArkxiUI.HighContrast then
@@ -887,6 +902,10 @@ return function(ArkxiUI)
 		end
 
 		ArkxiUI.TransparencyValue = shellAlpha
+		ArkxiUI.Transparent = (shellAlpha > 0)
+		if ArkxiUI.Window then
+			ArkxiUI.Window.Transparent = (shellAlpha > 0)
+		end
 
 		if ArkxiUI.AcrylicEngine then
 			ArkxiUI.AcrylicEngine:SetGlassAlpha(shellAlpha)
@@ -1065,7 +1084,7 @@ return function(ArkxiUI)
 	end
 	function ArkxiUI.SetGlassAlpha(selfOrVal, maybeVal)
 		local val = (selfOrVal == ArkxiUI) and maybeVal or selfOrVal
-		local clamped = math.clamp(tonumber(val) or 0.22, 0, 0.65)
+		local clamped = math.clamp(tonumber(val) or 0, 0, 0.65)
 		ArkxiUI.TransparencyValue = clamped
 		if ArkxiUI.AcrylicEngine then ArkxiUI.AcrylicEngine:SetGlassAlpha(clamped) end
 	end
@@ -1112,14 +1131,14 @@ return function(ArkxiUI)
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			Position = UDim2.new(0.5, 0, 0.5, 0),
 			Size = UDim2.fromOffset(360, 128),
-			ImageColor3 = _themeColor("WindowBackground", "#0E0E10"),
-			ImageTransparency = 0.08,
+			ImageColor3 = _themeColor("WindowBackground", "#0C0C0E"),
+			ImageTransparency = 0,
 		})
 		state.Frame = card
 
 		local border = ArkxiUI.Squircle(card, DynamicShapeModule.Radii.Window, "SquircleOutline", {
 			Name = "Border", Size = UDim2.fromScale(1, 1),
-			ImageColor3 = _themeColor("Outline", "#2C2C30"), ImageTransparency = 0.15, ZIndex = 3,
+			ImageColor3 = _themeColor("Outline", "#2E2E33"), ImageTransparency = 0, ZIndex = 3,
 		})
 
 		local bgAsset = ArkxiUI.GetAsset("UiBg")
@@ -1352,14 +1371,14 @@ return function(ArkxiUI)
 				Name = "ArkxiChangelogCard",
 				Size = UDim2.new(1, 0, 0, 0),
 				AutomaticSize = Enum.AutomaticSize.Y,
-				ImageColor3 = _themeColor("ElementBackground", "#161618"),
-				ImageTransparency = 0.06,
+				ImageColor3 = _themeColor("ElementBackground", "#141417"),
+				ImageTransparency = 0,
 				LayoutOrder = opts.LayoutOrder or -10,
 			})
 			local border = ArkxiUI.Squircle(card, DynamicShapeModule.Radii.Card, "SquircleOutline", {
 				Size = UDim2.fromScale(1, 1),
-				ImageColor3 = _themeColor("Outline", "#2C2C30"),
-				ImageTransparency = 0.2,
+				ImageColor3 = _themeColor("Outline", "#2E2E33"),
+				ImageTransparency = 0,
 				ZIndex = 2,
 			})
 
@@ -1499,14 +1518,14 @@ return function(ArkxiUI)
 				Name = "ArkxiCommunityCard",
 				Size = UDim2.new(1, 0, 0, 0),
 				AutomaticSize = Enum.AutomaticSize.Y,
-				ImageColor3 = _themeColor("ElementBackground", "#161618"),
-				ImageTransparency = 0.06,
+				ImageColor3 = _themeColor("ElementBackground", "#141417"),
+				ImageTransparency = 0,
 				LayoutOrder = opts.LayoutOrder or -20,
 			})
 			local border = ArkxiUI.Squircle(card, DynamicShapeModule.Radii.Card, "SquircleOutline", {
 				Size = UDim2.fromScale(1, 1),
-				ImageColor3 = _themeColor("Outline", "#2C2C30"),
-				ImageTransparency = 0.2,
+				ImageColor3 = _themeColor("Outline", "#2E2E33"),
+				ImageTransparency = 0,
 				ZIndex = 2,
 			})
 
@@ -1692,13 +1711,15 @@ return function(ArkxiUI)
 		if rawOpts.Radius == nil then rawOpts.Radius = DynamicShapeModule.Radii.Window end
 		if rawOpts.ElementsRadius == nil then rawOpts.ElementsRadius = DynamicShapeModule.Radii.Card end
 		if rawOpts.NewElements == nil then rawOpts.NewElements = true end
-		if rawOpts.Transparent == nil then rawOpts.Transparent = true end
 		if rawOpts.Folder == nil then rawOpts.Folder = "ArkxiUI" end
 
-		local wantProfile = rawOpts.MaterialProfile or ArkxiUI.MaterialProfileName or "Frosted Glass"
-		if not ArkxiUI.MaterialProfiles[wantProfile] then wantProfile = "Frosted Glass" end
+		local wantProfile = rawOpts.MaterialProfile or ArkxiUI.MaterialProfileName or "Solid Surface"
+		if not ArkxiUI.MaterialProfiles[wantProfile] then wantProfile = "Solid Surface" end
 		ArkxiUI.MaterialProfileName = wantProfile
 		local activeProf = ArkxiUI.MaterialProfiles[wantProfile]
+		if rawOpts.Transparent == nil then
+			rawOpts.Transparent = (not activeProf.ForceBlurOff)
+		end
 
 		if rawOpts.Icon == "crest" then
 			rawOpts.Icon = ArkxiUI.GetAsset("Icon") or "solar:layers"
@@ -1710,11 +1731,12 @@ return function(ArkxiUI)
 			rawOpts.OpenButton = obCopy
 		end
 
-		-- Honest blur default: OFF unless caller explicitly opts in with Acrylic = true
-		local wantAcrylic = (rawOpts.Acrylic == true)
-		_userWantsSceneBlur = wantAcrylic
-		local wantBlurSize = tonumber(rawOpts.BlurSize) or activeProf.BlurSize or 0.85
-		local wantGlassAlpha = tonumber(rawOpts.GlassAlpha) or activeProf.ShellTransparency or 0.22
+		-- Honest blur default: OFF unless caller explicitly opts in with Acrylic = true and profile allows it
+		local wantAcrylic = (rawOpts.Acrylic == true) and not activeProf.ForceBlurOff
+		_userWantsSceneBlur = (rawOpts.Acrylic == true)
+		local wantBlurSize = tonumber(rawOpts.BlurSize) or activeProf.BlurSize or 0
+		local wantGlassAlpha = tonumber(rawOpts.GlassAlpha)
+		if wantGlassAlpha == nil then wantGlassAlpha = activeProf.ShellTransparency end
 		ArkxiUI.TransparencyValue = wantGlassAlpha
 
 		if type(rawOpts.IconStyle) == "string" then ArkxiUI:SetIconStyle(rawOpts.IconStyle) end
@@ -1752,7 +1774,8 @@ return function(ArkxiUI)
 					local nA = Instance.new("ImageLabel")
 					nA.Name = "ArkxiNoiseLayerA"
 					nA.Image = "rbxassetid://9968344105"
-					nA.ImageTransparency = math.min(0.99, activeProf.NoiseTransparency + 0.04)
+					nA.Visible = activeProf.UseNoise == true
+					nA.ImageTransparency = activeProf.UseNoise and math.min(0.99, activeProf.NoiseTransparency + 0.04) or 1
 					nA.ScaleType = Enum.ScaleType.Tile
 					nA.TileSize = UDim2.new(0, 128, 0, 128)
 					nA.Size = UDim2.fromScale(1, 1)
@@ -1769,7 +1792,8 @@ return function(ArkxiUI)
 					local nB = Instance.new("ImageLabel")
 					nB.Name = "ArkxiNoiseLayerB"
 					nB.Image = "rbxassetid://9968344227"
-					nB.ImageTransparency = activeProf.NoiseTransparency
+					nB.Visible = activeProf.UseNoise == true
+					nB.ImageTransparency = activeProf.UseNoise and activeProf.NoiseTransparency or 1
 					nB.ScaleType = Enum.ScaleType.Tile
 					nB.TileSize = UDim2.new(0, 128, 0, 128)
 					nB.Size = UDim2.fromScale(1, 1)
@@ -1790,13 +1814,15 @@ return function(ArkxiUI)
 					local rim = ArkxiUI.Squircle(mainFrame, rawOpts.Radius, "SquircleOutline", {
 						Name = "ArkxiGlassRim",
 						Size = UDim2.fromScale(1, 1),
-						ImageColor3 = _themeColor("Text", "#F5F5F7"),
-						ImageTransparency = 0,
+						ImageColor3 = (activeProf.RimColorMode == "Outline") and _themeColor("Outline", "#2E2E33")
+							or (activeProf.RimColorMode == "Flat" and Color3.fromHex("#242427") or _themeColor("Text", "#F5F5F7")),
+						ImageTransparency = activeProf.UseGradient and 0 or activeProf.RimTransparencyTop,
 						ZIndex = 120,
 						Active = false,
 					})
 					local g = Instance.new("UIGradient")
 					g.Name = "RimGradient"
+					g.Enabled = activeProf.UseGradient == true
 					g.Rotation = 115
 					g.Transparency = NumberSequence.new({
 						NumberSequenceKeypoint.new(0, activeProf.RimTransparencyTop),
@@ -1817,7 +1843,7 @@ return function(ArkxiUI)
 				GlassAlpha = wantGlassAlpha,
 				OnAlpha = function(alpha, blurOn)
 					pcall(function()
-						if rawOpts.Transparent and mainFrame and mainFrame.Parent then
+						if mainFrame and mainFrame.Parent then
 							local bg = mainFrame:FindFirstChild("Background")
 							if bg and bg:IsA("ImageLabel") then
 								bg.ImageTransparency = alpha

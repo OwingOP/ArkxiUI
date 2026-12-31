@@ -7,12 +7,50 @@ local CreateDropdown = require("../components/ui/Dropdown").New
 local Element = {
 	UICorner = 10,
 	UIPadding = 12,
-	MenuCorner = 14,
+	MenuCorner = 12,
 	MenuPadding = 6,
 	TabPadding = 10,
 	SearchBarHeight = 44,
 	TabIcon = 18,
 }
+
+local function CreateVectorChevron(parent, rightOffset)
+	local holder = New("Frame", {
+		Name = "DropdownChevron",
+		Size = UDim2.new(0, 14, 0, 14),
+		Position = UDim2.new(1, rightOffset, 0.5, 0),
+		AnchorPoint = Vector2.new(1, 0.5),
+		BackgroundTransparency = 1,
+		ZIndex = 5,
+		Parent = parent,
+	}, {
+		New("Frame", {
+			Size = UDim2.new(0, 6, 0, 1.5),
+			Position = UDim2.new(0.5, -2, 0.5, 1),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Rotation = 45,
+			BorderSizePixel = 0,
+			ThemeTag = {
+				BackgroundColor3 = "Icon",
+			},
+			BackgroundColor3 = Color3.fromHex("#A1A1AA"),
+			ZIndex = 5,
+		}),
+		New("Frame", {
+			Size = UDim2.new(0, 6, 0, 1.5),
+			Position = UDim2.new(0.5, 2, 0.5, 1),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Rotation = -45,
+			BorderSizePixel = 0,
+			ThemeTag = {
+				BackgroundColor3 = "Icon",
+			},
+			BackgroundColor3 = Color3.fromHex("#A1A1AA"),
+			ZIndex = 5,
+		}),
+	})
+	return holder
+end
 
 function Element:New(Config)
 	local Dropdown = {
@@ -60,9 +98,9 @@ function Element:New(Config)
 		Dropdown.UIElements.Dropdown =
 			CreateLabel("", nil, Dropdown.DropdownFrame.UIElements.Main, nil, Config.Window.NewElements and 10 or 8)
 
-		Dropdown.UIElements.Dropdown.Frame.Frame.TextLabel.TextTruncate = "AtEnd"
-		Dropdown.UIElements.Dropdown.Frame.Frame.TextLabel.Size =
-			UDim2.new(1, Dropdown.UIElements.Dropdown.Frame.Frame.TextLabel.Size.X.Offset - 30, 0, 0)
+		local labelText = Dropdown.UIElements.Dropdown.Frame.Frame.TextLabel
+		labelText.TextTruncate = "AtEnd"
+		labelText.Size = UDim2.new(1, -24, 1, 0)
 
 		Dropdown.UIElements.Dropdown.Size = UDim2.new(0, Dropdown.Width, 0, 44)
 		Dropdown.UIElements.Dropdown.Position = UDim2.new(1, 0, 0.5, 0)
@@ -77,21 +115,31 @@ function Element:New(Config)
 	Dropdown.Open = Dropdown.DropdownMenu.Open
 	Dropdown.Close = Dropdown.DropdownMenu.Close
 
-	local DropdownIconData = Creator.Icon("chevrons-up-down")
-	New("ImageLabel", {
-		Image = DropdownIconData and DropdownIconData[1] or "",
-		ImageRectOffset = (DropdownIconData and DropdownIconData[2] and DropdownIconData[2].ImageRectPosition) or Vector2.new(0, 0),
-		ImageRectSize = (DropdownIconData and DropdownIconData[2] and DropdownIconData[2].ImageRectSize) or Vector2.new(0, 0),
-		Size = UDim2.new(0, 16, 0, 16),
-		Position = UDim2.new(1, Dropdown.UIElements.Dropdown and -12 or 0, 0.5, 0),
-		ThemeTag = {
-			ImageColor3 = "Icon",
-		},
-		AnchorPoint = Vector2.new(1, 0.5),
-		BackgroundTransparency = 1,
-		Parent = Dropdown.UIElements.Dropdown and Dropdown.UIElements.Dropdown.Frame
-			or Dropdown.DropdownFrame.UIElements.Main,
-	})
+	local chevronParent = Dropdown.UIElements.Dropdown and Dropdown.UIElements.Dropdown.Frame
+		or Dropdown.DropdownFrame.UIElements.Main
+	local chevronOffset = Dropdown.UIElements.Dropdown and -12 or 0
+
+	local DropdownIconData = Creator.Icon("alt-arrow-down-linear")
+	if DropdownIconData and DropdownIconData[1] and DropdownIconData[1] ~= "" then
+		New("ImageLabel", {
+			Name = "DropdownChevron",
+			Image = DropdownIconData[1],
+			ImageRectOffset = (DropdownIconData[2] and DropdownIconData[2].ImageRectPosition) or Vector2.new(0, 0),
+			ImageRectSize = (DropdownIconData[2] and DropdownIconData[2].ImageRectSize) or Vector2.new(0, 0),
+			Size = UDim2.new(0, 16, 0, 16),
+			Position = UDim2.new(1, chevronOffset, 0.5, 0),
+			ThemeTag = {
+				ImageColor3 = "Icon",
+			},
+			ImageColor3 = Color3.fromHex("#A1A1AA"),
+			AnchorPoint = Vector2.new(1, 0.5),
+			BackgroundTransparency = 1,
+			ZIndex = 5,
+			Parent = chevronParent,
+		})
+	else
+		CreateVectorChevron(chevronParent, chevronOffset)
+	end
 
 	function Dropdown:Lock()
 		Dropdown.Locked = true

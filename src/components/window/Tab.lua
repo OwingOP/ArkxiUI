@@ -250,6 +250,7 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 			Position = UDim2.new(0, 0, 1, 0),
 			AutomaticCanvasSize = "Y",
 			ScrollingDirection = "Y",
+			ClipsDescendants = true,
 		}, {
 			New("UIPadding", {
 				PaddingTop = UDim.new(0, not Window.HidePanelBackground and 16 or 10),
@@ -584,6 +585,10 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 			end)
 		end)
 
+		if not TabModule.SelectedTab and not Tab.Locked then
+			TabModule:SelectTab(TabIndex)
+		end
+
 		return Tab
 	end
 
@@ -646,19 +651,21 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 		end
 		targetTab.Selected = true
 
-		task.spawn(function()
-			for _, ContainerObject in next, TabModule.Containers do
-				ContainerObject.AnchorPoint = Vector2.new(0, 0.03)
-				ContainerObject.Visible = false
-			end
-			local activeContainer = TabModule.Containers[TabIndex]
-			if activeContainer then
-				activeContainer.Visible = true
+		for _, ContainerObject in next, TabModule.Containers do
+			ContainerObject.AnchorPoint = Vector2.new(0, 0.03)
+			ContainerObject.Visible = false
+		end
+		local activeContainer = TabModule.Containers[TabIndex]
+		if activeContainer then
+			activeContainer.Visible = true
+			if dur <= 0 then
+				activeContainer.AnchorPoint = Vector2.new(0, 0)
+			else
 				Creator.Tween(activeContainer, dur, {
 					AnchorPoint = Vector2.new(0, 0),
 				}, Enum.EasingStyle.Quart, Enum.EasingDirection.Out):Play()
 			end
-		end)
+		end
 
 		if TabModule.OnChangeFunc then
 			TabModule.OnChangeFunc(TabIndex)

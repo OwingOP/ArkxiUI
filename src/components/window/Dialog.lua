@@ -96,7 +96,7 @@ function DialogModule.Create(Key, Type, Window, ArkxiUI, Parent)
 
 	Dialog.UIElements.MainContainer = Creator.NewRoundFrame(Dialog.UICorner, "Squircle", {
 		Visible = false,
-		ImageTransparency = Key and 0.12 or 1,
+		ImageTransparency = Key and 0 or 1,
 		Parent = Parent or Dialog.UIElements.FullScreen,
 		Position = UDim2.new(0.5, 0, 0.5, 0),
 		AnchorPoint = Vector2.new(0.5, 0.5),
@@ -110,7 +110,7 @@ function DialogModule.Create(Key, Type, Window, ArkxiUI, Parent)
 		DialogScale,
 		Creator.NewRoundFrame(Dialog.UICorner, "SquircleOutline", {
 			Size = UDim2.new(1, 0, 1, 0),
-			ImageTransparency = 0.84,
+			ImageTransparency = 0.15,
 			Active = false,
 			ThemeTag = {
 				ImageColor3 = "Outline",
@@ -158,7 +158,7 @@ function DialogModule.Create(Key, Type, Window, ArkxiUI, Parent)
 			end
 			local targetAlpha = Creator.GetThemeProperty(Type .. "BackgroundTransparency", Creator.Theme)
 			if typeof(targetAlpha) ~= "number" then
-				targetAlpha = 0.04
+				targetAlpha = 0
 			end
 			Tween(Dialog.UIElements.MainContainer, openDur, { ImageTransparency = targetAlpha }):Play()
 			Tween(DialogScale, openDur, { Scale = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()

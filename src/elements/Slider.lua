@@ -145,23 +145,26 @@ function Element:New(Config)
 	local ThumbRestH = Config.Window.NewElements and (Slider.ThumbSize + 4) or (Slider.ThumbSize + 2)
 
 	Slider.UIElements.SliderIcon = Creator.NewRoundFrame(99, "Squircle", {
-		ImageTransparency = 0.88,
-		Size = UDim2.new(1, not Slider.IsTextbox and -TotalSliderWidth or (-Slider.TextBoxWidth - 8), 0, 4),
+		ImageTransparency = 0,
+		ImageColor3 = (Creator.GetThemeProperty and Creator.GetThemeProperty("SliderTrack", Creator.Theme)) or Color3.fromHex("#323238"),
+		Size = UDim2.new(1, not Slider.IsTextbox and -TotalSliderWidth or (-Slider.TextBoxWidth - 8), 0, 5),
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.new(0.5, 0, 0.5, 0),
 		Name = "Frame",
 		ThemeTag = {
-			ImageColor3 = "Text",
+			ImageColor3 = "SliderTrack",
 		},
+		ZIndex = 2,
 	}, {
 		TouchHitbox,
 		Creator.NewRoundFrame(99, "Squircle", {
 			Name = "Frame",
 			Size = UDim2.new(delta, 0, 1, 0),
-			ImageTransparency = 0.05,
+			ImageTransparency = 0,
 			ThemeTag = {
 				ImageColor3 = "Slider",
 			},
+			ZIndex = 3,
 		}, {
 			Creator.NewRoundFrame(99, "Squircle", {
 				Size = UDim2.new(0, ThumbRestW, 0, ThumbRestH),
@@ -171,12 +174,14 @@ function Element:New(Config)
 					ImageColor3 = "SliderThumb",
 				},
 				Name = "Thumb",
+				ZIndex = 4,
 			}, {
 				Creator.NewRoundFrame(999, "SquircleOutline", {
 					Size = UDim2.new(1, 0, 1, 0),
 					ImageColor3 = Color3.new(1, 1, 1),
 					Name = "Highlight",
-					ImageTransparency = 0.65,
+					ImageTransparency = 0.72,
+					ZIndex = 5,
 				}),
 			}),
 		}),
@@ -189,12 +194,13 @@ function Element:New(Config)
 		ThemeTag = {
 			TextColor3 = "Text",
 		},
-		TextTransparency = 0.25,
+		TextTransparency = 0.1,
 		TextSize = 13.5,
 		FontFace = Font.new(Creator.Font, Enum.FontWeight.Medium),
 		BackgroundTransparency = 1,
 		LayoutOrder = -1,
 		Visible = Slider.IsTextbox,
+		ZIndex = 3,
 	})
 
 	Slider.UIElements.SliderContainer = New("Frame", {

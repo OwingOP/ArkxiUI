@@ -51,7 +51,7 @@ function Element:New(Config)
 				Config.ArkxiUI:Notify({
 					Title = "Error",
 					Content = "The " .. NewTitle .. " is not copied. Error: " .. tostring(result),
-					Icon = "x",
+					Icon = "close-circle-linear",
 					Duration = 5,
 				})
 			end

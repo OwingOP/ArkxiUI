@@ -25,10 +25,10 @@ function Button.New(Title, Icon, Callback, Variant, Parent, Dialog, FullRounded,
 			local fg = Creator.GetTextColorForHSB and Creator.GetTextColorForHSB(bg) or Color3.fromHex("#0A0A0B")
 			return bg, fg, 0, Color3.fromHex("#FFFFFF"), 0.82
 		elseif Variant == "Secondary" then
-			local bg = GetThemeColor("Button", "#26262A")
+			local bg = GetThemeColor("Control", "#222226")
 			local fg = GetThemeColor("Text", "#F5F5F7")
-			local border = GetThemeColor("Outline", "#2C2C30")
-			return bg, fg, 0.06, border, 0.15
+			local border = GetThemeColor("InputOutline", "#36363D")
+			return bg, fg, 0, border, 0.08
 		else
 			local bg = GetThemeColor("Button", "#26262A")
 			local fg = GetThemeColor("Text", "#F5F5F7")

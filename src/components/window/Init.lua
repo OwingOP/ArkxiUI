@@ -340,6 +340,7 @@ return function(Config)
 		Position = UDim2.new(1, 0, 1, 0),
 		AnchorPoint = Vector2.new(1, 1),
 		BackgroundTransparency = 1,
+		ClipsDescendants = true,
 	}, {
 		Creator.NewRoundFrame(Window.UICorner - (Window.UIPadding / 2), "Squircle", {
 			Size = UDim2.new(1, 0, 1, 0),
@@ -980,61 +981,128 @@ return function(Config)
 		end)
 	end
 
+	local function buildTopbarFallbackGlyph(iconName, color3, isMac)
+		local sz = isMac and 7 or 12
+		if iconName == "minus" then
+			return New("Frame", {
+				Size = UDim2.new(0, sz, 0, isMac and 1.5 or 2),
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.new(0.5, 0, 0.5, 0),
+				BorderSizePixel = 0,
+				BackgroundColor3 = color3,
+				ThemeTag = not isMac and { BackgroundColor3 = "WindowTopbarButtonIcon" } or nil,
+				Name = "FallbackGlyph",
+			}, {
+				New("UICorner", { CornerRadius = UDim.new(1, 0) }),
+			})
+		elseif iconName == "x" then
+			local g = New("Frame", {
+				Size = UDim2.new(0, sz, 0, sz),
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.new(0.5, 0, 0.5, 0),
+				BackgroundTransparency = 1,
+				Name = "FallbackGlyph",
+			}, {
+				New("Frame", {
+					Size = UDim2.new(0, sz + 1, 0, isMac and 1.5 or 1.8),
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Position = UDim2.new(0.5, 0, 0.5, 0),
+					Rotation = 45,
+					BorderSizePixel = 0,
+					BackgroundColor3 = color3,
+					ThemeTag = not isMac and { BackgroundColor3 = "WindowTopbarButtonIcon" } or nil,
+				}, { New("UICorner", { CornerRadius = UDim.new(1, 0) }) }),
+				New("Frame", {
+					Size = UDim2.new(0, sz + 1, 0, isMac and 1.5 or 1.8),
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Position = UDim2.new(0.5, 0, 0.5, 0),
+					Rotation = -45,
+					BorderSizePixel = 0,
+					BackgroundColor3 = color3,
+					ThemeTag = not isMac and { BackgroundColor3 = "WindowTopbarButtonIcon" } or nil,
+				}, { New("UICorner", { CornerRadius = UDim.new(1, 0) }) }),
+			})
+			return g
+		elseif iconName == "maximize" or iconName == "minimize" then
+			local sq = isMac and 6 or 10
+			return New("Frame", {
+				Size = UDim2.new(0, sq, 0, sq),
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.new(0.5, 0, 0.5, 0),
+				BackgroundTransparency = 1,
+				Name = "FallbackGlyph",
+			}, {
+				New("UICorner", { CornerRadius = UDim.new(0, 2) }),
+				New("UIStroke", {
+					Thickness = isMac and 1.2 or 1.6,
+					Color = color3,
+					ThemeTag = not isMac and { Color = "WindowTopbarButtonIcon" } or nil,
+				}),
+			})
+		end
+		return nil
+	end
+
 	function Window:CreateTopbarButton(Name, Icon, Callback, LayoutOrder, IconThemed, Color, IconSize)
+		local isDefault = Window.Topbar.ButtonsType == "Default"
 		local IconFrame = Creator.Image(
 			Icon,
 			Icon,
 			0,
 			Window.Folder,
 			"WindowTopbarIcon",
-			Window.Topbar.ButtonsType == "Default" and true or false,
+			isDefault and true or false,
 			IconThemed,
 			"WindowTopbarButtonIcon"
 		)
-		IconFrame.Size = Window.Topbar.ButtonsType == "Default"
+		IconFrame.Size = isDefault
 				and UDim2.new(0, IconSize or Window.TopBarButtonIconSize, 0, IconSize or Window.TopBarButtonIconSize)
 			or UDim2.new(0, 0, 0, 0)
 		IconFrame.AnchorPoint = Vector2.new(0.5, 0.5)
 		IconFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
-		IconFrame.ImageLabel.ImageTransparency = Window.Topbar.ButtonsType == "Default" and 0 or 1
-
-		if Window.Topbar.ButtonsType ~= "Default" then
-			IconFrame.ImageLabel.ImageColor3 = Creator.GetTextColorForHSB(Color)
+		if IconFrame:FindFirstChild("ImageLabel") then
+			IconFrame.ImageLabel.ImageTransparency = isDefault and 0 or 1
+			if not isDefault then
+				IconFrame.ImageLabel.ImageColor3 = Creator.GetTextColorForHSB(Color or Color3.fromHex("#A1A1AA"))
+			end
 		end
 
+		local imgLbl = IconFrame:FindFirstChild("ImageLabel")
+		local needsFallback = (not imgLbl) or (imgLbl.Image == nil) or (imgLbl.Image == "")
+		local fallbackGlyph = nil
+		if needsFallback then
+			fallbackGlyph = buildTopbarFallbackGlyph(
+				Icon,
+				isDefault and Color3.fromHex("#F5F5F7") or Creator.GetTextColorForHSB(Color or Color3.fromHex("#A1A1AA")),
+				not isDefault
+			)
+			if fallbackGlyph then
+				fallbackGlyph.ZIndex = 10000
+				IconFrame.Visible = false
+			end
+		end
+
+		local visualSize = isDefault and math.min(math.max(Window.Topbar.Height - 16, 32), 38) or 14
+		local hitSize = isDefault and 44 or 24
+
 		local Button = Creator.NewRoundFrame(
-			Window.Topbar.ButtonsType == "Default" and Window.UICorner - (Window.UIPadding / 2) or 999,
+			isDefault and math.max(8, Window.UICorner - (Window.UIPadding / 2) - 4) or 999,
 			"Squircle",
 			{
-				Size = Window.Topbar.ButtonsType == "Default"
-						and UDim2.new(0, Window.Topbar.Height - 16, 0, Window.Topbar.Height - 16)
-					or UDim2.new(0, 14, 0, 14),
+				Size = UDim2.new(0, visualSize, 0, visualSize),
 				LayoutOrder = LayoutOrder or 999,
-				--Parent = Window.Topbar.ButtonsType == "Default" and Window.UIElements.Main.Main.Topbar.Right or nil,
-				--Active = true,
 				ZIndex = 9999,
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				Position = UDim2.new(0.5, 0, 0.5, 0),
-				ImageColor3 = Window.Topbar.ButtonsType ~= "Default" and (Color or Color3.fromHex("#A1A1AA")) or nil,
-				ThemeTag = Window.Topbar.ButtonsType == "Default" and {
+				ImageColor3 = not isDefault and (Color or Color3.fromHex("#A1A1AA")) or nil,
+				ThemeTag = isDefault and {
 					ImageColor3 = "Text",
 				} or nil,
-				ImageTransparency = Window.Topbar.ButtonsType == "Default" and 1 or 0, -- .93
+				ImageTransparency = isDefault and 1 or 0,
 			},
 			{
-				--[[Creator.NewRoundFrame(
-					Window.Topbar.ButtonsType == "Default" and Window.UICorner - (Window.UIPadding / 2) or 999,
-					"Glass-1",
-					{
-						Size = UDim2.new(1, 0, 1, 0),
-						ThemeTag = {
-							ImageColor3 = "Outline",
-						},
-						ImageTransparency = Window.Topbar.ButtonsType == "Default" and 1 or 0.5, -- .75
-						Name = "Outline",
-					}
-				),]]
 				IconFrame,
+				fallbackGlyph,
 				New("UIScale", {
 					Scale = 1,
 				}),
@@ -1042,42 +1110,47 @@ return function(Config)
 			true
 		)
 
+		local HitProxy = isDefault and New("TextButton", {
+			Size = UDim2.new(0, hitSize, 0, hitSize),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0.5, 0),
+			BackgroundTransparency = 1,
+			Text = "",
+			ZIndex = 10000,
+			AutoButtonColor = false,
+		}) or nil
+
 		local ButtonContainer = New("Frame", {
-			Size = Window.Topbar.ButtonsType ~= "Default" and UDim2.new(0, 24, 0, 24)
-				or UDim2.new(0, Window.Topbar.Height - 16, 0, Window.Topbar.Height - 16),
+			Size = UDim2.new(0, isDefault and 38 or 24, 0, isDefault and 38 or 24),
 			BackgroundTransparency = 1,
 			Parent = Window.UIElements.Main.Main.Topbar.Right,
 			LayoutOrder = LayoutOrder or 999,
 		}, {
 			Button,
+			HitProxy,
 		})
-
-		-- shhh
 
 		Window.TopBarButtons[100 - LayoutOrder] = {
 			Name = Name,
 			Object = ButtonContainer,
 		}
 
-		Creator.AddSignal(Button.MouseButton1Click, function()
+		local clickTarget = HitProxy or Button
+		Creator.AddSignal(clickTarget.MouseButton1Click, function()
 			if Callback then
 				Callback()
 			end
 		end)
-		Creator.AddSignal(Button.MouseEnter, function()
-			if Window.Topbar.ButtonsType == "Default" then
-				Tween(Button, 0.15, { ImageTransparency = 0.93 }):Play()
-				--Tween(Button.Outline, 0.15, { ImageTransparency = 0.75 }):Play()
-				--Tween(IconFrame.ImageLabel, .15, {ImageTransparency = 0}):Play()
+		Creator.AddSignal(clickTarget.MouseEnter, function()
+			if isDefault then
+				Tween(Button, 0.14, { ImageTransparency = 0.90 }):Play()
 			else
-				--Tween(Button, .1, {Size = UDim2.new(0,14+8,0,14+8)}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-				Tween(
-					IconFrame.ImageLabel,
-					0.1,
-					{ ImageTransparency = 0 },
-					Enum.EasingStyle.Quint,
-					Enum.EasingDirection.Out
-				):Play()
+				if fallbackGlyph then
+					fallbackGlyph.Visible = true
+				end
+				if imgLbl then
+					Tween(imgLbl, 0.1, { ImageTransparency = 0 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+				end
 				Tween(IconFrame, 0.1, {
 					Size = UDim2.new(
 						0,
@@ -1089,24 +1162,17 @@ return function(Config)
 			end
 		end)
 
-		Creator.AddSignal(Button.MouseButton1Down, function()
-			Tween(Button.UIScale, 0.2, { Scale = 0.9 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		Creator.AddSignal(clickTarget.MouseButton1Down, function()
+			Tween(Button.UIScale, 0.16, { Scale = 0.9 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 		end)
 
-		Creator.AddSignal(Button.MouseLeave, function()
-			if Window.Topbar.ButtonsType == "Default" then
+		Creator.AddSignal(clickTarget.MouseLeave, function()
+			if isDefault then
 				Tween(Button, 0.1, { ImageTransparency = 1 }):Play()
-				--Tween(Button.Outline, 0.1, { ImageTransparency = 1 }):Play()
-				--Tween(IconFrame.ImageLabel, .1, {ImageTransparency = .2}):Play()
 			else
-				--Tween(Button, .1, {Size = UDim2.new(0,14,0,14)}, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut):Play()
-				Tween(
-					IconFrame.ImageLabel,
-					0.1,
-					{ ImageTransparency = 1 },
-					Enum.EasingStyle.Quint,
-					Enum.EasingDirection.Out
-				):Play()
+				if imgLbl then
+					Tween(imgLbl, 0.1, { ImageTransparency = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+				end
 				Tween(
 					IconFrame,
 					0.1,
@@ -1117,8 +1183,8 @@ return function(Config)
 			end
 		end)
 
-		Creator.AddSignal(Button.InputEnded, function()
-			Tween(Button.UIScale, 0.2, { Scale = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut):Play()
+		Creator.AddSignal(clickTarget.InputEnded, function()
+			Tween(Button.UIScale, 0.16, { Scale = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut):Play()
 		end)
 
 		return Button
@@ -2303,7 +2369,7 @@ return function(Config)
 	end)
 
 	if not Window.HideSearchBar then
-		local SearchLabel = CreateLabel("Search (Ctrl+K)", "search", Window.UIElements.SideBarContainer, true)
+		local SearchLabel = CreateLabel("Search...", "search", Window.UIElements.SideBarContainer, true)
 		SearchLabel.Size = UDim2.new(1, -Window.UIPadding, 0, 44)
 		SearchLabel.Position = UDim2.new(0, Window.UIPadding / 2, 0, 2)
 

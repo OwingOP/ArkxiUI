@@ -120,7 +120,7 @@ function OpenButton.New(Window)
 		AutomaticSize = "X",
 		Parent = Container,
 		Active = false,
-		BackgroundTransparency = 0.12,
+		BackgroundTransparency = 0,
 		ZIndex = 99,
 		ThemeTag = {
 			BackgroundColor3 = "WindowBackground",
@@ -131,19 +131,10 @@ function OpenButton.New(Window)
 		New("UIStroke", {
 			Thickness = 1,
 			ApplyStrokeMode = "Border",
-			Transparency = 0.72,
+			Transparency = 0,
 			ThemeTag = {
 				Color = "Outline",
 			},
-		}, {
-			New("UIGradient", {
-				Rotation = 135,
-				Transparency = NumberSequence.new({
-					NumberSequenceKeypoint.new(0, 0.15),
-					NumberSequenceKeypoint.new(0.5, 0.65),
-					NumberSequenceKeypoint.new(1, 0.25),
-				}),
-			}),
 		}),
 		Drag,
 		Divider,
@@ -296,7 +287,7 @@ function OpenButton.New(Window)
 		Button.UICorner.CornerRadius = UDim.new(1, 0)
 		PillButton.UICorner.CornerRadius = UDim.new(1, 0)
 		Button.UIStroke.Thickness = 1
-		Button.UIStroke.Transparency = 0.72
+		Button.UIStroke.Transparency = 0
 		return OpenButtonMain
 	end
 

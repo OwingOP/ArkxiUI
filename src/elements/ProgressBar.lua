@@ -130,10 +130,10 @@ function Element:New(Config)
 		Name = "Bar",
 		Size = UDim2.new(1, ProgressBar.ShowValue and -(ProgressBar.ValueWidth + 8) or 0, 0, 6),
 		ClipsDescendants = true,
-		ImageTransparency = 0.9,
+		ImageColor3 = (Creator.GetThemeProperty and Creator.GetThemeProperty("SliderTrack", Creator.Theme)) or Color3.fromHex("#323238"),
+		ImageTransparency = 0,
 		ThemeTag = {
-			ImageColor3 = "ProgressBarTrack",
-			ImageTransparency = "ProgressBarTrackTransparency",
+			ImageColor3 = "SliderTrack",
 		},
 	}, {
 		ProgressBar.UIElements.Fill,

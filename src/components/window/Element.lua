@@ -426,7 +426,7 @@ return function(Config)
 		ThemeTag = {
 			ImageColor3 = "Outline",
 		},
-		ImageTransparency = 0.86,
+		ImageTransparency = 0.15,
 		Active = false,
 		ZIndex = 2,
 	}, nil, nil, true)

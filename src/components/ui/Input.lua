@@ -4,12 +4,20 @@ local Creator = require("../../modules/Creator")
 local New = Creator.New
 local Tween = Creator.Tween
 
+local function GetThemeColor(key, fallbackHex)
+	local val = Creator.GetThemeProperty and Creator.GetThemeProperty(key, Creator.Theme)
+	if typeof(val) == "Color3" then
+		return val
+	end
+	return Color3.fromHex(fallbackHex)
+end
+
 function Input.New(Placeholder, Icon, Parent, Type, Callback, OnChange, Radius, ClearTextOnFocus, RemoveGlass)
 	Type = Type or "Input"
 	local CornerRadius = Radius or 10
 	local IconInputFrame
 	local IconData = (Icon and Icon ~= "") and Creator.Icon(Icon) or nil
-	if IconData then
+	if IconData and IconData[1] and IconData[1] ~= "" then
 		IconInputFrame = New("ImageLabel", {
 			Image = IconData[1],
 			ImageRectSize = (IconData[2] and IconData[2].ImageRectSize) or Vector2.new(0, 0),
@@ -19,6 +27,8 @@ function Input.New(Placeholder, Icon, Parent, Type, Callback, OnChange, Radius, 
 			ThemeTag = {
 				ImageColor3 = "Icon",
 			},
+			ImageColor3 = GetThemeColor("Icon", "#A1A1AA"),
+			ZIndex = 3,
 		})
 	end
 
@@ -41,6 +51,9 @@ function Input.New(Placeholder, Icon, Parent, Type, Callback, OnChange, Radius, 
 			PlaceholderColor3 = "Placeholder",
 			TextColor3 = "Text",
 		},
+		PlaceholderColor3 = GetThemeColor("Placeholder", "#8A8A93"),
+		TextColor3 = GetThemeColor("Text", "#F5F5F7"),
+		ZIndex = 3,
 	})
 
 	local FocusStroke = New("UIStroke", {
@@ -50,15 +63,18 @@ function Input.New(Placeholder, Icon, Parent, Type, Callback, OnChange, Radius, 
 		ThemeTag = {
 			Color = "Accent",
 		},
+		Color = GetThemeColor("Accent", "#F5F5F7"),
 	})
 
 	local Surface = Creator.NewRoundFrame(CornerRadius, "Squircle", {
 		Size = UDim2.new(1, 0, 1, 0),
 		Name = "Frame",
 		ThemeTag = {
-			ImageColor3 = "InputBackground",
-			ImageTransparency = "LabelBackgroundTransparency",
+			ImageColor3 = "Control",
 		},
+		ImageColor3 = GetThemeColor("Control", "#222226"),
+		ImageTransparency = 0,
+		ZIndex = 1,
 	}, {
 		New("UICorner", {
 			CornerRadius = UDim.new(0, CornerRadius),
@@ -90,24 +106,19 @@ function Input.New(Placeholder, Icon, Parent, Type, Callback, OnChange, Radius, 
 			BackgroundTransparency = 1,
 			Name = "Frame",
 		}, {
-			Creator.NewRoundFrame(CornerRadius, "Squircle", {
-				ThemeTag = {
-					ImageColor3 = "Button",
-				},
-				Size = UDim2.new(1, 0, 1, 0),
-				ImageTransparency = 0.25,
-			}),
+			Surface,
 			not RemoveGlass and Creator.NewRoundFrame(CornerRadius, "SquircleOutline", {
 				ThemeTag = {
 					ImageColor3 = "InputOutline",
 				},
+				ImageColor3 = GetThemeColor("InputOutline", "#36363D"),
 				Size = UDim2.new(1, 0, 1, 0),
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				Position = UDim2.new(0.5, 0, 0.5, 0),
-				ImageTransparency = 0.15,
+				ImageTransparency = 0.08,
 				Name = "Outline",
+				ZIndex = 2,
 			}) or nil,
-			Surface,
 		}),
 	})
 

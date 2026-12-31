@@ -5,10 +5,10 @@ local Tween = Creator.Tween
 local CreateButton = require("./ui/Button").New
 
 local NotificationModule = {
-	Size = UDim2.new(0, 300, 1, -100 - 56),
-	SizeLower = UDim2.new(0, 300, 1, -56),
-	UICorner = 16,
-	UIPadding = 14,
+	Size = UDim2.new(0, 280, 1, -100 - 56),
+	SizeLower = UDim2.new(0, 280, 1, -56),
+	UICorner = 14,
+	UIPadding = 12,
 	Holder = nil,
 	NotificationIndex = 0,
 	Notifications = {},
@@ -25,7 +25,7 @@ function NotificationModule.Init(Parent)
 	end
 
 	NotModule.Frame = New("Frame", {
-		Position = UDim2.new(1, -18, 0, 56),
+		Position = UDim2.new(1, -16, 0, 56),
 		AnchorPoint = Vector2.new(1, 0),
 		Size = NotificationModule.Size,
 		Parent = Parent,
@@ -38,14 +38,14 @@ function NotificationModule.Init(Parent)
 			Padding = UDim.new(0, 8),
 		}),
 		New("UIPadding", {
-			PaddingBottom = UDim.new(0, 20),
+			PaddingBottom = UDim.new(0, 16),
 		}),
 	})
 
 	local function clampWidth()
 		local cam = workspace.CurrentCamera
 		local vpW = (cam and cam.ViewportSize and cam.ViewportSize.X) or 1280
-		local w = math.clamp(vpW - 36, 220, 320)
+		local w = math.clamp(vpW - 32, 220, 280)
 		local hOffset = NotModule.Lower and -56 or -156
 		NotModule.Frame.Size = UDim2.new(0, w, 1, hOffset)
 	end
@@ -89,27 +89,52 @@ function NotificationModule.New(Config)
 			Notification.IconThemed ~= false,
 			"Icon"
 		)
-		Icon.Size = UDim2.new(0, 22, 0, 22)
-		Icon.Position = UDim2.new(0, NotificationModule.UIPadding, 0, NotificationModule.UIPadding + 1)
+		Icon.Size = UDim2.new(0, 18, 0, 18)
+		Icon.Position = UDim2.new(0, NotificationModule.UIPadding, 0, NotificationModule.UIPadding + 2)
+		Icon.ZIndex = 4
 	end
 
 	local CloseButton
 	if Notification.CanClose then
 		local CloseIconData = Creator.Icon("x")
+		local hasCloseImg = CloseIconData and CloseIconData[1] and CloseIconData[1] ~= ""
 		CloseButton = New("ImageButton", {
-			Image = CloseIconData and CloseIconData[1] or "",
-			ImageRectSize = CloseIconData and CloseIconData[2] and CloseIconData[2].ImageRectSize,
-			ImageRectOffset = CloseIconData and CloseIconData[2] and CloseIconData[2].ImageRectPosition,
+			Image = hasCloseImg and CloseIconData[1] or "",
+			ImageRectSize = hasCloseImg and CloseIconData[2] and CloseIconData[2].ImageRectSize or nil,
+			ImageRectOffset = hasCloseImg and CloseIconData[2] and CloseIconData[2].ImageRectPosition or nil,
 			BackgroundTransparency = 1,
-			Size = UDim2.new(0, 16, 0, 16),
+			Size = UDim2.new(0, 14, 0, 14),
 			Position = UDim2.new(1, -NotificationModule.UIPadding, 0, NotificationModule.UIPadding + 2),
 			AnchorPoint = Vector2.new(1, 0),
 			ThemeTag = {
 				ImageColor3 = "Icon",
 			},
-			ImageTransparency = 0.35,
+			ImageTransparency = 0.25,
 			ZIndex = 6,
 		}, {
+			not hasCloseImg and New("Frame", {
+				Size = UDim2.new(0, 10, 0, 10),
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.new(0.5, 0, 0.5, 0),
+				BackgroundTransparency = 1,
+			}, {
+				New("Frame", {
+					Size = UDim2.new(0, 11, 0, 1.5),
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Position = UDim2.new(0.5, 0, 0.5, 0),
+					Rotation = 45,
+					BorderSizePixel = 0,
+					ThemeTag = { BackgroundColor3 = "Icon" },
+				}, { New("UICorner", { CornerRadius = UDim.new(1, 0) }) }),
+				New("Frame", {
+					Size = UDim2.new(0, 11, 0, 1.5),
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Position = UDim2.new(0.5, 0, 0.5, 0),
+					Rotation = -45,
+					BorderSizePixel = 0,
+					ThemeTag = { BackgroundColor3 = "Icon" },
+				}, { New("UICorner", { CornerRadius = UDim.new(1, 0) }) }),
+			}) or nil,
 			New("TextButton", {
 				Size = UDim2.new(0, 44, 0, 44),
 				BackgroundTransparency = 1,
@@ -144,7 +169,7 @@ function NotificationModule.New(Config)
 	})
 
 	local TextContainer = New("Frame", {
-		Size = UDim2.new(1, Notification.Icon and (-22 - NotificationModule.UIPadding) or 0, 0, 0),
+		Size = UDim2.new(1, Notification.Icon and (-18 - NotificationModule.UIPadding) or 0, 0, 0),
 		Position = UDim2.new(1, 0, 0, 0),
 		AnchorPoint = Vector2.new(1, 0),
 		BackgroundTransparency = 1,
@@ -159,12 +184,12 @@ function NotificationModule.New(Config)
 		}),
 		New("TextLabel", {
 			AutomaticSize = "Y",
-			Size = UDim2.new(1, -28, 0, 0),
+			Size = UDim2.new(1, -24, 0, 0),
 			TextWrapped = true,
 			TextXAlignment = "Left",
 			RichText = true,
 			BackgroundTransparency = 1,
-			TextSize = 15,
+			TextSize = 14,
 			ThemeTag = {
 				TextColor3 = "NotificationTitle",
 				TextTransparency = "NotificationTitleTransparency",
@@ -173,7 +198,7 @@ function NotificationModule.New(Config)
 			FontFace = Font.new(Creator.Font, Enum.FontWeight.SemiBold),
 		}),
 		New("UIListLayout", {
-			Padding = UDim.new(0, 5),
+			Padding = UDim.new(0, 4),
 		}),
 	})
 
@@ -185,7 +210,7 @@ function NotificationModule.New(Config)
 			TextXAlignment = "Left",
 			RichText = true,
 			BackgroundTransparency = 1,
-			TextSize = 13.5,
+			TextSize = 12.5,
 			ThemeTag = {
 				TextColor3 = "NotificationContent",
 				TextTransparency = "NotificationContentTransparency",
@@ -247,25 +272,22 @@ function NotificationModule.New(Config)
 		Position = UDim2.new(1.3, 0, 1, 0),
 		AnchorPoint = Vector2.new(0, 1),
 		AutomaticSize = "Y",
-		ImageTransparency = 0.06,
+		BackgroundColor3 = Color3.fromHex("#121215"),
+		BackgroundTransparency = 0,
+		ImageColor3 = Color3.fromHex("#121215"),
+		ImageTransparency = 0,
 		ThemeTag = {
 			ImageColor3 = "Notification",
+			BackgroundColor3 = "Notification",
 		},
 	}, {
-		Creator.NewRoundFrame(NotificationModule.UICorner, "Squircle", {
-			Size = UDim2.new(1, 0, 1, 0),
-			ThemeTag = {
-				ImageColor3 = "Notification2",
-				ImageTransparency = "Notification2Transparency",
-			},
-		}),
-		Creator.NewRoundFrame(NotificationModule.UICorner, "SquircleOutline", {
-			Size = UDim2.new(1, 0, 1, 0),
-			ImageTransparency = 0.82,
-			ThemeTag = {
-				ImageColor3 = "Outline",
-			},
-			ZIndex = 5,
+		New("UICorner", { CornerRadius = UDim.new(0, NotificationModule.UICorner) }),
+		New("UIStroke", {
+			Thickness = 1,
+			ApplyStrokeMode = "Border",
+			Color = Color3.fromHex("#2E2E33"),
+			Transparency = 0,
+			ThemeTag = { Color = "Outline" },
 		}),
 		DurationTrack,
 		BgImage,

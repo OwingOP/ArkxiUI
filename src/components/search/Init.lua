@@ -18,9 +18,9 @@ function SearchBar.new(TabModule, Parent, OnClose, Window)
 	local SearchBarModule = {
 		IconSize = 18,
 		Padding = 12,
-		Radius = 18,
-		Width = 460,
-		MaxHeight = 360,
+		Radius = 16,
+		Width = 420,
+		MaxHeight = 320,
 		Closed = false,
 
 		Icons = require("./Icons"),
@@ -34,16 +34,19 @@ function SearchBar.new(TabModule, Parent, OnClose, Window)
 		return base
 	end
 
-	local function getPaletteWidth()
-		local parentW = 640
+	local function getPaletteDims()
+		local parentW, parentH = 640, 440
 		if Parent and Parent:IsA("GuiBase2d") and Parent.AbsoluteSize.X > 0 then
 			local scale = (typeof(Creator.UIScale) == "number" and Creator.UIScale > 0) and Creator.UIScale or 1
 			parentW = Parent.AbsoluteSize.X / scale
+			parentH = Parent.AbsoluteSize.Y / scale
 		end
-		return math.clamp(parentW - 32, 240, SearchBarModule.Width)
+		local w = math.clamp(parentW - 32, 240, SearchBarModule.Width)
+		local maxH = math.clamp(parentH - 96, 120, SearchBarModule.MaxHeight)
+		return w, maxH
 	end
 
-	local paletteWidth = getPaletteWidth()
+	local paletteWidth, paletteMaxH = getPaletteDims()
 	local Conns = {}
 	local function track(sig, fn)
 		local c = Creator.AddSignal(sig, fn)
@@ -77,7 +80,8 @@ function SearchBar.new(TabModule, Parent, OnClose, Window)
 
 	local Backdrop = New("TextButton", {
 		Size = UDim2.new(1, 0, 1, 0),
-		BackgroundTransparency = 1,
+		BackgroundColor3 = Color3.fromHex("#000000"),
+		BackgroundTransparency = 0.45,
 		Text = "",
 		AutoButtonColor = false,
 		ZIndex = 99999990,
@@ -157,18 +161,23 @@ function SearchBar.new(TabModule, Parent, OnClose, Window)
 	local SearchIconData = Creator.Icon("search")
 	local SearchFrame = Creator.NewRoundFrame(SearchBarModule.Radius, "Squircle", {
 		Size = UDim2.new(1, 0, 1, 0),
+		BackgroundColor3 = Color3.fromHex("#101013"),
+		BackgroundTransparency = 0,
+		ImageColor3 = Color3.fromHex("#101013"),
+		ImageTransparency = 0,
+		ZIndex = 1,
 		ThemeTag = {
+			BackgroundColor3 = "WindowSearchBarBackground",
 			ImageColor3 = "WindowSearchBarBackground",
 		},
-		ImageTransparency = 0.04,
 	}, {
-		Creator.NewRoundFrame(SearchBarModule.Radius, "SquircleOutline", {
-			Size = UDim2.new(1, 0, 1, 0),
-			ThemeTag = {
-				ImageColor3 = "Outline",
-			},
-			ImageTransparency = 0.78,
-			ZIndex = 2,
+		New("UICorner", { CornerRadius = UDim.new(0, SearchBarModule.Radius) }),
+		New("UIStroke", {
+			Thickness = 1,
+			ApplyStrokeMode = "Border",
+			Color = Color3.fromHex("#2E2E33"),
+			Transparency = 0,
+			ThemeTag = { Color = "Outline" },
 		}),
 		New("Frame", {
 			Size = UDim2.new(1, 0, 0, 0),
@@ -176,9 +185,10 @@ function SearchBar.new(TabModule, Parent, OnClose, Window)
 			BackgroundTransparency = 1,
 			Visible = false,
 			Name = "Frame",
+			ZIndex = 3,
 		}, {
 			New("Frame", {
-				Size = UDim2.new(1, 0, 0, 50),
+				Size = UDim2.new(1, 0, 0, 48),
 				BackgroundTransparency = 1,
 			}, {
 				New("ImageLabel", {
@@ -189,7 +199,7 @@ function SearchBar.new(TabModule, Parent, OnClose, Window)
 					ThemeTag = {
 						ImageColor3 = "Icon",
 					},
-					ImageTransparency = 0.2,
+					ImageTransparency = 0.15,
 					Size = UDim2.new(0, SearchBarModule.IconSize, 0, SearchBarModule.IconSize),
 				}),
 				TextBox,
@@ -209,11 +219,12 @@ function SearchBar.new(TabModule, Parent, OnClose, Window)
 				AutomaticSize = "Y",
 				Size = UDim2.new(1, 0, 0, 0),
 				Name = "Results",
+				ClipsDescendants = true,
 			}, {
 				DividerLine,
 				ScrollingFrame,
 				New("UISizeConstraint", {
-					MaxSize = Vector2.new(SearchBarModule.Width, SearchBarModule.MaxHeight),
+					MaxSize = Vector2.new(SearchBarModule.Width, paletteMaxH),
 				}),
 				New("UIListLayout", {
 					FillDirection = "Vertical",
@@ -236,7 +247,7 @@ function SearchBar.new(TabModule, Parent, OnClose, Window)
 		AutomaticSize = "Y",
 		Parent = Parent,
 		BackgroundTransparency = 1,
-		Position = UDim2.new(0.5, 0, 0, 20),
+		Position = UDim2.new(0.5, 0, 0, 16),
 		AnchorPoint = Vector2.new(0.5, 0),
 		Visible = false,
 		Active = true,
@@ -431,7 +442,7 @@ function SearchBar.new(TabModule, Parent, OnClose, Window)
 					Window:SetToTheCenter()
 				end
 			end)
-			CreateSearchRow("Toggle Fullscreen", "Expand or restore window", "expand", ScrollingFrame, false, function()
+			CreateSearchRow("Toggle Fullscreen", "Expand or restore window", "maximize", ScrollingFrame, false, function()
 				SearchBarModule:Close(true)
 				if Window.ToggleFullscreen then
 					Window:ToggleFullscreen()
@@ -527,7 +538,8 @@ function SearchBar.new(TabModule, Parent, OnClose, Window)
 	end
 
 	track(ScrollingFrame.UIListLayout:GetPropertyChangedSignal("AbsoluteContentSize"), function()
-		local targetH = math.clamp(ScrollingFrame.UIListLayout.AbsoluteContentSize.Y + 16, 0, SearchBarModule.MaxHeight)
+		local _, curMaxH = getPaletteDims()
+		local targetH = math.clamp(ScrollingFrame.UIListLayout.AbsoluteContentSize.Y + 16, 0, curMaxH)
 		Tween(ScrollingFrame, getDur(0.08), {
 			Size = UDim2.new(1, 0, 0, targetH),
 		}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
@@ -607,7 +619,8 @@ function SearchBar.new(TabModule, Parent, OnClose, Window)
 	end)
 	if Parent and Parent:IsA("GuiBase2d") then
 		track(Parent:GetPropertyChangedSignal("AbsoluteSize"), function()
-			SearchFrameContainer.Size = UDim2.new(0, getPaletteWidth(), 0, 0)
+			local newW = getPaletteDims()
+			SearchFrameContainer.Size = UDim2.new(0, newW, 0, 0)
 		end)
 	end
 

@@ -1,6 +1,6 @@
 --[[
     ArkxiUI v2.1.0-Arkxi — Full Component Showcase
-    Pure AMOLED Monochrome Glass • 5 Material Profiles • G² Squircles • Solar Icons • Koi-A Crest
+    Solid Surface AMOLED Monochrome (default) • Opt-in Glass Profiles • G² Squircles • Solar Icons • Koi-A Crest
 
     Direct GitHub loadstring: https://github.com/OwingOP/ArkxiUI
 ]]
@@ -23,7 +23,7 @@ assert(type(ArkxiUI) == "table" and type(ArkxiUI.CreateWindow) == "function", "[
 -- 1. Monochrome G² Squircle Loading Screen with Koi-A Crest + Wordmark
 local Loader = ArkxiUI:LoadingScreen({
     Title = "arkxi",
-    Subtitle = "Loading ArkxiUI v2.1.0-Arkxi...",
+    Subtitle = "Loading ArkxiUI v2.1.0-Arkxi (Solid Surface)...",
     Total = 5,
     Acrylic = false,
 })
@@ -31,16 +31,16 @@ local Loader = ArkxiUI:LoadingScreen({
 Loader:Step(1, "Loading Solar Icons (linear)...")
 pcall(function() ArkxiUI.LoadSolarIcons(false) end)
 
-Loader:Step(1, "Applying AMOLED Monochrome Glass theme...")
+Loader:Step(1, "Applying Solid Surface AMOLED Monochrome theme...")
 ArkxiUI:SetTheme("Arkxi-Theme")
 if type(ArkxiUI.SetMaterialProfile) == "function" then
-    ArkxiUI:SetMaterialProfile("Frosted Glass")
+    ArkxiUI:SetMaterialProfile("Solid Surface")
 end
 ArkxiUI:SetIconStyle("linear")
 
 Loader:Step(1, "Building main window...")
 
--- 2. Main Window (concentric G² squircles: 24px outer / 12px cards / 9px controls / pill)
+-- 2. Main Window (crisp opaque Solid Surface AMOLED defaults; opt-in glass profiles available in Home)
 local Window = ArkxiUI:CreateWindow({
     Title = "arkxi",
     Author = "Arkxi-Hub  •  v2.1.0-Arkxi",
@@ -50,12 +50,12 @@ local Window = ArkxiUI:CreateWindow({
     MinSize = Vector2.new(440, 300),
     MaxSize = Vector2.new(900, 620),
     Theme = "Arkxi-Theme",
-    MaterialProfile = "Frosted Glass",
+    MaterialProfile = "Solid Surface",
     NewElements = true,
-    Transparent = true,
+    Transparent = false,
     Acrylic = false,
     BlurSize = 0.85,
-    GlassAlpha = 0.20,
+    GlassAlpha = 0,
     Radius = 24,
     ElementsRadius = 12,
     IconStyle = "linear",
@@ -76,7 +76,7 @@ local Window = ArkxiUI:CreateWindow({
 
 Loader:Step(1, "Populating showcase tabs...")
 
--- 3. Home Tab (CommunityCard, ChangelogCard, Material Profiles, Accessibility)
+-- 3. Home Tab (auto-selected on load — CommunityCard, ChangelogCard, Material Profiles, Accessibility)
 local HomeTab = Window:Tab({
     Title = "Home",
     Icon = "solar:home",
@@ -93,13 +93,13 @@ ArkxiUI:CommunityCard(HomeTab, {
 ArkxiUI:ChangelogCard(HomeTab, {
     Title = "What's New",
     Version = "v2.1.0-Arkxi",
-    Date = "AMOLED Monochrome Glass",
+    Date = "Solid Surface AMOLED Monochrome",
     Entries = {
-        "Pure AMOLED Monochrome defaults (#0E0E10 shell, #161618 cards, #F5F5F7 text/accent)",
-        "5 Material Profiles: Clear Glass, Frosted Glass, Dark Glass, Solid Surface, Performance Mode",
+        "Solid Surface AMOLED Monochrome default (opaque #0C0C0E shell, #141417 cards, zero glass haze)",
+        "Opt-in Material Profiles: Clear Glass, Frosted Glass, Dark Glass, Performance Mode",
         "Honest 3D Scene Focus Blur toggle (DepthOfFieldEffect, default OFF — not backdrop blur)",
-        "Top-anchored Command Palette (Ctrl+K) with keyboard navigation & quick jumps",
-        "Pure-procedural monochrome capsule Toggle & Adaptive Floating OpenPill",
+        "Compact opaque Command Palette (Ctrl+K) with keyboard navigation & quick jumps",
+        "Pure-procedural monochrome capsule Toggle, crisp Dropdowns & Adaptive Floating OpenPill",
         "Hardened DisconnectAll, GetAsset hash caching, Keybind parity & hover cleanup",
     },
     LayoutOrder = -10,
@@ -107,16 +107,16 @@ ArkxiUI:ChangelogCard(HomeTab, {
 
 HomeTab:Paragraph({
     Title = "Command Palette (Ctrl+K)",
-    Desc = "Press Ctrl+K (or click the search bar) to jump between tabs and actions, navigate with arrow keys, press Enter to run, or press Escape to dismiss.",
+    Desc = "Press Ctrl+K (or click Search... in the sidebar) to jump between tabs and actions, navigate with arrow keys, press Enter to run, or press Escape to dismiss.",
 })
 
-HomeTab:Section({ Title = "Glass & Visuals" })
+HomeTab:Section({ Title = "Surface & Visuals" })
 
 HomeTab:Dropdown({
     Title = "Material Profile",
-    Desc = "Switch surface opacity, specular rim, grain, and blur allowances live.",
-    Values = { "Clear Glass", "Frosted Glass", "Dark Glass", "Solid Surface", "Performance Mode" },
-    Value = "Frosted Glass",
+    Desc = "Solid Surface is default (crisp opaque obsidian). Glass profiles are opt-in.",
+    Values = { "Solid Surface", "Clear Glass", "Frosted Glass", "Dark Glass", "Performance Mode" },
+    Value = "Solid Surface",
     Callback = function(selected)
         if type(Window.SetMaterialProfile) == "function" then
             Window:SetMaterialProfile(selected)
@@ -128,7 +128,7 @@ HomeTab:Dropdown({
 
 HomeTab:Toggle({
     Title = "3D Scene Focus Blur (DepthOfField — not backdrop blur)",
-    Desc = "Roblox restricts live ScreenGui backdrop blur in published games. This optional toggle uses DepthOfFieldEffect to soften the 3D scene behind the UI (default OFF; disabled in Performance Mode).",
+    Desc = "Roblox restricts live ScreenGui backdrop blur in published games. This optional toggle uses DepthOfFieldEffect to soften the 3D scene behind the UI (default OFF; disabled in Solid Surface/Performance Mode).",
     Value = false,
     Callback = function(state)
         ArkxiUI:SetAcrylic(state)
@@ -147,9 +147,9 @@ HomeTab:Slider({
 
 HomeTab:Slider({
     Title = "Glass Transparency",
-    Desc = "Balances monochrome glass opacity against background visibility.",
+    Desc = "0 = solid opaque AMOLED surface; raise only when using opt-in glass profiles.",
     Step = 0.02,
-    Value = { Min = 0, Max = 0.55, Default = 0.20 },
+    Value = { Min = 0, Max = 0.55, Default = 0 },
     Callback = function(val)
         ArkxiUI:SetGlassAlpha(val)
     end,
@@ -199,7 +199,7 @@ HomeTab:Toggle({
         if type(ArkxiUI.SetReducedMotion) == "function" then
             ArkxiUI:SetReducedMotion(state)
         else
-            ArkxiUI.ReducedMotionEnabled = state == true
+            ArkxiUI.ReducedMotion = state == true
         end
     end,
 })
@@ -212,7 +212,7 @@ HomeTab:Toggle({
         if type(ArkxiUI.SetHighContrast) == "function" then
             ArkxiUI:SetHighContrast(state)
         else
-            ArkxiUI.HighContrastEnabled = state == true
+            ArkxiUI.HighContrast = state == true
         end
     end,
 })
@@ -295,7 +295,7 @@ InputSec:Button({
     Callback = function()
         ArkxiUI:Notify({
             Title = "ArkxiUI",
-            Content = "AMOLED Monochrome Glass + Squircles + Solar Icons active.",
+            Content = "Solid Surface AMOLED Monochrome + Squircles + Solar Icons active.",
             Duration = 3.5,
             Icon = "solar:sparkles",
         })
@@ -312,7 +312,7 @@ SysTab:Paragraph({
     Title = "Runtime Diagnostics",
     Desc = "Version: " .. tostring(ArkxiUI.Version)
         .. "\nAssets: " .. tostring(ArkxiUI.AssetsVersion)
-        .. "\nMaterial Profile: " .. tostring(ArkxiUI.MaterialProfile or "Frosted Glass")
+        .. "\nMaterial Profile: " .. tostring(ArkxiUI.MaterialProfileName or ArkxiUI.MaterialProfile or "Solid Surface")
         .. "\nActive Connections: " .. tostring(ArkxiUI:GetActiveConnections())
         .. "\n3D Scene Focus Blur Supported: " .. tostring(ArkxiUI.IsAcrylicSupported()),
 })

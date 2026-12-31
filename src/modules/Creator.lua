@@ -138,9 +138,13 @@ local ActiveTweens = setmetatable({}, { __mode = "k" })
 
 function Creator.SetUIScale(Scale)
 	Scale = math.max(tonumber(Scale) or 1, 0.05)
+	local changed = (Creator.UIScale ~= Scale)
 	Creator.UIScale = Scale
 	if ArkxiUI then
 		ArkxiUI.UIScale = Scale
+	end
+	if changed and DynamicShapeModule and type(DynamicShapeModule.SyncAll) == "function" then
+		DynamicShapeModule.SyncAll()
 	end
 	return Scale
 end
@@ -216,6 +220,9 @@ function Creator.DisconnectAll()
 	Creator.ThemeChangeCallbacks = {}
 	Creator.FontObjects = {}
 	Creator.Objects = {}
+	if DynamicShapeModule and type(DynamicShapeModule.ResetViewportWatch) == "function" then
+		DynamicShapeModule.ResetViewportWatch()
+	end
 end
 
 function Creator.SafeCallback(Function, ...)

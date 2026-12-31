@@ -116,6 +116,108 @@ function DynamicShapeModule:Init(CreatorObj)
 	return self.New
 end
 
+-- Shared weak-keyed auto-shape registry (0 per-element RBXScriptConnections!)
+local _autoShapes = setmetatable({}, { __mode = "k" })
+local _viewportConn = nil
+local _flushPending = false
+
+local function _syncEntry(inst, entry)
+	if not inst or not inst.Parent or not entry then
+		return
+	end
+	local abs = inst.AbsoluteSize
+	if not abs then
+		return
+	end
+	local liveScale = math.max((Creator and Creator.UIScale) or 1, 0.05)
+	local X = math.round(abs.X / liveScale)
+	local Y = math.round(abs.Y / liveScale)
+	if X <= 0 or Y <= 0 then
+		return
+	end
+	local radius = entry.radius
+	local effectiveRadius = (radius and radius ~= 0) and math.min(radius, math.min(X, Y) / 2) or (math.min(X, Y) / 2)
+	local SquircleRatio = DynamicShapeModule.Shapes.Squircle.Radius / 1024
+	local RadiusRatio = effectiveRadius / math.min(X, Y)
+	local suffix = entry.suffix or ""
+	local newType
+	if X > Y * 1.12 then
+		newType = (RadiusRatio >= SquircleRatio and "SquircleH" or "Squircle") .. suffix
+	elseif Y > X * 1.12 then
+		newType = (RadiusRatio >= SquircleRatio and "SquircleV" or "Squircle") .. suffix
+	elseif X == Y then
+		newType = (RadiusRatio >= SquircleRatio and "Circle" or "Squircle") .. suffix
+	else
+		newType = "Squircle" .. suffix
+	end
+	if entry.wrapper then
+		if newType ~= entry.wrapper:GetType() then
+			entry.wrapper:SetType(newType)
+		end
+	else
+		if newType ~= entry.lastType then
+			local sp = DynamicShapeModule.Shapes[newType]
+			if sp then
+				entry.lastType = newType
+				inst.Image = sp.Image
+				inst.SliceCenter = sp.Rect
+				inst.SliceScale = math.max(effectiveRadius / sp.Radius, 0.0001)
+			end
+		end
+	end
+end
+
+function DynamicShapeModule.SyncAll()
+	for inst, entry in pairs(_autoShapes) do
+		if inst and inst.Parent then
+			pcall(_syncEntry, inst, entry)
+		end
+	end
+end
+
+local function _ensureViewportWatch()
+	if _viewportConn or not Creator or not Creator.AddSignal then
+		return
+	end
+	pcall(function()
+		local cam = workspace and workspace.CurrentCamera
+		if cam and cam.GetPropertyChangedSignal then
+			_viewportConn = Creator.AddSignal(cam:GetPropertyChangedSignal("ViewportSize"), function()
+				DynamicShapeModule.SyncAll()
+			end)
+		end
+	end)
+end
+
+function DynamicShapeModule.RegisterAutoShape(inst, radius, suffix, wrapper, initialType)
+	if not inst then
+		return
+	end
+	_autoShapes[inst] = {
+		radius = tonumber(radius) or 0,
+		suffix = suffix or "",
+		wrapper = wrapper,
+		lastType = initialType,
+	}
+	_ensureViewportWatch()
+	if not _flushPending then
+		_flushPending = true
+		if task and type(task.defer) == "function" then
+			task.defer(function()
+				_flushPending = false
+				DynamicShapeModule.SyncAll()
+			end)
+		else
+			_flushPending = false
+			DynamicShapeModule.SyncAll()
+		end
+	end
+end
+
+function DynamicShapeModule.ResetViewportWatch()
+	_viewportConn = nil
+end
+
 function DynamicShapeModule:New(Radius, Type, Properties, Children, IsButton, IsSlice)
 	local Wrapper = {
 		Radius = Radius or 0,
@@ -180,79 +282,11 @@ function DynamicShapeModule:New(Radius, Type, Properties, Children, IsButton, Is
 	Wrapper:SetType(Type, true)
 	Wrapper:SetRadius(Radius)
 
-	local sizeConn
-	sizeConn = Creator.AddSignal(ImageLabel:GetPropertyChangedSignal("AbsoluteSize"), function()
-		if not ImageLabel or not ImageLabel.Parent then
-			return
-		end
-		local Shape = GetShape(Wrapper.Type)
-		if Shape.AutoChange == false then
-			return
-		end
-
-		if string.find(Wrapper.Type, "Squircle") then
-			local Glass = string.find(Wrapper.Type, "Glass") and "Glass" or nil
-			local Outline = string.find(Wrapper.Type, "Outline") and "Outline" or nil
-
-			local liveScale = math.max((Creator and Creator.UIScale) or 1, 0.05)
-			local X = math.round(ImageLabel.AbsoluteSize.X / liveScale)
-			local Y = math.round(ImageLabel.AbsoluteSize.Y / liveScale)
-			if X <= 0 or Y <= 0 then
-				return
-			end
-
-			local effectiveRadius = Wrapper.Radius ~= 0 and Wrapper.Radius or math.min(X, Y) / 2
-			local SquircleRatio = DynamicShapeModule.Shapes.Squircle.Radius / 1024
-			local RadiusRatio = effectiveRadius / math.min(X, Y)
-
-			local newType
-
-			if X > Y then
-				if RadiusRatio >= SquircleRatio then
-					newType = "SquircleH" .. (Outline or Glass or "")
-				else
-					newType = "Squircle" .. (Outline or Glass or "")
-				end
-			elseif X < Y then
-				if RadiusRatio >= SquircleRatio then
-					newType = "SquircleV" .. (Outline or Glass or "")
-				else
-					newType = "Squircle" .. (Outline or Glass or "")
-				end
-			else
-				if RadiusRatio >= SquircleRatio then
-					newType = "Circle" .. (Outline or Glass or "")
-				else
-					newType = "Squircle" .. (Outline or Glass or "")
-				end
-			end
-
-			if newType ~= Wrapper:GetType() then
-				Wrapper:SetType(newType)
-			end
-		end
-	end)
-
-	if ImageLabel.Destroying then
-		local destroyConn
-		destroyConn = Creator.AddSignal(ImageLabel.Destroying, function()
-			if sizeConn then
-				if Creator.RemoveSignal then
-					Creator.RemoveSignal(sizeConn)
-				else
-					pcall(function() sizeConn:Disconnect() end)
-				end
-				sizeConn = nil
-			end
-			if destroyConn then
-				if Creator.RemoveSignal then
-					Creator.RemoveSignal(destroyConn)
-				else
-					pcall(function() destroyConn:Disconnect() end)
-				end
-				destroyConn = nil
-			end
-		end)
+	local initShape = GetShape(Type)
+	if initShape.AutoChange ~= false and string.find(Wrapper.Type, "Squircle", 1, true) then
+		local suffix = string.find(Wrapper.Type, "Glass", 1, true) and "Glass"
+			or (string.find(Wrapper.Type, "Outline", 1, true) and "Outline" or "")
+		DynamicShapeModule.RegisterAutoShape(ImageLabel, Radius, suffix, Wrapper, Wrapper.Type)
 	end
 
 	return ImageLabel, Wrapper

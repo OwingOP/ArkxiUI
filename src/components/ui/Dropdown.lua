@@ -13,7 +13,13 @@ local Creator = require("../../modules/Creator")
 local New = Creator.New
 local Tween = Creator.Tween
 
-local TabBackgroundTransparency = 0.18
+local function GetThemeColor(key, fallbackHex)
+	local val = Creator.GetThemeProperty and Creator.GetThemeProperty(key, Creator.Theme)
+	if typeof(val) == "Color3" then
+		return val
+	end
+	return Color3.fromHex(fallbackHex)
+end
 
 local function GetGuiInsetTop()
 	local top = 0
@@ -53,36 +59,58 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		return s
 	end
 
-	local MenuCorner = Element.MenuCorner or 14
+	local MenuCorner = Element.MenuCorner or 12
 	local MenuPadding = Element.MenuPadding or 6
 	local TabPadding = Element.TabPadding or 10
 	local SearchBarHeight = math.max(Element.SearchBarHeight or 44, 44)
 	local RowHeight = 44
+	local ItemGap = math.max(math.floor(MenuPadding / 1.5), 4)
 
 	Dropdown.UIElements.UIListLayout = New("UIListLayout", {
-		Padding = UDim.new(0, math.max(math.floor(MenuPadding / 1.5), 3)),
+		Padding = UDim.new(0, ItemGap),
 		FillDirection = "Vertical",
 		HorizontalAlignment = "Center",
+		SortOrder = Enum.SortOrder.LayoutOrder,
 	})
 
-	Dropdown.UIElements.Menu = Creator.NewRoundFrame(MenuCorner, "Squircle", {
-		ThemeTag = {
-			ImageColor3 = "DropdownBackground",
-		},
-		ImageTransparency = 1,
+	local ScrollingFrame = New("ScrollingFrame", {
+		Name = "ScrollingFrame",
 		Size = UDim2.new(1, 0, 1, 0),
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, 0, 0, 0),
+		ScrollBarThickness = 2,
+		ScrollBarImageColor3 = Color3.fromHex("#8A8A93"),
+		ScrollingDirection = "Y",
+		ScrollingEnabled = true,
+		AutomaticCanvasSize = "Y",
+		CanvasSize = UDim2.new(0, 0, 0, 0),
+		BackgroundTransparency = 1,
+		ScrollBarImageTransparency = 0.55,
+		BorderSizePixel = 0,
+		Active = true,
+		ZIndex = 13,
 	}, {
-		Creator.NewRoundFrame(MenuCorner, "SquircleOutline", {
-			Size = UDim2.new(1, 0, 1, 0),
-			ThemeTag = {
-				ImageColor3 = "Outline",
-			},
-			ImageTransparency = 0.25,
-			Name = "Outline",
-			ZIndex = 2,
+		Dropdown.UIElements.UIListLayout,
+	})
+
+	local ListFrame = New("Frame", {
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 1, Dropdown.SearchBarEnabled and (-MenuPadding - SearchBarHeight) or 0),
+		ClipsDescendants = true,
+		LayoutOrder = 999,
+		Name = "Frame",
+		ZIndex = 12,
+	}, {
+		New("UICorner", {
+			CornerRadius = UDim.new(0, math.max(MenuCorner - MenuPadding, 4)),
 		}),
+		ScrollingFrame,
+	})
+
+	local MenuContent = New("Frame", {
+		Name = "Content",
+		Size = UDim2.new(1, 0, 1, 0),
+		BackgroundTransparency = 1,
+		ZIndex = 12,
+	}, {
 		New("UIPadding", {
 			PaddingTop = UDim.new(0, MenuPadding),
 			PaddingLeft = UDim.new(0, MenuPadding),
@@ -92,55 +120,87 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		New("UIListLayout", {
 			FillDirection = "Vertical",
 			Padding = UDim.new(0, MenuPadding),
+			SortOrder = Enum.SortOrder.LayoutOrder,
 		}),
-		New("Frame", {
-			BackgroundTransparency = 1,
-			Size = UDim2.new(1, 0, 1, Dropdown.SearchBarEnabled and (-MenuPadding - SearchBarHeight) or 0),
-			ClipsDescendants = true,
-			LayoutOrder = 999,
-			Name = "Frame",
-		}, {
-			New("UICorner", {
-				CornerRadius = UDim.new(0, math.max(MenuCorner - MenuPadding, 4)),
-			}),
-			New("ScrollingFrame", {
-				Size = UDim2.new(1, 0, 1, 0),
-				ScrollBarThickness = 2,
-				ScrollBarImageColor3 = Color3.fromHex("#8A8A93"),
-				ScrollingDirection = "Y",
-				AutomaticCanvasSize = "Y",
-				CanvasSize = UDim2.new(0, 0, 0, 0),
-				BackgroundTransparency = 1,
-				ScrollBarImageTransparency = 0.65,
-			}, {
-				Dropdown.UIElements.UIListLayout,
-			}),
-		}),
+		ListFrame,
+	})
+
+	-- Keep Outline OUTSIDE MenuContent's UIListLayout so it never pushes rows off-screen
+	local MenuOutline = Creator.NewRoundFrame(MenuCorner, "SquircleOutline", {
+		Size = UDim2.new(1, 0, 1, 0),
+		ThemeTag = {
+			ImageColor3 = "Outline",
+		},
+		ImageColor3 = GetThemeColor("Outline", "#36363D"),
+		ImageTransparency = 0.08,
+		Name = "Outline",
+		ZIndex = 15,
+	})
+
+	Dropdown.UIElements.Menu = Creator.NewRoundFrame(MenuCorner, "Squircle", {
+		ThemeTag = {
+			ImageColor3 = "DropdownBackground",
+		},
+		ImageColor3 = GetThemeColor("DropdownBackground", "#141417"),
+		ImageTransparency = 1,
+		Size = UDim2.new(1, 0, 1, 0),
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, 0, 0, 0),
+		ClipsDescendants = true,
+		Active = true,
+		ZIndex = 11,
+	}, {
+		MenuContent,
+		MenuOutline,
 	})
 
 	Dropdown.UIElements.MenuCanvas = New("Frame", {
-		Size = UDim2.new(0, math.max(Dropdown.MenuWidth or 180, 180), 0, 200),
+		Size = UDim2.new(0, math.max((Dropdown.MenuWidth or 180) + 28, 196), 0, 180),
 		BackgroundTransparency = 1,
 		Position = UDim2.new(-10, 0, -10, 0),
 		Visible = false,
 		Active = false,
+		ZIndex = 10,
 		Parent = Config.ArkxiUI.DropdownGui,
 		AnchorPoint = Vector2.new(1, 0),
 	}, {
 		Dropdown.UIElements.Menu,
 		New("UISizeConstraint", {
-			MinSize = Vector2.new(176, 0),
-			MaxSize = Vector2.new(320, 400),
+			MinSize = Vector2.new(176, 44),
+			MaxSize = Vector2.new(320, 280),
 		}),
 	})
+
+	local function EstimateContentHeight()
+		local visibleCount = 0
+		local dividerCount = 0
+		for _, tab in next, Dropdown.Tabs do
+			if tab and tab.UIElements and tab.UIElements.TabItem and tab.UIElements.TabItem.Visible then
+				visibleCount = visibleCount + 1
+			end
+		end
+		if visibleCount == 0 and Dropdown.Values then
+			for _, v in next, Dropdown.Values do
+				if typeof(v) == "table" and v.Type == "Divider" then
+					dividerCount = dividerCount + 1
+				else
+					visibleCount = visibleCount + 1
+				end
+			end
+		end
+		local totalItems = visibleCount + dividerCount
+		local est = (visibleCount * RowHeight) + (dividerCount * 7) + (math.max(totalItems - 1, 0) * ItemGap)
+		return math.max(est, RowHeight)
+	end
 
 	local function RecalculateCanvasSize()
 		if destroyed or not Dropdown.UIElements.Menu then
 			return
 		end
-		local listLayout = Dropdown.UIElements.UIListLayout
-		Dropdown.UIElements.Menu.Frame.ScrollingFrame.CanvasSize =
-			UDim2.fromOffset(0, listLayout.AbsoluteContentSize.Y / GetUIScale())
+		local scale = GetUIScale()
+		local rawY = Dropdown.UIElements.UIListLayout.AbsoluteContentSize.Y / scale
+		local contentY = math.max(rawY, EstimateContentHeight())
+		ScrollingFrame.CanvasSize = UDim2.fromOffset(0, contentY)
 	end
 
 	local function RecalculateListSize()
@@ -148,17 +208,21 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 			return
 		end
 		local scale = GetUIScale()
-		local guiHeight = Config.ArkxiUI.DropdownGui.AbsoluteSize.Y
+		local cam = workspace.CurrentCamera
+		local vpY = (cam and cam.ViewportSize.Y > 0 and cam.ViewportSize.Y)
+			or (Config.ArkxiUI.DropdownGui.AbsoluteSize.Y > 0 and Config.ArkxiUI.DropdownGui.AbsoluteSize.Y)
+			or 720
 		local topInset = GetGuiInsetTop()
-		local maxHeight = math.max(guiHeight - topInset - 16, 120)
-		local contentY = Dropdown.UIElements.UIListLayout.AbsoluteContentSize.Y / scale
+		local maxHeight = math.min(240, math.max(vpY - topInset - 32, 120))
+		local rawY = Dropdown.UIElements.UIListLayout.AbsoluteContentSize.Y / scale
+		local contentY = math.max(rawY, EstimateContentHeight())
 		local searchBarOffset = Dropdown.SearchBarEnabled and (SearchBarHeight + (MenuPadding * 3)) or (MenuPadding * 2)
-		local totalY = contentY + searchBarOffset
+		local totalY = math.min(contentY + searchBarOffset, maxHeight)
 		local width = Dropdown.UIElements.MenuCanvas.Size.X.Offset
 		if width <= 0 then
-			width = math.max((Dropdown.MenuWidth or 180) + 28, 176)
+			width = math.max((Dropdown.MenuWidth or 180) + 28, 196)
 		end
-		Dropdown.UIElements.MenuCanvas.Size = UDim2.fromOffset(width, math.min(totalY, maxHeight))
+		Dropdown.UIElements.MenuCanvas.Size = UDim2.fromOffset(width, math.max(totalY, RowHeight + MenuPadding * 2))
 	end
 
 	local function UpdatePosition()
@@ -173,16 +237,16 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		end
 
 		local cam = workspace.CurrentCamera
-		local vpX = (cam and cam.ViewportSize.X) or dropdownGui.AbsoluteSize.X or 1280
-		local vpY = (cam and cam.ViewportSize.Y) or dropdownGui.AbsoluteSize.Y or 720
+		local vpX = (cam and cam.ViewportSize.X > 0 and cam.ViewportSize.X) or dropdownGui.AbsoluteSize.X or 1280
+		local vpY = (cam and cam.ViewportSize.Y > 0 and cam.ViewportSize.Y) or dropdownGui.AbsoluteSize.Y or 720
 		local insetTop = GetGuiInsetTop()
-		local margin = 8
+		local margin = 12
 
 		local guiOrigin = dropdownGui.AbsolutePosition or Vector2.new(0, 0)
 		local btnPos = button.AbsolutePosition
 		local btnSize = button.AbsoluteSize
-		local menuW = menu.AbsoluteSize.X > 0 and menu.AbsoluteSize.X or menu.Size.X.Offset
-		local menuH = menu.AbsoluteSize.Y > 0 and menu.AbsoluteSize.Y or menu.Size.Y.Offset
+		local menuW = menu.Size.X.Offset > 0 and menu.Size.X.Offset or menu.AbsoluteSize.X
+		local menuH = menu.Size.Y.Offset > 0 and menu.Size.Y.Offset or menu.AbsoluteSize.Y
 
 		local targetX = (btnPos.X + btnSize.X) - guiOrigin.X
 		local minX = menuW + margin
@@ -269,6 +333,42 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		end
 	end
 
+	local function SetRowSelectedVisual(tab, selected, locked, instant)
+		if not tab or not tab.UIElements or not tab.UIElements.TabItem then
+			return
+		end
+		local item = tab.UIElements.TabItem
+		local titleLabel = item.Frame.Title.TextLabel
+		local iconFrame = tab.UIElements.TabIcon
+		local iconImg = iconFrame and iconFrame:FindFirstChild("ImageLabel")
+		local highlight = item:FindFirstChild("Highlight")
+
+		local targetBgTrans = (selected and not locked) and 0 or 1
+		local targetHighlightTrans = (selected and not locked) and 0.15 or 1
+		local targetTextTrans = locked and 0.55 or (selected and 0 or 0.12)
+		local targetIconTrans = locked and 0.55 or (selected and 0 or 0.18)
+
+		if instant then
+			item.ImageTransparency = targetBgTrans
+			if highlight then
+				highlight.ImageTransparency = targetHighlightTrans
+			end
+			titleLabel.TextTransparency = targetTextTrans
+			if iconImg then
+				iconImg.ImageTransparency = targetIconTrans
+			end
+		else
+			Tween(item, 0.08, { ImageTransparency = targetBgTrans }):Play()
+			if highlight then
+				Tween(highlight, 0.08, { ImageTransparency = targetHighlightTrans }):Play()
+			end
+			Tween(titleLabel, 0.08, { TextTransparency = targetTextTrans }):Play()
+			if iconImg then
+				Tween(iconImg, 0.08, { ImageTransparency = targetIconTrans }):Play()
+			end
+		end
+	end
+
 	function DropdownModule:LockValues(lockedItems)
 		if not lockedItems then
 			return
@@ -286,41 +386,9 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 					end
 				end
 
-				if isLocked then
-					Tween(tab.UIElements.TabItem, 0.1, { ImageTransparency = 1 }):Play()
-					Tween(tab.UIElements.TabItem.Frame.Title.TextLabel, 0.1, { TextTransparency = 0.6 }):Play()
-					if tab.UIElements.TabIcon and tab.UIElements.TabIcon:FindFirstChild("ImageLabel") then
-						Tween(tab.UIElements.TabIcon.ImageLabel, 0.1, { ImageTransparency = 0.6 }):Play()
-					end
-
-					tab.UIElements.TabItem.Active = false
-					tab.Locked = true
-				else
-					if tab.Selected then
-						Tween(tab.UIElements.TabItem, 0.1, { ImageTransparency = TabBackgroundTransparency }):Play()
-						Tween(tab.UIElements.TabItem.Frame.Title.TextLabel, 0.1, { TextTransparency = 0 }):Play()
-						if tab.UIElements.TabIcon and tab.UIElements.TabIcon:FindFirstChild("ImageLabel") then
-							Tween(tab.UIElements.TabIcon.ImageLabel, 0.1, { ImageTransparency = 0 }):Play()
-						end
-					else
-						Tween(tab.UIElements.TabItem, 0.1, { ImageTransparency = 1 }):Play()
-						Tween(
-							tab.UIElements.TabItem.Frame.Title.TextLabel,
-							0.1,
-							{ TextTransparency = Type == "Dropdown" and 0.35 or 0.05 }
-						):Play()
-						if tab.UIElements.TabIcon and tab.UIElements.TabIcon:FindFirstChild("ImageLabel") then
-							Tween(
-								tab.UIElements.TabIcon.ImageLabel,
-								0.1,
-								{ ImageTransparency = Type == "Dropdown" and 0.25 or 0 }
-							):Play()
-						end
-					end
-
-					tab.UIElements.TabItem.Active = true
-					tab.Locked = false
-				end
+				tab.Locked = isLocked
+				tab.UIElements.TabItem.Active = not isLocked
+				SetRowSelectedVisual(tab, tab.Selected, isLocked, false)
 			end
 		end
 	end
@@ -333,7 +401,7 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		Values = Values or {}
 		Dropdown.Values = Values
 
-		for _, child in next, Dropdown.UIElements.Menu.Frame.ScrollingFrame:GetChildren() do
+		for _, child in next, ScrollingFrame:GetChildren() do
 			if not child:IsA("UIListLayout") then
 				child:Destroy()
 			end
@@ -342,7 +410,7 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		Dropdown.Tabs = {}
 
 		if Dropdown.SearchBarEnabled and not SearchLabel then
-			SearchLabel = CreateInput("Search...", "search", Dropdown.UIElements.Menu, nil, function(val)
+			SearchLabel = CreateInput("Search...", "magnifer-linear", MenuContent, nil, function(val)
 				local needle = string.lower(tostring(val or ""))
 				for _, tab in next, Dropdown.Tabs do
 					local hit = needle == "" or string.find(string.lower(tostring(tab.Name)), needle, 1, true) ~= nil
@@ -353,7 +421,8 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 				UpdatePosition()
 			end, true)
 			SearchLabel.Size = UDim2.new(1, 0, 0, SearchBarHeight)
-			SearchLabel.Position = UDim2.new(0, 0, 0, 0)
+			SearchLabel.LayoutOrder = 1
+			SearchLabel.ZIndex = 13
 			SearchLabel.Name = "SearchBar"
 		end
 
@@ -374,11 +443,14 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 					TabIcon = Creator.Image(TabMain.Icon, TabMain.Icon, 0, Config.Window.Folder, "Dropdown", true)
 					local iconSz = TabMain.IconSize or Element.TabIcon or 18
 					TabIcon.Size = UDim2.new(0, iconSz, 0, iconSz)
+					TabIcon.ZIndex = 14
 					if TabIcon:FindFirstChild("ImageLabel") then
-						TabIcon.ImageLabel.ImageTransparency = Type == "Dropdown" and 0.25 or 0
+						TabIcon.ImageLabel.ImageTransparency = Type == "Dropdown" and 0.18 or 0
+						TabIcon.ImageLabel.ZIndex = 14
 					end
 					TabMain.UIElements.TabIcon = TabIcon
 				end
+
 				local itemCorner = math.max(MenuCorner - MenuPadding, 6)
 				TabMain.UIElements.TabItem = Creator.NewRoundFrame(
 					itemCorner,
@@ -387,11 +459,14 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 						Size = UDim2.new(1, 0, 0, RowHeight),
 						AutomaticSize = TabMain.Desc and "Y" or "None",
 						ImageTransparency = 1,
-						Parent = Dropdown.UIElements.Menu.Frame.ScrollingFrame,
+						Parent = ScrollingFrame,
+						LayoutOrder = Index,
 						ThemeTag = {
 							ImageColor3 = "DropdownTabBackground",
 						},
+						ImageColor3 = GetThemeColor("DropdownTabBackground", "#222226"),
 						Active = not TabMain.Locked,
+						ZIndex = 13,
 					},
 					{
 						Creator.NewRoundFrame(itemCorner, "SquircleOutline", {
@@ -399,12 +474,16 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 							ThemeTag = {
 								ImageColor3 = "Outline",
 							},
+							ImageColor3 = GetThemeColor("Outline", "#36363D"),
 							ImageTransparency = 1,
 							Name = "Highlight",
+							ZIndex = 14,
 						}),
 						New("Frame", {
 							Size = UDim2.new(1, 0, 1, 0),
 							BackgroundTransparency = 1,
+							Name = "Frame",
+							ZIndex = 14,
 						}, {
 							New("UIListLayout", {
 								Padding = UDim.new(0, TabPadding),
@@ -412,13 +491,10 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 								VerticalAlignment = "Center",
 							}),
 							New("UIPadding", {
-								PaddingTop = UDim.new(0, math.max(TabPadding - 2, 6)),
+								PaddingTop = UDim.new(0, 6),
 								PaddingLeft = UDim.new(0, TabPadding),
 								PaddingRight = UDim.new(0, TabPadding),
-								PaddingBottom = UDim.new(0, math.max(TabPadding - 2, 6)),
-							}),
-							New("UICorner", {
-								CornerRadius = UDim.new(0, itemCorner),
+								PaddingBottom = UDim.new(0, 6),
 							}),
 							TabIcon,
 							New("Frame", {
@@ -426,6 +502,7 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 								BackgroundTransparency = 1,
 								AutomaticSize = "Y",
 								Name = "Title",
+								ZIndex = 14,
 							}, {
 								New("TextLabel", {
 									Text = tostring(TabMain.Name),
@@ -434,12 +511,14 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 									ThemeTag = {
 										TextColor3 = "Text",
 									},
+									TextColor3 = GetThemeColor("Text", "#F5F5F7"),
 									TextSize = 13.5,
 									BackgroundTransparency = 1,
-									TextTransparency = Type == "Dropdown" and 0.35 or 0.05,
-									LayoutOrder = 999,
+									TextTransparency = 0.12,
+									LayoutOrder = 1,
 									AutomaticSize = "Y",
 									Size = UDim2.new(1, 0, 0, 0),
+									ZIndex = 14,
 								}),
 								New("TextLabel", {
 									Text = TabMain.Desc or "",
@@ -448,18 +527,20 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 									ThemeTag = {
 										TextColor3 = "Placeholder",
 									},
+									TextColor3 = GetThemeColor("Placeholder", "#8A8A93"),
 									TextSize = 12,
 									BackgroundTransparency = 1,
-									TextTransparency = Type == "Dropdown" and 0.2 or 0.15,
-									LayoutOrder = 999,
+									TextTransparency = 0.15,
+									LayoutOrder = 2,
 									AutomaticSize = "Y",
 									TextWrapped = true,
 									Size = UDim2.new(1, 0, 0, 0),
 									Visible = TabMain.Desc and true or false,
 									Name = "Desc",
+									ZIndex = 14,
 								}),
 								New("UIListLayout", {
-									Padding = UDim.new(0, math.max(math.floor(TabPadding / 3), 2)),
+									Padding = UDim.new(0, 2),
 									FillDirection = "Vertical",
 								}),
 							}),
@@ -467,13 +548,6 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 					},
 					true
 				)
-
-				if TabMain.Locked then
-					TabMain.UIElements.TabItem.Frame.Title.TextLabel.TextTransparency = 0.6
-					if TabMain.UIElements.TabIcon and TabMain.UIElements.TabIcon:FindFirstChild("ImageLabel") then
-						TabMain.UIElements.TabIcon.ImageLabel.ImageTransparency = 0.6
-					end
-				end
 
 				if Dropdown.Multi and typeof(Dropdown.Value) == "string" then
 					for _, i in next, Dropdown.Values do
@@ -504,15 +578,7 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 					TabMain.Selected = currentValue == TabMain.Name
 				end
 
-				if TabMain.Selected and not TabMain.Locked then
-					TabMain.UIElements.TabItem.ImageTransparency = TabBackgroundTransparency
-					TabMain.UIElements.TabItem.Highlight.ImageTransparency = 0.55
-					TabMain.UIElements.TabItem.Frame.Title.TextLabel.TextTransparency = 0
-					if TabMain.UIElements.TabIcon and TabMain.UIElements.TabIcon:FindFirstChild("ImageLabel") then
-						TabMain.UIElements.TabIcon.ImageLabel.ImageTransparency = 0
-					end
-				end
-
+				SetRowSelectedVisual(TabMain, TabMain.Selected, TabMain.Locked, true)
 				Dropdown.Tabs[Index] = TabMain
 
 				if Type == "Dropdown" then
@@ -527,25 +593,12 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 							end
 							if not TabMain.Selected then
 								TabMain.Selected = true
-								Tween(TabMain.UIElements.TabItem, 0.1, { ImageTransparency = TabBackgroundTransparency }):Play()
-								Tween(TabMain.UIElements.TabItem.Highlight, 0.1, { ImageTransparency = 0.55 }):Play()
-								Tween(TabMain.UIElements.TabItem.Frame.Title.TextLabel, 0.1, { TextTransparency = 0 }):Play()
-								if TabMain.UIElements.TabIcon and TabMain.UIElements.TabIcon:FindFirstChild("ImageLabel") then
-									Tween(TabMain.UIElements.TabIcon.ImageLabel, 0.1, { ImageTransparency = 0 }):Play()
-								end
 								table.insert(Dropdown.Value, TabMain.Original)
 							else
 								if not Dropdown.AllowNone and #Dropdown.Value <= 1 then
 									return
 								end
 								TabMain.Selected = false
-								Tween(TabMain.UIElements.TabItem, 0.1, { ImageTransparency = 1 }):Play()
-								Tween(TabMain.UIElements.TabItem.Highlight, 0.1, { ImageTransparency = 1 }):Play()
-								Tween(TabMain.UIElements.TabItem.Frame.Title.TextLabel, 0.1, { TextTransparency = 0.35 }):Play()
-								if TabMain.UIElements.TabIcon and TabMain.UIElements.TabIcon:FindFirstChild("ImageLabel") then
-									Tween(TabMain.UIElements.TabIcon.ImageLabel, 0.1, { ImageTransparency = 0.25 }):Play()
-								end
-
 								for i, v in next, Dropdown.Value do
 									if (typeof(v) == "table" and v.Title == TabMain.Name) or (v == TabMain.Name) then
 										table.remove(Dropdown.Value, i)
@@ -553,23 +606,14 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 									end
 								end
 							end
+							SetRowSelectedVisual(TabMain, TabMain.Selected, false, false)
 						else
 							for _, otherTab in next, Dropdown.Tabs do
-								Tween(otherTab.UIElements.TabItem, 0.1, { ImageTransparency = 1 }):Play()
-								Tween(otherTab.UIElements.TabItem.Highlight, 0.1, { ImageTransparency = 1 }):Play()
-								Tween(otherTab.UIElements.TabItem.Frame.Title.TextLabel, 0.1, { TextTransparency = 0.35 }):Play()
-								if otherTab.UIElements.TabIcon and otherTab.UIElements.TabIcon:FindFirstChild("ImageLabel") then
-									Tween(otherTab.UIElements.TabIcon.ImageLabel, 0.1, { ImageTransparency = 0.25 }):Play()
-								end
 								otherTab.Selected = false
+								SetRowSelectedVisual(otherTab, false, otherTab.Locked, false)
 							end
 							TabMain.Selected = true
-							Tween(TabMain.UIElements.TabItem, 0.1, { ImageTransparency = TabBackgroundTransparency }):Play()
-							Tween(TabMain.UIElements.TabItem.Highlight, 0.1, { ImageTransparency = 0.55 }):Play()
-							Tween(TabMain.UIElements.TabItem.Frame.Title.TextLabel, 0.1, { TextTransparency = 0 }):Play()
-							if TabMain.UIElements.TabIcon and TabMain.UIElements.TabIcon:FindFirstChild("ImageLabel") then
-								Tween(TabMain.UIElements.TabIcon.ImageLabel, 0.1, { ImageTransparency = 0 }):Play()
-							end
+							SetRowSelectedVisual(TabMain, true, false, false)
 							Dropdown.Value = TabMain.Original
 						end
 						Callback()
@@ -577,10 +621,10 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 				elseif Type == "Menu" then
 					if not TabMain.Locked then
 						Creator.AddSignal(TabMain.UIElements.TabItem.MouseEnter, function()
-							Tween(TabMain.UIElements.TabItem, 0.08, { ImageTransparency = TabBackgroundTransparency }):Play()
+							SetRowSelectedVisual(TabMain, true, false, false)
 						end)
 						Creator.AddSignal(TabMain.UIElements.TabItem.MouseLeave, function()
-							Tween(TabMain.UIElements.TabItem, 0.08, { ImageTransparency = 1 }):Play()
+							SetRowSelectedVisual(TabMain, false, false, false)
 						end)
 					end
 					Creator.AddSignal(TabMain.UIElements.TabItem.MouseButton1Click, function()
@@ -591,16 +635,12 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 					end)
 				end
 			else
-				require("../../elements/Divider"):New({ Parent = Dropdown.UIElements.Menu.Frame.ScrollingFrame })
+				require("../../elements/Divider"):New({ Parent = ScrollingFrame })
 			end
 		end
 
-		Dropdown.UIElements.MenuCanvas.Size = UDim2.new(
-			0,
-			(Dropdown.MenuWidth or 180) + 28,
-			Dropdown.UIElements.MenuCanvas.Size.Y.Scale,
-			Dropdown.UIElements.MenuCanvas.Size.Y.Offset
-		)
+		local menuWidth = math.max((Dropdown.MenuWidth or 180) + 28, 196)
+		Dropdown.UIElements.MenuCanvas.Size = UDim2.new(0, menuWidth, 0, Dropdown.UIElements.MenuCanvas.Size.Y.Offset)
 		RecalculateCanvasSize()
 		RecalculateListSize()
 
@@ -632,6 +672,7 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		openSeq = openSeq + 1
 		local mySeq = openSeq
 		Dropdown.Opened = true
+		Dropdown.UIElements.Menu.ImageColor3 = GetThemeColor("DropdownBackground", "#141417")
 		Dropdown.UIElements.Menu.Visible = true
 		Dropdown.UIElements.MenuCanvas.Visible = true
 		Dropdown.UIElements.MenuCanvas.Active = true
@@ -641,12 +682,13 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 
 		if Config.ArkxiUI and Config.ArkxiUI.ReducedMotion then
 			Dropdown.UIElements.Menu.Size = UDim2.new(1, 0, 1, 0)
-			Dropdown.UIElements.Menu.ImageTransparency = 0.02
+			Dropdown.UIElements.Menu.ImageTransparency = 0
 		else
 			Dropdown.UIElements.Menu.Size = UDim2.new(1, 0, 0, 0)
+			Dropdown.UIElements.Menu.ImageTransparency = 0
 			Tween(Dropdown.UIElements.Menu, 0.14, {
 				Size = UDim2.new(1, 0, 1, 0),
-				ImageTransparency = 0.02,
+				ImageTransparency = 0,
 			}, Enum.EasingStyle.Quart, Enum.EasingDirection.Out):Play()
 		end
 
@@ -654,6 +696,8 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 			if destroyed or openSeq ~= mySeq or Dropdown.Locked then
 				return
 			end
+			RecalculateCanvasSize()
+			RecalculateListSize()
 			UpdatePosition()
 		end)
 	end
@@ -666,7 +710,7 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		local mySeq = openSeq
 		Dropdown.Opened = false
 
-		local dur = (Config.ArkxiUI and Config.ArkxiUI.ReducedMotion) and 0 or 0.18
+		local dur = (Config.ArkxiUI and Config.ArkxiUI.ReducedMotion) and 0 or 0.16
 		if dur == 0 then
 			Dropdown.UIElements.Menu.Size = UDim2.new(1, 0, 0, 0)
 			Dropdown.UIElements.Menu.ImageTransparency = 1

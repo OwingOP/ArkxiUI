@@ -73,7 +73,54 @@ function Element:New(Config)
 		InputComponent.Position = UDim2.new(1, 0, Config.Window.NewElements and 0 or 0.5, 0)
 		InputComponent.AnchorPoint = Vector2.new(1, Config.Window.NewElements and 0 or 0.5)
 
-		local clearIconData = Creator.Icon("x")
+		local clearIconData = Creator.Icon("close-circle-linear")
+		local clearVisual
+		if clearIconData and clearIconData[1] and clearIconData[1] ~= "" then
+			clearVisual = New("ImageLabel", {
+				Size = UDim2.new(0, 14, 0, 14),
+				Position = UDim2.new(0.5, 0, 0.5, 0),
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				BackgroundTransparency = 1,
+				Image = clearIconData[1],
+				ImageRectSize = (clearIconData[2] and clearIconData[2].ImageRectSize) or Vector2.new(0, 0),
+				ImageRectOffset = (clearIconData[2] and clearIconData[2].ImageRectPosition) or Vector2.new(0, 0),
+				ImageTransparency = 0.15,
+				ThemeTag = {
+					ImageColor3 = "Icon",
+				},
+				ImageColor3 = Color3.fromHex("#A1A1AA"),
+				ZIndex = 6,
+			})
+		else
+			clearVisual = New("Frame", {
+				Size = UDim2.new(0, 12, 0, 12),
+				Position = UDim2.new(0.5, 0, 0.5, 0),
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				BackgroundTransparency = 1,
+				ZIndex = 6,
+			}, {
+				New("Frame", {
+					Size = UDim2.new(0, 10, 0, 1.5),
+					Position = UDim2.new(0.5, 0, 0.5, 0),
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Rotation = 45,
+					BorderSizePixel = 0,
+					ThemeTag = { BackgroundColor3 = "Icon" },
+					BackgroundColor3 = Color3.fromHex("#A1A1AA"),
+					ZIndex = 6,
+				}),
+				New("Frame", {
+					Size = UDim2.new(0, 10, 0, 1.5),
+					Position = UDim2.new(0.5, 0, 0.5, 0),
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Rotation = -45,
+					BorderSizePixel = 0,
+					ThemeTag = { BackgroundColor3 = "Icon" },
+					BackgroundColor3 = Color3.fromHex("#A1A1AA"),
+					ZIndex = 6,
+				}),
+			})
+		end
 		ClearButton = New("TextButton", {
 			Size = UDim2.new(0, 44, 0, 44),
 			Position = UDim2.new(1, 6, 0.5, 0),
@@ -84,21 +131,9 @@ function Element:New(Config)
 			Visible = Input.Value ~= "",
 			Parent = InputComponent.Frame,
 			Name = "ClearButton",
-			ZIndex = 4,
+			ZIndex = 6,
 		}, {
-			New("ImageLabel", {
-				Size = UDim2.new(0, 14, 0, 14),
-				Position = UDim2.new(0.5, 0, 0.5, 0),
-				AnchorPoint = Vector2.new(0.5, 0.5),
-				BackgroundTransparency = 1,
-				Image = clearIconData and clearIconData[1] or "",
-				ImageRectSize = (clearIconData and clearIconData[2] and clearIconData[2].ImageRectSize) or Vector2.new(0, 0),
-				ImageRectOffset = (clearIconData and clearIconData[2] and clearIconData[2].ImageRectPosition) or Vector2.new(0, 0),
-				ImageTransparency = 0.25,
-				ThemeTag = {
-					ImageColor3 = "Icon",
-				},
-			}),
+			clearVisual,
 		})
 
 		local function SyncClearVisibility()

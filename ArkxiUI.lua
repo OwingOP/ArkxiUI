@@ -143,6 +143,108 @@ function DynamicShapeModule:Init(CreatorObj)
 	return self.New
 end
 
+-- Shared weak-keyed auto-shape registry (0 per-element RBXScriptConnections!)
+local _autoShapes = setmetatable({}, { __mode = "k" })
+local _viewportConn = nil
+local _flushPending = false
+
+local function _syncEntry(inst, entry)
+	if not inst or not inst.Parent or not entry then
+		return
+	end
+	local abs = inst.AbsoluteSize
+	if not abs then
+		return
+	end
+	local liveScale = math.max((Creator and Creator.UIScale) or 1, 0.05)
+	local X = math.round(abs.X / liveScale)
+	local Y = math.round(abs.Y / liveScale)
+	if X <= 0 or Y <= 0 then
+		return
+	end
+	local radius = entry.radius
+	local effectiveRadius = (radius and radius ~= 0) and math.min(radius, math.min(X, Y) / 2) or (math.min(X, Y) / 2)
+	local SquircleRatio = DynamicShapeModule.Shapes.Squircle.Radius / 1024
+	local RadiusRatio = effectiveRadius / math.min(X, Y)
+	local suffix = entry.suffix or ""
+	local newType
+	if X > Y * 1.12 then
+		newType = (RadiusRatio >= SquircleRatio and "SquircleH" or "Squircle") .. suffix
+	elseif Y > X * 1.12 then
+		newType = (RadiusRatio >= SquircleRatio and "SquircleV" or "Squircle") .. suffix
+	elseif X == Y then
+		newType = (RadiusRatio >= SquircleRatio and "Circle" or "Squircle") .. suffix
+	else
+		newType = "Squircle" .. suffix
+	end
+	if entry.wrapper then
+		if newType ~= entry.wrapper:GetType() then
+			entry.wrapper:SetType(newType)
+		end
+	else
+		if newType ~= entry.lastType then
+			local sp = DynamicShapeModule.Shapes[newType]
+			if sp then
+				entry.lastType = newType
+				inst.Image = sp.Image
+				inst.SliceCenter = sp.Rect
+				inst.SliceScale = math.max(effectiveRadius / sp.Radius, 0.0001)
+			end
+		end
+	end
+end
+
+function DynamicShapeModule.SyncAll()
+	for inst, entry in pairs(_autoShapes) do
+		if inst and inst.Parent then
+			pcall(_syncEntry, inst, entry)
+		end
+	end
+end
+
+local function _ensureViewportWatch()
+	if _viewportConn or not Creator or not Creator.AddSignal then
+		return
+	end
+	pcall(function()
+		local cam = workspace and workspace.CurrentCamera
+		if cam and cam.GetPropertyChangedSignal then
+			_viewportConn = Creator.AddSignal(cam:GetPropertyChangedSignal("ViewportSize"), function()
+				DynamicShapeModule.SyncAll()
+			end)
+		end
+	end)
+end
+
+function DynamicShapeModule.RegisterAutoShape(inst, radius, suffix, wrapper, initialType)
+	if not inst then
+		return
+	end
+	_autoShapes[inst] = {
+		radius = tonumber(radius) or 0,
+		suffix = suffix or "",
+		wrapper = wrapper,
+		lastType = initialType,
+	}
+	_ensureViewportWatch()
+	if not _flushPending then
+		_flushPending = true
+		if task and type(task.defer) == "function" then
+			task.defer(function()
+				_flushPending = false
+				DynamicShapeModule.SyncAll()
+			end)
+		else
+			_flushPending = false
+			DynamicShapeModule.SyncAll()
+		end
+	end
+end
+
+function DynamicShapeModule.ResetViewportWatch()
+	_viewportConn = nil
+end
+
 function DynamicShapeModule:New(Radius, Type, Properties, Children, IsButton, IsSlice)
 	local Wrapper = {
 		Radius = Radius or 0,
@@ -207,79 +309,11 @@ function DynamicShapeModule:New(Radius, Type, Properties, Children, IsButton, Is
 	Wrapper:SetType(Type, true)
 	Wrapper:SetRadius(Radius)
 
-	local sizeConn
-	sizeConn = Creator.AddSignal(ImageLabel:GetPropertyChangedSignal("AbsoluteSize"), function()
-		if not ImageLabel or not ImageLabel.Parent then
-			return
-		end
-		local Shape = GetShape(Wrapper.Type)
-		if Shape.AutoChange == false then
-			return
-		end
-
-		if string.find(Wrapper.Type, "Squircle") then
-			local Glass = string.find(Wrapper.Type, "Glass") and "Glass" or nil
-			local Outline = string.find(Wrapper.Type, "Outline") and "Outline" or nil
-
-			local liveScale = math.max((Creator and Creator.UIScale) or 1, 0.05)
-			local X = math.round(ImageLabel.AbsoluteSize.X / liveScale)
-			local Y = math.round(ImageLabel.AbsoluteSize.Y / liveScale)
-			if X <= 0 or Y <= 0 then
-				return
-			end
-
-			local effectiveRadius = Wrapper.Radius ~= 0 and Wrapper.Radius or math.min(X, Y) / 2
-			local SquircleRatio = DynamicShapeModule.Shapes.Squircle.Radius / 1024
-			local RadiusRatio = effectiveRadius / math.min(X, Y)
-
-			local newType
-
-			if X > Y then
-				if RadiusRatio >= SquircleRatio then
-					newType = "SquircleH" .. (Outline or Glass or "")
-				else
-					newType = "Squircle" .. (Outline or Glass or "")
-				end
-			elseif X < Y then
-				if RadiusRatio >= SquircleRatio then
-					newType = "SquircleV" .. (Outline or Glass or "")
-				else
-					newType = "Squircle" .. (Outline or Glass or "")
-				end
-			else
-				if RadiusRatio >= SquircleRatio then
-					newType = "Circle" .. (Outline or Glass or "")
-				else
-					newType = "Squircle" .. (Outline or Glass or "")
-				end
-			end
-
-			if newType ~= Wrapper:GetType() then
-				Wrapper:SetType(newType)
-			end
-		end
-	end)
-
-	if ImageLabel.Destroying then
-		local destroyConn
-		destroyConn = Creator.AddSignal(ImageLabel.Destroying, function()
-			if sizeConn then
-				if Creator.RemoveSignal then
-					Creator.RemoveSignal(sizeConn)
-				else
-					pcall(function() sizeConn:Disconnect() end)
-				end
-				sizeConn = nil
-			end
-			if destroyConn then
-				if Creator.RemoveSignal then
-					Creator.RemoveSignal(destroyConn)
-				else
-					pcall(function() destroyConn:Disconnect() end)
-				end
-				destroyConn = nil
-			end
-		end)
+	local initShape = GetShape(Type)
+	if initShape.AutoChange ~= false and string.find(Wrapper.Type, "Squircle", 1, true) then
+		local suffix = string.find(Wrapper.Type, "Glass", 1, true) and "Glass"
+			or (string.find(Wrapper.Type, "Outline", 1, true) and "Outline" or "")
+		DynamicShapeModule.RegisterAutoShape(ImageLabel, Radius, suffix, Wrapper, Wrapper.Type)
 	end
 
 	return ImageLabel, Wrapper
@@ -366,9 +400,32 @@ local SOLAR_ALIASES = {
 	palette   = { solar = "palette",             lucide = "palette" },
 	layers    = { solar = "layers",              lucide = "layers" },
 	refresh   = { solar = "refresh",             lucide = "refresh-cw" },
-	heart     = { solar = "heart",               lucide = "heart" },
-	swords    = { lucide = "swords" },
-	minus     = { lucide = "minus" },
+	heart                = { solar = "heart",                lucide = "heart" },
+	swords               = { solar = "shield",               lucide = "swords" },
+	minus                = { solar = "minus-circle",         lucide = "minus" },
+	expand               = { solar = "full-screen",          lucide = "expand" },
+	["chevron-down"]     = { solar = "alt-arrow-down",       lucide = "chevron-down" },
+	["chevron-left"]     = { solar = "alt-arrow-left",       lucide = "chevron-left" },
+	["chevron-right"]    = { solar = "alt-arrow-right",      lucide = "chevron-right" },
+	["chevron-up"]       = { solar = "alt-arrow-up",         lucide = "chevron-up" },
+	["chevrons-up-down"] = { solar = "sort-vertical",        lucide = "chevrons-up-down" },
+	["eye-off"]          = { solar = "eye-closed",           lucide = "eye-off" },
+	["trash-2"]          = { solar = "trash-bin-trash",      lucide = "trash-2" },
+	["triangle-alert"]   = { solar = "danger-triangle",      lucide = "triangle-alert" },
+	["chart-bar"]        = { solar = "chart-2",              lucide = "chart-bar" },
+	["columns-2"]        = { solar = "sidebar-minimalistic", lucide = "columns-2" },
+	["rows-2"]           = { solar = "hamburger-menu",       lucide = "rows-2" },
+	image                = { solar = "gallery-minimalistic", lucide = "image" },
+	["layout-grid"]      = { solar = "widget-2",             lucide = "layout-grid" },
+	["move-vertical"]    = { solar = "transfer-vertical",    lucide = "move-vertical" },
+	["sliders-horizontal"]   = { solar = "tuning-3",         lucide = "sliders-horizontal" },
+	["square-mouse-pointer"] = { solar = "cursor-square",    lucide = "square-mouse-pointer" },
+	["table-of-contents"]    = { solar = "list",             lucide = "table-of-contents" },
+	["text-cursor-input"]    = { solar = "text-field",       lucide = "text-cursor-input" },
+	["toggle-right"]         = { solar = "slider-horizontal",lucide = "toggle-right" },
+	type                 = { solar = "text-square",          lucide = "type" },
+	frown                = { solar = "sad-circle",           lucide = "frown" },
+	panda                = { solar = "shield",               lucide = "shield" },
 }
 
 local function httpGet(url)
@@ -683,7 +740,7 @@ function IconModule.Icon(Icon, Type, DefaultFormat)
 
 	local direct = lookupRawPack(targetType, iconName, DefaultFormat)
 	if direct then return direct end
-	if not iconType and targetType ~= "solar" then
+	if targetType ~= "solar" then
 		local sHit = lookupSolar(iconName, styleOverride, DefaultFormat)
 		if sHit then return sHit end
 	end
@@ -844,6 +901,7 @@ return function(Creator)
 		Sidebar = "PanelBackground",
 		Control = "Button",
 		Border = "Outline",
+		ControlBorder = Color3.fromHex("#36363D"),
 		TextSecondary = "ElementDesc",
 		ToggleOff = Color3.fromHex("#2E2E33"),
 		ToggleThumbOff = Color3.fromHex("#A1A1AA"),
@@ -858,6 +916,7 @@ return function(Creator)
 		SliderIcon = "Icon",
 
 		Slider = "Primary",
+		SliderTrack = Color3.fromHex("#323238"),
 		SliderThumb = "White",
 		SliderIconFrom = "SliderIcon",
 		SliderIconTo = "SliderIcon",
@@ -1054,9 +1113,13 @@ local ActiveTweens = setmetatable({}, { __mode = "k" })
 
 function Creator.SetUIScale(Scale)
 	Scale = math.max(tonumber(Scale) or 1, 0.05)
+	local changed = (Creator.UIScale ~= Scale)
 	Creator.UIScale = Scale
 	if ArkxiUI then
 		ArkxiUI.UIScale = Scale
+	end
+	if changed and DynamicShapeModule and type(DynamicShapeModule.SyncAll) == "function" then
+		DynamicShapeModule.SyncAll()
 	end
 	return Scale
 end
@@ -1132,6 +1195,9 @@ function Creator.DisconnectAll()
 	Creator.ThemeChangeCallbacks = {}
 	Creator.FontObjects = {}
 	Creator.Objects = {}
+	if DynamicShapeModule and type(DynamicShapeModule.ResetViewportWatch) == "function" then
+		DynamicShapeModule.ResetViewportWatch()
+	end
 end
 
 function Creator.SafeCallback(Function, ...)
@@ -2193,10 +2259,10 @@ function Button.New(Title, Icon, Callback, Variant, Parent, Dialog, FullRounded,
 			local fg = Creator.GetTextColorForHSB and Creator.GetTextColorForHSB(bg) or Color3.fromHex("#0A0A0B")
 			return bg, fg, 0, Color3.fromHex("#FFFFFF"), 0.82
 		elseif Variant == "Secondary" then
-			local bg = GetThemeColor("Button", "#26262A")
+			local bg = GetThemeColor("Control", "#222226")
 			local fg = GetThemeColor("Text", "#F5F5F7")
-			local border = GetThemeColor("Outline", "#2C2C30")
-			return bg, fg, 0.06, border, 0.15
+			local border = GetThemeColor("InputOutline", "#36363D")
+			return bg, fg, 0, border, 0.08
 		else
 			local bg = GetThemeColor("Button", "#26262A")
 			local fg = GetThemeColor("Text", "#F5F5F7")
@@ -2358,10 +2424,10 @@ local Tween = Creator.Tween
 local CreateButton = __arkxi_mods.load("src/components/ui/Button.lua").New
 
 local NotificationModule = {
-	Size = UDim2.new(0, 300, 1, -100 - 56),
-	SizeLower = UDim2.new(0, 300, 1, -56),
-	UICorner = 16,
-	UIPadding = 14,
+	Size = UDim2.new(0, 280, 1, -100 - 56),
+	SizeLower = UDim2.new(0, 280, 1, -56),
+	UICorner = 14,
+	UIPadding = 12,
 	Holder = nil,
 	NotificationIndex = 0,
 	Notifications = {},
@@ -2378,7 +2444,7 @@ function NotificationModule.Init(Parent)
 	end
 
 	NotModule.Frame = New("Frame", {
-		Position = UDim2.new(1, -18, 0, 56),
+		Position = UDim2.new(1, -16, 0, 56),
 		AnchorPoint = Vector2.new(1, 0),
 		Size = NotificationModule.Size,
 		Parent = Parent,
@@ -2391,14 +2457,14 @@ function NotificationModule.Init(Parent)
 			Padding = UDim.new(0, 8),
 		}),
 		New("UIPadding", {
-			PaddingBottom = UDim.new(0, 20),
+			PaddingBottom = UDim.new(0, 16),
 		}),
 	})
 
 	local function clampWidth()
 		local cam = workspace.CurrentCamera
 		local vpW = (cam and cam.ViewportSize and cam.ViewportSize.X) or 1280
-		local w = math.clamp(vpW - 36, 220, 320)
+		local w = math.clamp(vpW - 32, 220, 280)
 		local hOffset = NotModule.Lower and -56 or -156
 		NotModule.Frame.Size = UDim2.new(0, w, 1, hOffset)
 	end
@@ -2442,27 +2508,52 @@ function NotificationModule.New(Config)
 			Notification.IconThemed ~= false,
 			"Icon"
 		)
-		Icon.Size = UDim2.new(0, 22, 0, 22)
-		Icon.Position = UDim2.new(0, NotificationModule.UIPadding, 0, NotificationModule.UIPadding + 1)
+		Icon.Size = UDim2.new(0, 18, 0, 18)
+		Icon.Position = UDim2.new(0, NotificationModule.UIPadding, 0, NotificationModule.UIPadding + 2)
+		Icon.ZIndex = 4
 	end
 
 	local CloseButton
 	if Notification.CanClose then
 		local CloseIconData = Creator.Icon("x")
+		local hasCloseImg = CloseIconData and CloseIconData[1] and CloseIconData[1] ~= ""
 		CloseButton = New("ImageButton", {
-			Image = CloseIconData and CloseIconData[1] or "",
-			ImageRectSize = CloseIconData and CloseIconData[2] and CloseIconData[2].ImageRectSize,
-			ImageRectOffset = CloseIconData and CloseIconData[2] and CloseIconData[2].ImageRectPosition,
+			Image = hasCloseImg and CloseIconData[1] or "",
+			ImageRectSize = hasCloseImg and CloseIconData[2] and CloseIconData[2].ImageRectSize or nil,
+			ImageRectOffset = hasCloseImg and CloseIconData[2] and CloseIconData[2].ImageRectPosition or nil,
 			BackgroundTransparency = 1,
-			Size = UDim2.new(0, 16, 0, 16),
+			Size = UDim2.new(0, 14, 0, 14),
 			Position = UDim2.new(1, -NotificationModule.UIPadding, 0, NotificationModule.UIPadding + 2),
 			AnchorPoint = Vector2.new(1, 0),
 			ThemeTag = {
 				ImageColor3 = "Icon",
 			},
-			ImageTransparency = 0.35,
+			ImageTransparency = 0.25,
 			ZIndex = 6,
 		}, {
+			not hasCloseImg and New("Frame", {
+				Size = UDim2.new(0, 10, 0, 10),
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.new(0.5, 0, 0.5, 0),
+				BackgroundTransparency = 1,
+			}, {
+				New("Frame", {
+					Size = UDim2.new(0, 11, 0, 1.5),
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Position = UDim2.new(0.5, 0, 0.5, 0),
+					Rotation = 45,
+					BorderSizePixel = 0,
+					ThemeTag = { BackgroundColor3 = "Icon" },
+				}, { New("UICorner", { CornerRadius = UDim.new(1, 0) }) }),
+				New("Frame", {
+					Size = UDim2.new(0, 11, 0, 1.5),
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Position = UDim2.new(0.5, 0, 0.5, 0),
+					Rotation = -45,
+					BorderSizePixel = 0,
+					ThemeTag = { BackgroundColor3 = "Icon" },
+				}, { New("UICorner", { CornerRadius = UDim.new(1, 0) }) }),
+			}) or nil,
 			New("TextButton", {
 				Size = UDim2.new(0, 44, 0, 44),
 				BackgroundTransparency = 1,
@@ -2497,7 +2588,7 @@ function NotificationModule.New(Config)
 	})
 
 	local TextContainer = New("Frame", {
-		Size = UDim2.new(1, Notification.Icon and (-22 - NotificationModule.UIPadding) or 0, 0, 0),
+		Size = UDim2.new(1, Notification.Icon and (-18 - NotificationModule.UIPadding) or 0, 0, 0),
 		Position = UDim2.new(1, 0, 0, 0),
 		AnchorPoint = Vector2.new(1, 0),
 		BackgroundTransparency = 1,
@@ -2512,12 +2603,12 @@ function NotificationModule.New(Config)
 		}),
 		New("TextLabel", {
 			AutomaticSize = "Y",
-			Size = UDim2.new(1, -28, 0, 0),
+			Size = UDim2.new(1, -24, 0, 0),
 			TextWrapped = true,
 			TextXAlignment = "Left",
 			RichText = true,
 			BackgroundTransparency = 1,
-			TextSize = 15,
+			TextSize = 14,
 			ThemeTag = {
 				TextColor3 = "NotificationTitle",
 				TextTransparency = "NotificationTitleTransparency",
@@ -2526,7 +2617,7 @@ function NotificationModule.New(Config)
 			FontFace = Font.new(Creator.Font, Enum.FontWeight.SemiBold),
 		}),
 		New("UIListLayout", {
-			Padding = UDim.new(0, 5),
+			Padding = UDim.new(0, 4),
 		}),
 	})
 
@@ -2538,7 +2629,7 @@ function NotificationModule.New(Config)
 			TextXAlignment = "Left",
 			RichText = true,
 			BackgroundTransparency = 1,
-			TextSize = 13.5,
+			TextSize = 12.5,
 			ThemeTag = {
 				TextColor3 = "NotificationContent",
 				TextTransparency = "NotificationContentTransparency",
@@ -2600,25 +2691,22 @@ function NotificationModule.New(Config)
 		Position = UDim2.new(1.3, 0, 1, 0),
 		AnchorPoint = Vector2.new(0, 1),
 		AutomaticSize = "Y",
-		ImageTransparency = 0.06,
+		BackgroundColor3 = Color3.fromHex("#121215"),
+		BackgroundTransparency = 0,
+		ImageColor3 = Color3.fromHex("#121215"),
+		ImageTransparency = 0,
 		ThemeTag = {
 			ImageColor3 = "Notification",
+			BackgroundColor3 = "Notification",
 		},
 	}, {
-		Creator.NewRoundFrame(NotificationModule.UICorner, "Squircle", {
-			Size = UDim2.new(1, 0, 1, 0),
-			ThemeTag = {
-				ImageColor3 = "Notification2",
-				ImageTransparency = "Notification2Transparency",
-			},
-		}),
-		Creator.NewRoundFrame(NotificationModule.UICorner, "SquircleOutline", {
-			Size = UDim2.new(1, 0, 1, 0),
-			ImageTransparency = 0.82,
-			ThemeTag = {
-				ImageColor3 = "Outline",
-			},
-			ZIndex = 5,
+		New("UICorner", { CornerRadius = UDim.new(0, NotificationModule.UICorner) }),
+		New("UIStroke", {
+			Thickness = 1,
+			ApplyStrokeMode = "Border",
+			Color = Color3.fromHex("#2E2E33"),
+			Transparency = 0,
+			ThemeTag = { Color = "Outline" },
 		}),
 		DurationTrack,
 		BgImage,
@@ -3254,12 +3342,20 @@ local Creator = __arkxi_mods.load("src/modules/Creator.lua")
 local New = Creator.New
 local Tween = Creator.Tween
 
+local function GetThemeColor(key, fallbackHex)
+	local val = Creator.GetThemeProperty and Creator.GetThemeProperty(key, Creator.Theme)
+	if typeof(val) == "Color3" then
+		return val
+	end
+	return Color3.fromHex(fallbackHex)
+end
+
 function Input.New(Placeholder, Icon, Parent, Type, Callback, OnChange, Radius, ClearTextOnFocus, RemoveGlass)
 	Type = Type or "Input"
 	local CornerRadius = Radius or 10
 	local IconInputFrame
 	local IconData = (Icon and Icon ~= "") and Creator.Icon(Icon) or nil
-	if IconData then
+	if IconData and IconData[1] and IconData[1] ~= "" then
 		IconInputFrame = New("ImageLabel", {
 			Image = IconData[1],
 			ImageRectSize = (IconData[2] and IconData[2].ImageRectSize) or Vector2.new(0, 0),
@@ -3269,6 +3365,8 @@ function Input.New(Placeholder, Icon, Parent, Type, Callback, OnChange, Radius, 
 			ThemeTag = {
 				ImageColor3 = "Icon",
 			},
+			ImageColor3 = GetThemeColor("Icon", "#A1A1AA"),
+			ZIndex = 3,
 		})
 	end
 
@@ -3291,6 +3389,9 @@ function Input.New(Placeholder, Icon, Parent, Type, Callback, OnChange, Radius, 
 			PlaceholderColor3 = "Placeholder",
 			TextColor3 = "Text",
 		},
+		PlaceholderColor3 = GetThemeColor("Placeholder", "#8A8A93"),
+		TextColor3 = GetThemeColor("Text", "#F5F5F7"),
+		ZIndex = 3,
 	})
 
 	local FocusStroke = New("UIStroke", {
@@ -3300,15 +3401,18 @@ function Input.New(Placeholder, Icon, Parent, Type, Callback, OnChange, Radius, 
 		ThemeTag = {
 			Color = "Accent",
 		},
+		Color = GetThemeColor("Accent", "#F5F5F7"),
 	})
 
 	local Surface = Creator.NewRoundFrame(CornerRadius, "Squircle", {
 		Size = UDim2.new(1, 0, 1, 0),
 		Name = "Frame",
 		ThemeTag = {
-			ImageColor3 = "InputBackground",
-			ImageTransparency = "LabelBackgroundTransparency",
+			ImageColor3 = "Control",
 		},
+		ImageColor3 = GetThemeColor("Control", "#222226"),
+		ImageTransparency = 0,
+		ZIndex = 1,
 	}, {
 		New("UICorner", {
 			CornerRadius = UDim.new(0, CornerRadius),
@@ -3340,24 +3444,19 @@ function Input.New(Placeholder, Icon, Parent, Type, Callback, OnChange, Radius, 
 			BackgroundTransparency = 1,
 			Name = "Frame",
 		}, {
-			Creator.NewRoundFrame(CornerRadius, "Squircle", {
-				ThemeTag = {
-					ImageColor3 = "Button",
-				},
-				Size = UDim2.new(1, 0, 1, 0),
-				ImageTransparency = 0.25,
-			}),
+			Surface,
 			not RemoveGlass and Creator.NewRoundFrame(CornerRadius, "SquircleOutline", {
 				ThemeTag = {
 					ImageColor3 = "InputOutline",
 				},
+				ImageColor3 = GetThemeColor("InputOutline", "#36363D"),
 				Size = UDim2.new(1, 0, 1, 0),
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				Position = UDim2.new(0.5, 0, 0.5, 0),
-				ImageTransparency = 0.15,
+				ImageTransparency = 0.08,
 				Name = "Outline",
+				ZIndex = 2,
 			}) or nil,
-			Surface,
 		}),
 	})
 
@@ -3484,7 +3583,7 @@ function DialogModule.Create(Key, Type, Window, ArkxiUI, Parent)
 
 	Dialog.UIElements.MainContainer = Creator.NewRoundFrame(Dialog.UICorner, "Squircle", {
 		Visible = false,
-		ImageTransparency = Key and 0.12 or 1,
+		ImageTransparency = Key and 0 or 1,
 		Parent = Parent or Dialog.UIElements.FullScreen,
 		Position = UDim2.new(0.5, 0, 0.5, 0),
 		AnchorPoint = Vector2.new(0.5, 0.5),
@@ -3498,7 +3597,7 @@ function DialogModule.Create(Key, Type, Window, ArkxiUI, Parent)
 		DialogScale,
 		Creator.NewRoundFrame(Dialog.UICorner, "SquircleOutline", {
 			Size = UDim2.new(1, 0, 1, 0),
-			ImageTransparency = 0.84,
+			ImageTransparency = 0.15,
 			Active = false,
 			ThemeTag = {
 				ImageColor3 = "Outline",
@@ -3546,7 +3645,7 @@ function DialogModule.Create(Key, Type, Window, ArkxiUI, Parent)
 			end
 			local targetAlpha = Creator.GetThemeProperty(Type .. "BackgroundTransparency", Creator.Theme)
 			if typeof(targetAlpha) ~= "number" then
-				targetAlpha = 0.04
+				targetAlpha = 0
 			end
 			Tween(Dialog.UIElements.MainContainer, openDur, { ImageTransparency = targetAlpha }):Play()
 			Tween(DialogScale, openDur, { Scale = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
@@ -4690,47 +4789,48 @@ return function(ArkxiUI, Creator)
 			Success = Color3.fromHex("#6BBF86"),
 			Warning = Color3.fromHex("#D4B46A"),
 			Danger = Color3.fromHex("#CF6B6B"),
-			Background = Color3.fromHex("#0E0E10"),
-			BackgroundTransparency = 0.22,
-			Outline = Color3.fromHex("#2C2C30"),
-			Border = Color3.fromHex("#2C2C30"),
+			Background = Color3.fromHex("#0C0C0E"),
+			BackgroundTransparency = 0,
+			Outline = Color3.fromHex("#2E2E33"),
+			Border = Color3.fromHex("#2E2E33"),
+			ControlBorder = Color3.fromHex("#36363D"),
 			Text = Color3.fromHex("#F5F5F7"),
 			TextSecondary = Color3.fromHex("#A1A1AA"),
 			Placeholder = Color3.fromHex("#8A8A93"),
 			PlaceholderText = Color3.fromHex("#8A8A93"),
-			Button = Color3.fromHex("#26262A"),
-			Control = Color3.fromHex("#26262A"),
+			Button = Color3.fromHex("#222226"),
+			Control = Color3.fromHex("#222226"),
 			Icon = Color3.fromHex("#D4D4D8"),
-			Hover = Color3.fromHex("#1F1F22"),
-			Dialog = Color3.fromHex("#141416"),
-			WindowBackground = Color3.fromHex("#0E0E10"),
+			Hover = Color3.fromHex("#1C1C20"),
+			Dialog = Color3.fromHex("#101013"),
+			WindowBackground = Color3.fromHex("#0C0C0E"),
 			WindowShadow = Color3.fromHex("#000000"),
 			WindowTopbarTitle = Color3.fromHex("#F5F5F7"),
 			WindowTopbarAuthor = Color3.fromHex("#A1A1AA"),
 			WindowTopbarIcon = Color3.fromHex("#F5F5F7"),
 			WindowTopbarButtonIcon = Color3.fromHex("#D4D4D8"),
-			PanelBackground = Color3.fromHex("#0A0A0C"),
-			Sidebar = Color3.fromHex("#0A0A0C"),
-			PanelBackgroundTransparency = 0.35,
-			TabBackground = Color3.fromHex("#141416"),
-			TabBackgroundHover = Color3.fromHex("#1F1F22"),
-			TabBackgroundHoverTransparency = 0.25,
-			TabBackgroundActive = Color3.fromHex("#26262A"),
-			TabBackgroundActiveTransparency = 0.12,
-			TabBorder = Color3.fromHex("#F5F5F7"),
+			PanelBackground = Color3.fromHex("#08080A"),
+			Sidebar = Color3.fromHex("#08080A"),
+			PanelBackgroundTransparency = 0,
+			TabBackground = Color3.fromHex("#141417"),
+			TabBackgroundHover = Color3.fromHex("#1C1C20"),
+			TabBackgroundHoverTransparency = 0,
+			TabBackgroundActive = Color3.fromHex("#222226"),
+			TabBackgroundActiveTransparency = 0,
+			TabBorder = Color3.fromHex("#36363D"),
 			TabTitle = Color3.fromHex("#F5F5F7"),
 			TabIcon = Color3.fromHex("#D4D4D8"),
-			Card = Color3.fromHex("#161618"),
-			CardHover = Color3.fromHex("#1F1F22"),
-			ElementBackground = Color3.fromHex("#161618"),
-			ElementBackgroundHover = Color3.fromHex("#1F1F22"),
-			ElementBackgroundTransparency = 0.08,
+			Card = Color3.fromHex("#141417"),
+			CardHover = Color3.fromHex("#1C1C20"),
+			ElementBackground = Color3.fromHex("#141417"),
+			ElementBackgroundHover = Color3.fromHex("#1C1C20"),
+			ElementBackgroundTransparency = 0,
 			ElementTitle = Color3.fromHex("#F5F5F7"),
 			ElementDesc = Color3.fromHex("#A1A1AA"),
 			ElementIcon = Color3.fromHex("#D4D4D8"),
-			LabelBackground = Color3.fromHex("#161618"),
-			LabelBackgroundTransparency = 0.10,
-			SectionBackground = Color3.fromHex("#111113"),
+			LabelBackground = Color3.fromHex("#141417"),
+			LabelBackgroundTransparency = 0,
+			SectionBackground = Color3.fromHex("#0E0E11"),
 			Toggle = Color3.fromHex("#F5F5F7"),
 			ToggleOff = Color3.fromHex("#2E2E33"),
 			ToggleThumbOff = Color3.fromHex("#A1A1AA"),
@@ -4738,30 +4838,31 @@ return function(ArkxiUI, Creator)
 			Checkbox = Color3.fromHex("#F5F5F7"),
 			CheckboxIcon = Color3.fromHex("#0A0A0B"),
 			Slider = Color3.fromHex("#F5F5F7"),
+			SliderTrack = Color3.fromHex("#323238"),
 			SliderThumb = Color3.fromHex("#FFFFFF"),
 			SliderIcon = Color3.fromHex("#A1A1AA"),
-			Input = Color3.fromHex("#26262A"),
-			InputBackground = Color3.fromHex("#26262A"),
-			InputOutline = Color3.fromHex("#2C2C30"),
-			DropdownBackground = Color3.fromHex("#121214"),
-			DropdownTabBackground = Color3.fromHex("#1F1F22"),
-			PopupBackground = Color3.fromHex("#121214"),
-			PopupBackgroundTransparency = 0.04,
+			Input = Color3.fromHex("#222226"),
+			InputBackground = Color3.fromHex("#222226"),
+			InputOutline = Color3.fromHex("#36363D"),
+			DropdownBackground = Color3.fromHex("#141417"),
+			DropdownTabBackground = Color3.fromHex("#222226"),
+			PopupBackground = Color3.fromHex("#101013"),
+			PopupBackgroundTransparency = 0,
 			PopupTitle = Color3.fromHex("#F5F5F7"),
 			PopupContent = Color3.fromHex("#A1A1AA"),
 			PopupIcon = Color3.fromHex("#F5F5F7"),
-			DialogBackground = Color3.fromHex("#121214"),
-			DialogBackgroundTransparency = 0.04,
+			DialogBackground = Color3.fromHex("#101013"),
+			DialogBackgroundTransparency = 0,
 			DialogTitle = Color3.fromHex("#F5F5F7"),
 			DialogContent = Color3.fromHex("#A1A1AA"),
 			DialogIcon = Color3.fromHex("#F5F5F7"),
-			Notification = Color3.fromHex("#141416"),
-			NotificationBorder = Color3.fromHex("#2C2C30"),
+			Notification = Color3.fromHex("#121215"),
+			NotificationBorder = Color3.fromHex("#2E2E33"),
 			NotificationDuration = Color3.fromHex("#F5F5F7"),
-			Tooltip = Color3.fromHex("#1F1F22"),
+			Tooltip = Color3.fromHex("#1C1C20"),
 			TooltipText = Color3.fromHex("#F5F5F7"),
-			AcrylicMain = Color3.fromHex("#0E0E10"),
-			AcrylicNoise = 0.93,
+			AcrylicMain = Color3.fromHex("#0C0C0E"),
+			AcrylicNoise = 1,
 		},
 
 		["Arkxi-Sapphire"] = {
@@ -4957,35 +5058,39 @@ return function(ArkxiUI, Creator)
 			Warning = Color3.fromHex("#D4B46A"),
 			Danger = Color3.fromHex("#CF6B6B"),
 			Background = Color3.fromHex("#09090B"),
-			BackgroundTransparency = 0.16,
-			Outline = Color3.fromHex("#2C2C30"),
-			Border = Color3.fromHex("#2C2C30"),
+			BackgroundTransparency = 0,
+			Outline = Color3.fromHex("#2E2E33"),
+			Border = Color3.fromHex("#2E2E33"),
+			ControlBorder = Color3.fromHex("#36363D"),
 			Text = Color3.fromHex("#F5F5F7"),
 			TextSecondary = Color3.fromHex("#A1A1AA"),
 			Placeholder = Color3.fromHex("#8A8A93"),
 			PlaceholderText = Color3.fromHex("#8A8A93"),
-			Button = Color3.fromHex("#26262A"),
-			Control = Color3.fromHex("#26262A"),
+			Button = Color3.fromHex("#222226"),
+			Control = Color3.fromHex("#222226"),
 			Icon = Color3.fromHex("#D4D4D8"),
-			Hover = Color3.fromHex("#1F1F22"),
-			Dialog = Color3.fromHex("#0E0E10"),
+			Hover = Color3.fromHex("#1C1C20"),
+			Dialog = Color3.fromHex("#101013"),
 			WindowBackground = Color3.fromHex("#09090B"),
 			WindowShadow = Color3.fromHex("#000000"),
 			WindowTopbarTitle = Color3.fromHex("#F5F5F7"),
 			WindowTopbarAuthor = Color3.fromHex("#A1A1AA"),
 			WindowTopbarIcon = Color3.fromHex("#F5F5F7"),
 			WindowTopbarButtonIcon = Color3.fromHex("#D4D4D8"),
-			PanelBackground = Color3.fromHex("#0A0A0C"),
-			Sidebar = Color3.fromHex("#0A0A0C"),
-			PanelBackgroundTransparency = 0.30,
-			TabBackgroundActive = Color3.fromHex("#26262A"),
-			TabBackgroundActiveTransparency = 0.12,
-			TabBorder = Color3.fromHex("#F5F5F7"),
-			Card = Color3.fromHex("#161618"),
-			CardHover = Color3.fromHex("#1F1F22"),
-			ElementBackground = Color3.fromHex("#161618"),
-			ElementBackgroundHover = Color3.fromHex("#1F1F22"),
-			ElementBackgroundTransparency = 0.06,
+			PanelBackground = Color3.fromHex("#060608"),
+			Sidebar = Color3.fromHex("#060608"),
+			PanelBackgroundTransparency = 0,
+			TabBackground = Color3.fromHex("#141417"),
+			TabBackgroundHover = Color3.fromHex("#1C1C20"),
+			TabBackgroundHoverTransparency = 0,
+			TabBackgroundActive = Color3.fromHex("#222226"),
+			TabBackgroundActiveTransparency = 0,
+			TabBorder = Color3.fromHex("#36363D"),
+			Card = Color3.fromHex("#141417"),
+			CardHover = Color3.fromHex("#1C1C20"),
+			ElementBackground = Color3.fromHex("#141417"),
+			ElementBackgroundHover = Color3.fromHex("#1C1C20"),
+			ElementBackgroundTransparency = 0,
 			ElementTitle = Color3.fromHex("#F5F5F7"),
 			ElementDesc = Color3.fromHex("#A1A1AA"),
 			ElementIcon = Color3.fromHex("#D4D4D8"),
@@ -4996,17 +5101,21 @@ return function(ArkxiUI, Creator)
 			Checkbox = Color3.fromHex("#F5F5F7"),
 			CheckboxIcon = Color3.fromHex("#0A0A0B"),
 			Slider = Color3.fromHex("#F5F5F7"),
+			SliderTrack = Color3.fromHex("#323238"),
 			SliderThumb = Color3.fromHex("#FFFFFF"),
-			Input = Color3.fromHex("#26262A"),
-			InputBackground = Color3.fromHex("#26262A"),
-			InputOutline = Color3.fromHex("#2C2C30"),
-			DropdownBackground = Color3.fromHex("#0E0E10"),
-			PopupBackground = Color3.fromHex("#0E0E10"),
-			PopupBackgroundTransparency = 0.04,
-			DialogBackground = Color3.fromHex("#0E0E10"),
-			DialogBackgroundTransparency = 0.04,
+			Input = Color3.fromHex("#222226"),
+			InputBackground = Color3.fromHex("#222226"),
+			InputOutline = Color3.fromHex("#36363D"),
+			DropdownBackground = Color3.fromHex("#141417"),
+			DropdownTabBackground = Color3.fromHex("#222226"),
+			PopupBackground = Color3.fromHex("#101013"),
+			PopupBackgroundTransparency = 0,
+			DialogBackground = Color3.fromHex("#101013"),
+			DialogBackgroundTransparency = 0,
+			Notification = Color3.fromHex("#121215"),
+			NotificationBorder = Color3.fromHex("#2E2E33"),
 			AcrylicMain = Color3.fromHex("#09090B"),
-			AcrylicNoise = 0.94,
+			AcrylicNoise = 1,
 		},
 
 		["Arkxi-PureBlack"] = {
@@ -5019,17 +5128,18 @@ return function(ArkxiUI, Creator)
 			Danger = Color3.fromHex("#CF6B6B"),
 			Background = Color3.fromHex("#000000"),
 			BackgroundTransparency = 0,
-			Outline = Color3.fromHex("#2C2C30"),
-			Border = Color3.fromHex("#2C2C30"),
+			Outline = Color3.fromHex("#2E2E33"),
+			Border = Color3.fromHex("#2E2E33"),
+			ControlBorder = Color3.fromHex("#36363D"),
 			Text = Color3.fromHex("#F5F5F7"),
 			TextSecondary = Color3.fromHex("#A1A1AA"),
 			Placeholder = Color3.fromHex("#8A8A93"),
 			PlaceholderText = Color3.fromHex("#8A8A93"),
-			Button = Color3.fromHex("#1F1F22"),
-			Control = Color3.fromHex("#1F1F22"),
+			Button = Color3.fromHex("#222226"),
+			Control = Color3.fromHex("#222226"),
 			Icon = Color3.fromHex("#D4D4D8"),
-			Hover = Color3.fromHex("#1A1A1D"),
-			Dialog = Color3.fromHex("#0A0A0C"),
+			Hover = Color3.fromHex("#1C1C20"),
+			Dialog = Color3.fromHex("#08080A"),
 			WindowBackground = Color3.fromHex("#000000"),
 			WindowShadow = Color3.fromHex("#000000"),
 			WindowTopbarTitle = Color3.fromHex("#F5F5F7"),
@@ -5039,13 +5149,16 @@ return function(ArkxiUI, Creator)
 			PanelBackground = Color3.fromHex("#050506"),
 			Sidebar = Color3.fromHex("#050506"),
 			PanelBackgroundTransparency = 0,
-			TabBackgroundActive = Color3.fromHex("#1F1F22"),
+			TabBackground = Color3.fromHex("#141417"),
+			TabBackgroundHover = Color3.fromHex("#1C1C20"),
+			TabBackgroundHoverTransparency = 0,
+			TabBackgroundActive = Color3.fromHex("#222226"),
 			TabBackgroundActiveTransparency = 0,
-			TabBorder = Color3.fromHex("#F5F5F7"),
-			Card = Color3.fromHex("#121214"),
-			CardHover = Color3.fromHex("#1F1F22"),
-			ElementBackground = Color3.fromHex("#121214"),
-			ElementBackgroundHover = Color3.fromHex("#1F1F22"),
+			TabBorder = Color3.fromHex("#36363D"),
+			Card = Color3.fromHex("#141417"),
+			CardHover = Color3.fromHex("#1C1C20"),
+			ElementBackground = Color3.fromHex("#141417"),
+			ElementBackgroundHover = Color3.fromHex("#1C1C20"),
 			ElementBackgroundTransparency = 0,
 			ElementTitle = Color3.fromHex("#F5F5F7"),
 			ElementDesc = Color3.fromHex("#A1A1AA"),
@@ -5057,15 +5170,19 @@ return function(ArkxiUI, Creator)
 			Checkbox = Color3.fromHex("#F5F5F7"),
 			CheckboxIcon = Color3.fromHex("#0A0A0B"),
 			Slider = Color3.fromHex("#F5F5F7"),
+			SliderTrack = Color3.fromHex("#323238"),
 			SliderThumb = Color3.fromHex("#FFFFFF"),
-			Input = Color3.fromHex("#161618"),
-			InputBackground = Color3.fromHex("#161618"),
-			InputOutline = Color3.fromHex("#2C2C30"),
-			DropdownBackground = Color3.fromHex("#08080A"),
-			PopupBackground = Color3.fromHex("#050506"),
+			Input = Color3.fromHex("#222226"),
+			InputBackground = Color3.fromHex("#222226"),
+			InputOutline = Color3.fromHex("#36363D"),
+			DropdownBackground = Color3.fromHex("#141417"),
+			DropdownTabBackground = Color3.fromHex("#222226"),
+			PopupBackground = Color3.fromHex("#08080A"),
 			PopupBackgroundTransparency = 0,
-			DialogBackground = Color3.fromHex("#050506"),
+			DialogBackground = Color3.fromHex("#08080A"),
 			DialogBackgroundTransparency = 0,
+			Notification = Color3.fromHex("#0C0C0E"),
+			NotificationBorder = Color3.fromHex("#2E2E33"),
 			AcrylicMain = Color3.fromHex("#000000"),
 			AcrylicNoise = 1,
 		},
@@ -5456,11 +5573,19 @@ local Label = {}
 local Creator = __arkxi_mods.load("src/modules/Creator.lua")
 local New = Creator.New
 
+local function GetThemeColor(key, fallbackHex)
+	local val = Creator.GetThemeProperty and Creator.GetThemeProperty(key, Creator.Theme)
+	if typeof(val) == "Color3" then
+		return val
+	end
+	return Color3.fromHex(fallbackHex)
+end
+
 function Label.New(Text, Icon, Parent, IsPlaceholder, Radius, RemoveGlass)
 	local CornerRadius = Radius or 10
 	local IconLabelFrame
 	local IconData = (Icon and Icon ~= "") and Creator.Icon(Icon) or nil
-	if IconData then
+	if IconData and IconData[1] and IconData[1] ~= "" then
 		IconLabelFrame = New("ImageLabel", {
 			Image = IconData[1],
 			ImageRectSize = (IconData[2] and IconData[2].ImageRectSize) or Vector2.new(0, 0),
@@ -5470,6 +5595,8 @@ function Label.New(Text, Icon, Parent, IsPlaceholder, Radius, RemoveGlass)
 			ThemeTag = {
 				ImageColor3 = "Icon",
 			},
+			ImageColor3 = GetThemeColor("Icon", "#A1A1AA"),
+			ZIndex = 3,
 		})
 	end
 
@@ -5482,7 +5609,9 @@ function Label.New(Text, Icon, Parent, IsPlaceholder, Radius, RemoveGlass)
 		ThemeTag = {
 			TextColor3 = IsPlaceholder and "Placeholder" or "Text",
 		},
+		TextColor3 = GetThemeColor(IsPlaceholder and "Placeholder" or "Text", IsPlaceholder and "#8A8A93" or "#F5F5F7"),
 		Text = Text or "",
+		ZIndex = 3,
 	})
 
 	local LabelFrame = New("TextButton", {
@@ -5498,29 +5627,14 @@ function Label.New(Text, Icon, Parent, IsPlaceholder, Radius, RemoveGlass)
 			Name = "Frame",
 		}, {
 			Creator.NewRoundFrame(CornerRadius, "Squircle", {
-				ThemeTag = {
-					ImageColor3 = "Button",
-				},
-				Size = UDim2.new(1, 0, 1, 0),
-				ImageTransparency = 0.25,
-			}),
-			not RemoveGlass and Creator.NewRoundFrame(CornerRadius, "SquircleOutline", {
-				ThemeTag = {
-					ImageColor3 = "Outline",
-				},
-				Size = UDim2.new(1, 0, 1, 0),
-				ImageTransparency = 0.25,
-				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = UDim2.new(0.5, 0, 0.5, 0),
-				Name = "Outline",
-			}) or nil,
-			Creator.NewRoundFrame(CornerRadius, "Squircle", {
 				Size = UDim2.new(1, 0, 1, 0),
 				Name = "Frame",
 				ThemeTag = {
-					ImageColor3 = "LabelBackground",
-					ImageTransparency = "LabelBackgroundTransparency",
+					ImageColor3 = "Control",
 				},
+				ImageColor3 = GetThemeColor("Control", "#222226"),
+				ImageTransparency = 0,
+				ZIndex = 1,
 			}, {
 				New("UIPadding", {
 					PaddingLeft = UDim.new(0, 12),
@@ -5535,6 +5649,18 @@ function Label.New(Text, Icon, Parent, IsPlaceholder, Radius, RemoveGlass)
 				IconLabelFrame,
 				TextLabel,
 			}),
+			not RemoveGlass and Creator.NewRoundFrame(CornerRadius, "SquircleOutline", {
+				ThemeTag = {
+					ImageColor3 = "InputOutline",
+				},
+				ImageColor3 = GetThemeColor("InputOutline", "#36363D"),
+				Size = UDim2.new(1, 0, 1, 0),
+				ImageTransparency = 0.08,
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.new(0.5, 0, 0.5, 0),
+				Name = "Outline",
+				ZIndex = 2,
+			}) or nil,
 		}),
 	})
 
@@ -6498,7 +6624,7 @@ function OpenButton.New(Window)
 		AutomaticSize = "X",
 		Parent = Container,
 		Active = false,
-		BackgroundTransparency = 0.12,
+		BackgroundTransparency = 0,
 		ZIndex = 99,
 		ThemeTag = {
 			BackgroundColor3 = "WindowBackground",
@@ -6509,19 +6635,10 @@ function OpenButton.New(Window)
 		New("UIStroke", {
 			Thickness = 1,
 			ApplyStrokeMode = "Border",
-			Transparency = 0.72,
+			Transparency = 0,
 			ThemeTag = {
 				Color = "Outline",
 			},
-		}, {
-			New("UIGradient", {
-				Rotation = 135,
-				Transparency = NumberSequence.new({
-					NumberSequenceKeypoint.new(0, 0.15),
-					NumberSequenceKeypoint.new(0.5, 0.65),
-					NumberSequenceKeypoint.new(1, 0.25),
-				}),
-			}),
 		}),
 		Drag,
 		Divider,
@@ -6674,7 +6791,7 @@ function OpenButton.New(Window)
 		Button.UICorner.CornerRadius = UDim.new(1, 0)
 		PillButton.UICorner.CornerRadius = UDim.new(1, 0)
 		Button.UIStroke.Thickness = 1
-		Button.UIStroke.Transparency = 0.72
+		Button.UIStroke.Transparency = 0
 		return OpenButtonMain
 	end
 
@@ -6754,6 +6871,7 @@ function Tooltip.New(Title, Parent, IsArrow, ColorType, Size, IsTextWrap)
 		ThemeTag = {
 			TextColor3 = "Tooltip" .. ColorType .. "Text",
 		},
+		ZIndex = 102,
 	})
 
 	TooltipModule.TitleFrame = TooltipTitle
@@ -6799,18 +6917,21 @@ function Tooltip.New(Title, Parent, IsArrow, ColorType, Size, IsTextWrap)
 			},
 			ImageTransparency = 1,
 			Name = "Background",
+			ZIndex = 101,
 		}, {
 			Creator.NewRoundFrame(TooltipModule.Radius, "SquircleOutline", {
 				Size = UDim2.new(1, 0, 1, 0),
 				ThemeTag = {
 					ImageColor3 = "Outline",
 				},
-				ImageTransparency = 0.45,
+				ImageTransparency = 0.2,
 				Name = "Stroke",
+				ZIndex = 103,
 			}),
 			New("Frame", {
 				AutomaticSize = "XY",
 				BackgroundTransparency = 1,
+				ZIndex = 102,
 			}, {
 				New("UICorner", {
 					CornerRadius = UDim.new(0, 14),
@@ -6898,8 +7019,8 @@ function Tooltip.New(Title, Parent, IsArrow, ColorType, Size, IsTextWrap)
 		Container.Visible = true
 		task.defer(ClampToViewport)
 
-		Tween(Container.Background, 0.18, { ImageTransparency = 0.04 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-		Tween(ArrowImg, 0.18, { ImageTransparency = 0.04 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		Tween(Container.Background, 0.18, { ImageTransparency = 0 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		Tween(ArrowImg, 0.18, { ImageTransparency = 0 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 		Tween(TooltipTitle, 0.18, { TextTransparency = 0 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 		Tween(UIScaleObj, 0.2, { Scale = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 
@@ -7392,7 +7513,7 @@ return function(Config)
 		ThemeTag = {
 			ImageColor3 = "Outline",
 		},
-		ImageTransparency = 0.86,
+		ImageTransparency = 0.15,
 		Active = false,
 		ZIndex = 2,
 	}, nil, nil, true)
@@ -7759,7 +7880,7 @@ function Element:New(Config)
 		__type = "Button",
 		Title = Config.Title or "Button",
 		Desc = Config.Desc or nil,
-		Icon = Config.Icon or "mouse-pointer-click",
+		Icon = Config.Icon or "cursor-linear",
 		IconThemed = Config.IconThemed or false,
 		IconColor = Config.IconColor or nil,
 		Color = Config.Color,
@@ -8302,29 +8423,66 @@ function Checkbox.New(Value, Icon, IconSize, Parent, Callback, Config)
 	local CurrentValue = Value == true
 	local destroyed = false
 
-	Icon = Icon or "sfsymbols:checkmark"
-
 	local Radius = 8
 	local BoxSize = 26
 
-	local IconCheckboxFrame = Creator.Image(
-		Icon,
-		Icon,
-		0,
-		(Config and Config.Window and Config.Window.Folder or "Temp"),
-		"Checkbox",
-		false,
-		false,
-		"CheckboxIcon"
-	)
-	local iconPx = math.clamp(tonumber(IconSize) and math.min(IconSize, BoxSize - 8) or 16, 12, 18)
-	IconCheckboxFrame.Size = UDim2.new(0, iconPx, 0, iconPx)
-	IconCheckboxFrame.AnchorPoint = Vector2.new(0.5, 0.5)
-	IconCheckboxFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
+	local IconCheckboxFrame
+	local vectorCheckA, vectorCheckB
+	local customIconData = (Icon and Icon ~= "" and Icon ~= "sfsymbols:checkmark" and Icon ~= "check")
+		and Creator.Icon(Icon) or nil
+
+	if customIconData and customIconData[1] and customIconData[1] ~= "" then
+		local iconPx = math.clamp(tonumber(IconSize) and math.min(IconSize, BoxSize - 8) or 16, 12, 18)
+		IconCheckboxFrame = Creator.Image(
+			Icon,
+			Icon,
+			0,
+			(Config and Config.Window and Config.Window.Folder or "Temp"),
+			"Checkbox",
+			false,
+			false,
+			"CheckboxIcon"
+		)
+		IconCheckboxFrame.Size = UDim2.new(0, iconPx, 0, iconPx)
+		IconCheckboxFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+		IconCheckboxFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
+		IconCheckboxFrame.ZIndex = 3
+	else
+		-- Crisp native 2-bar vector checkmark (zero external icon pack dependency)
+		vectorCheckA = New("Frame", {
+			Size = UDim2.new(0, 6, 0, 2),
+			Position = UDim2.new(0.5, -3, 0.5, 2),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Rotation = 45,
+			BorderSizePixel = 0,
+			BackgroundColor3 = Color3.fromHex("#0A0A0B"),
+			BackgroundTransparency = CurrentValue and 0 or 1,
+			ZIndex = 3,
+		})
+		vectorCheckB = New("Frame", {
+			Size = UDim2.new(0, 11, 0, 2),
+			Position = UDim2.new(0.5, 2, 0.5, 0),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Rotation = -45,
+			BorderSizePixel = 0,
+			BackgroundColor3 = Color3.fromHex("#0A0A0B"),
+			BackgroundTransparency = CurrentValue and 0 or 1,
+			ZIndex = 3,
+		})
+		IconCheckboxFrame = New("Frame", {
+			Name = "VectorCheck",
+			Size = UDim2.new(1, 0, 1, 0),
+			BackgroundTransparency = 1,
+			ZIndex = 3,
+		}, {
+			vectorCheckA,
+			vectorCheckB,
+		})
+	end
 
 	local function GetColors()
 		local onFill = GetThemeColor("Checkbox", "#F5F5F7")
-		local offFill = GetThemeColor("ToggleOff", "#26262A")
+		local offFill = GetThemeColor("ToggleOff", "#2E2E33")
 		local iconColor = Creator.GetTextColorForHSB and Creator.GetTextColorForHSB(onFill) or Color3.fromHex("#0A0A0B")
 		return onFill, offFill, iconColor
 	end
@@ -8333,6 +8491,10 @@ function Checkbox.New(Value, Icon, IconSize, Parent, Callback, Config)
 	if IconCheckboxFrame:FindFirstChild("ImageLabel") then
 		IconCheckboxFrame.ImageLabel.ImageColor3 = initIcon
 		IconCheckboxFrame.ImageLabel.ImageTransparency = CurrentValue and 0 or 1
+		IconCheckboxFrame.ImageLabel.ZIndex = 3
+	elseif vectorCheckA and vectorCheckB then
+		vectorCheckA.BackgroundColor3 = initIcon
+		vectorCheckB.BackgroundColor3 = initIcon
 	end
 
 	local VisualBox = Creator.NewRoundFrame(Radius, "Squircle", {
@@ -8342,12 +8504,14 @@ function Checkbox.New(Value, Icon, IconSize, Parent, Callback, Config)
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.new(1, -(BoxSize / 2), 0.5, 0),
 		Name = "Box",
+		ZIndex = 1,
 	}, {
 		Creator.NewRoundFrame(Radius, "Squircle", {
 			Size = UDim2.new(1, 0, 1, 0),
 			Name = "Layer",
 			ImageColor3 = initOn,
 			ImageTransparency = CurrentValue and 0 or 1,
+			ZIndex = 2,
 		}),
 		Creator.NewRoundFrame(Radius, "SquircleOutline", {
 			Size = UDim2.new(1, 0, 1, 0),
@@ -8355,7 +8519,9 @@ function Checkbox.New(Value, Icon, IconSize, Parent, Callback, Config)
 			ThemeTag = {
 				ImageColor3 = "Outline",
 			},
-			ImageTransparency = CurrentValue and 0.85 or 0.15,
+			ImageColor3 = GetThemeColor("Outline", "#36363D"),
+			ImageTransparency = CurrentValue and 0.85 or 0.08,
+			ZIndex = 3,
 		}),
 		IconCheckboxFrame,
 	})
@@ -8367,6 +8533,7 @@ function Checkbox.New(Value, Icon, IconSize, Parent, Callback, Config)
 		AutoButtonColor = false,
 		Parent = Parent,
 		Name = "CheckboxHitbox",
+		ZIndex = 4,
 	}, {
 		VisualBox,
 	})
@@ -8375,28 +8542,38 @@ function Checkbox.New(Value, Icon, IconSize, Parent, Callback, Config)
 		local onFill, offFill, iconColor = GetColors()
 		VisualBox.ImageColor3 = offFill
 		VisualBox.Layer.ImageColor3 = onFill
+		local targetIconTrans = toggled and 0 or 1
 		local iconImg = IconCheckboxFrame:FindFirstChild("ImageLabel")
 		if iconImg then
 			iconImg.ImageColor3 = iconColor
+		elseif vectorCheckA and vectorCheckB then
+			vectorCheckA.BackgroundColor3 = iconColor
+			vectorCheckB.BackgroundColor3 = iconColor
 		end
 		local noAnim = instant or (ArkxiUI and ArkxiUI.ReducedMotion)
 		if noAnim then
-			VisualBox.Layer.ImageTransparency = toggled and 0 or 1
-			VisualBox.Stroke.ImageTransparency = toggled and 0.85 or 0.15
+			VisualBox.Layer.ImageTransparency = targetIconTrans
+			VisualBox.Stroke.ImageTransparency = toggled and 0.85 or 0.08
 			if iconImg then
-				iconImg.ImageTransparency = toggled and 0 or 1
+				iconImg.ImageTransparency = targetIconTrans
+			elseif vectorCheckA and vectorCheckB then
+				vectorCheckA.BackgroundTransparency = targetIconTrans
+				vectorCheckB.BackgroundTransparency = targetIconTrans
 			end
 		else
 			Tween(VisualBox.Layer, 0.1, {
-				ImageTransparency = toggled and 0 or 1,
+				ImageTransparency = targetIconTrans,
 			}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 			Tween(VisualBox.Stroke, 0.1, {
-				ImageTransparency = toggled and 0.85 or 0.15,
+				ImageTransparency = toggled and 0.85 or 0.08,
 			}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 			if iconImg then
 				Tween(iconImg, 0.1, {
-					ImageTransparency = toggled and 0 or 1,
+					ImageTransparency = targetIconTrans,
 				}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			elseif vectorCheckA and vectorCheckB then
+				Tween(vectorCheckA, 0.1, { BackgroundTransparency = targetIconTrans }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+				Tween(vectorCheckB, 0.1, { BackgroundTransparency = targetIconTrans }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 			end
 		end
 	end
@@ -8734,23 +8911,26 @@ function Element:New(Config)
 	local ThumbRestH = Config.Window.NewElements and (Slider.ThumbSize + 4) or (Slider.ThumbSize + 2)
 
 	Slider.UIElements.SliderIcon = Creator.NewRoundFrame(99, "Squircle", {
-		ImageTransparency = 0.88,
-		Size = UDim2.new(1, not Slider.IsTextbox and -TotalSliderWidth or (-Slider.TextBoxWidth - 8), 0, 4),
+		ImageTransparency = 0,
+		ImageColor3 = (Creator.GetThemeProperty and Creator.GetThemeProperty("SliderTrack", Creator.Theme)) or Color3.fromHex("#323238"),
+		Size = UDim2.new(1, not Slider.IsTextbox and -TotalSliderWidth or (-Slider.TextBoxWidth - 8), 0, 5),
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.new(0.5, 0, 0.5, 0),
 		Name = "Frame",
 		ThemeTag = {
-			ImageColor3 = "Text",
+			ImageColor3 = "SliderTrack",
 		},
+		ZIndex = 2,
 	}, {
 		TouchHitbox,
 		Creator.NewRoundFrame(99, "Squircle", {
 			Name = "Frame",
 			Size = UDim2.new(delta, 0, 1, 0),
-			ImageTransparency = 0.05,
+			ImageTransparency = 0,
 			ThemeTag = {
 				ImageColor3 = "Slider",
 			},
+			ZIndex = 3,
 		}, {
 			Creator.NewRoundFrame(99, "Squircle", {
 				Size = UDim2.new(0, ThumbRestW, 0, ThumbRestH),
@@ -8760,12 +8940,14 @@ function Element:New(Config)
 					ImageColor3 = "SliderThumb",
 				},
 				Name = "Thumb",
+				ZIndex = 4,
 			}, {
 				Creator.NewRoundFrame(999, "SquircleOutline", {
 					Size = UDim2.new(1, 0, 1, 0),
 					ImageColor3 = Color3.new(1, 1, 1),
 					Name = "Highlight",
-					ImageTransparency = 0.65,
+					ImageTransparency = 0.72,
+					ZIndex = 5,
 				}),
 			}),
 		}),
@@ -8778,12 +8960,13 @@ function Element:New(Config)
 		ThemeTag = {
 			TextColor3 = "Text",
 		},
-		TextTransparency = 0.25,
+		TextTransparency = 0.1,
 		TextSize = 13.5,
 		FontFace = Font.new(Creator.Font, Enum.FontWeight.Medium),
 		BackgroundTransparency = 1,
 		LayoutOrder = -1,
 		Visible = Slider.IsTextbox,
+		ZIndex = 3,
 	})
 
 	Slider.UIElements.SliderContainer = New("Frame", {
@@ -9182,10 +9365,10 @@ function Element:New(Config)
 		Name = "Bar",
 		Size = UDim2.new(1, ProgressBar.ShowValue and -(ProgressBar.ValueWidth + 8) or 0, 0, 6),
 		ClipsDescendants = true,
-		ImageTransparency = 0.9,
+		ImageColor3 = (Creator.GetThemeProperty and Creator.GetThemeProperty("SliderTrack", Creator.Theme)) or Color3.fromHex("#323238"),
+		ImageTransparency = 0,
 		ThemeTag = {
-			ImageColor3 = "ProgressBarTrack",
-			ImageTransparency = "ProgressBarTrackTransparency",
+			ImageColor3 = "SliderTrack",
 		},
 	}, {
 		ProgressBar.UIElements.Fill,
@@ -9694,7 +9877,54 @@ function Element:New(Config)
 		InputComponent.Position = UDim2.new(1, 0, Config.Window.NewElements and 0 or 0.5, 0)
 		InputComponent.AnchorPoint = Vector2.new(1, Config.Window.NewElements and 0 or 0.5)
 
-		local clearIconData = Creator.Icon("x")
+		local clearIconData = Creator.Icon("close-circle-linear")
+		local clearVisual
+		if clearIconData and clearIconData[1] and clearIconData[1] ~= "" then
+			clearVisual = New("ImageLabel", {
+				Size = UDim2.new(0, 14, 0, 14),
+				Position = UDim2.new(0.5, 0, 0.5, 0),
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				BackgroundTransparency = 1,
+				Image = clearIconData[1],
+				ImageRectSize = (clearIconData[2] and clearIconData[2].ImageRectSize) or Vector2.new(0, 0),
+				ImageRectOffset = (clearIconData[2] and clearIconData[2].ImageRectPosition) or Vector2.new(0, 0),
+				ImageTransparency = 0.15,
+				ThemeTag = {
+					ImageColor3 = "Icon",
+				},
+				ImageColor3 = Color3.fromHex("#A1A1AA"),
+				ZIndex = 6,
+			})
+		else
+			clearVisual = New("Frame", {
+				Size = UDim2.new(0, 12, 0, 12),
+				Position = UDim2.new(0.5, 0, 0.5, 0),
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				BackgroundTransparency = 1,
+				ZIndex = 6,
+			}, {
+				New("Frame", {
+					Size = UDim2.new(0, 10, 0, 1.5),
+					Position = UDim2.new(0.5, 0, 0.5, 0),
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Rotation = 45,
+					BorderSizePixel = 0,
+					ThemeTag = { BackgroundColor3 = "Icon" },
+					BackgroundColor3 = Color3.fromHex("#A1A1AA"),
+					ZIndex = 6,
+				}),
+				New("Frame", {
+					Size = UDim2.new(0, 10, 0, 1.5),
+					Position = UDim2.new(0.5, 0, 0.5, 0),
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Rotation = -45,
+					BorderSizePixel = 0,
+					ThemeTag = { BackgroundColor3 = "Icon" },
+					BackgroundColor3 = Color3.fromHex("#A1A1AA"),
+					ZIndex = 6,
+				}),
+			})
+		end
 		ClearButton = New("TextButton", {
 			Size = UDim2.new(0, 44, 0, 44),
 			Position = UDim2.new(1, 6, 0.5, 0),
@@ -9705,21 +9935,9 @@ function Element:New(Config)
 			Visible = Input.Value ~= "",
 			Parent = InputComponent.Frame,
 			Name = "ClearButton",
-			ZIndex = 4,
+			ZIndex = 6,
 		}, {
-			New("ImageLabel", {
-				Size = UDim2.new(0, 14, 0, 14),
-				Position = UDim2.new(0.5, 0, 0.5, 0),
-				AnchorPoint = Vector2.new(0.5, 0.5),
-				BackgroundTransparency = 1,
-				Image = clearIconData and clearIconData[1] or "",
-				ImageRectSize = (clearIconData and clearIconData[2] and clearIconData[2].ImageRectSize) or Vector2.new(0, 0),
-				ImageRectOffset = (clearIconData and clearIconData[2] and clearIconData[2].ImageRectPosition) or Vector2.new(0, 0),
-				ImageTransparency = 0.25,
-				ThemeTag = {
-					ImageColor3 = "Icon",
-				},
-			}),
+			clearVisual,
 		})
 
 		local function SyncClearVisibility()
@@ -9873,7 +10091,13 @@ local Creator = __arkxi_mods.load("src/modules/Creator.lua")
 local New = Creator.New
 local Tween = Creator.Tween
 
-local TabBackgroundTransparency = 0.18
+local function GetThemeColor(key, fallbackHex)
+	local val = Creator.GetThemeProperty and Creator.GetThemeProperty(key, Creator.Theme)
+	if typeof(val) == "Color3" then
+		return val
+	end
+	return Color3.fromHex(fallbackHex)
+end
 
 local function GetGuiInsetTop()
 	local top = 0
@@ -9913,36 +10137,58 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		return s
 	end
 
-	local MenuCorner = Element.MenuCorner or 14
+	local MenuCorner = Element.MenuCorner or 12
 	local MenuPadding = Element.MenuPadding or 6
 	local TabPadding = Element.TabPadding or 10
 	local SearchBarHeight = math.max(Element.SearchBarHeight or 44, 44)
 	local RowHeight = 44
+	local ItemGap = math.max(math.floor(MenuPadding / 1.5), 4)
 
 	Dropdown.UIElements.UIListLayout = New("UIListLayout", {
-		Padding = UDim.new(0, math.max(math.floor(MenuPadding / 1.5), 3)),
+		Padding = UDim.new(0, ItemGap),
 		FillDirection = "Vertical",
 		HorizontalAlignment = "Center",
+		SortOrder = Enum.SortOrder.LayoutOrder,
 	})
 
-	Dropdown.UIElements.Menu = Creator.NewRoundFrame(MenuCorner, "Squircle", {
-		ThemeTag = {
-			ImageColor3 = "DropdownBackground",
-		},
-		ImageTransparency = 1,
+	local ScrollingFrame = New("ScrollingFrame", {
+		Name = "ScrollingFrame",
 		Size = UDim2.new(1, 0, 1, 0),
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, 0, 0, 0),
+		ScrollBarThickness = 2,
+		ScrollBarImageColor3 = Color3.fromHex("#8A8A93"),
+		ScrollingDirection = "Y",
+		ScrollingEnabled = true,
+		AutomaticCanvasSize = "Y",
+		CanvasSize = UDim2.new(0, 0, 0, 0),
+		BackgroundTransparency = 1,
+		ScrollBarImageTransparency = 0.55,
+		BorderSizePixel = 0,
+		Active = true,
+		ZIndex = 13,
 	}, {
-		Creator.NewRoundFrame(MenuCorner, "SquircleOutline", {
-			Size = UDim2.new(1, 0, 1, 0),
-			ThemeTag = {
-				ImageColor3 = "Outline",
-			},
-			ImageTransparency = 0.25,
-			Name = "Outline",
-			ZIndex = 2,
+		Dropdown.UIElements.UIListLayout,
+	})
+
+	local ListFrame = New("Frame", {
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 1, Dropdown.SearchBarEnabled and (-MenuPadding - SearchBarHeight) or 0),
+		ClipsDescendants = true,
+		LayoutOrder = 999,
+		Name = "Frame",
+		ZIndex = 12,
+	}, {
+		New("UICorner", {
+			CornerRadius = UDim.new(0, math.max(MenuCorner - MenuPadding, 4)),
 		}),
+		ScrollingFrame,
+	})
+
+	local MenuContent = New("Frame", {
+		Name = "Content",
+		Size = UDim2.new(1, 0, 1, 0),
+		BackgroundTransparency = 1,
+		ZIndex = 12,
+	}, {
 		New("UIPadding", {
 			PaddingTop = UDim.new(0, MenuPadding),
 			PaddingLeft = UDim.new(0, MenuPadding),
@@ -9952,55 +10198,87 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		New("UIListLayout", {
 			FillDirection = "Vertical",
 			Padding = UDim.new(0, MenuPadding),
+			SortOrder = Enum.SortOrder.LayoutOrder,
 		}),
-		New("Frame", {
-			BackgroundTransparency = 1,
-			Size = UDim2.new(1, 0, 1, Dropdown.SearchBarEnabled and (-MenuPadding - SearchBarHeight) or 0),
-			ClipsDescendants = true,
-			LayoutOrder = 999,
-			Name = "Frame",
-		}, {
-			New("UICorner", {
-				CornerRadius = UDim.new(0, math.max(MenuCorner - MenuPadding, 4)),
-			}),
-			New("ScrollingFrame", {
-				Size = UDim2.new(1, 0, 1, 0),
-				ScrollBarThickness = 2,
-				ScrollBarImageColor3 = Color3.fromHex("#8A8A93"),
-				ScrollingDirection = "Y",
-				AutomaticCanvasSize = "Y",
-				CanvasSize = UDim2.new(0, 0, 0, 0),
-				BackgroundTransparency = 1,
-				ScrollBarImageTransparency = 0.65,
-			}, {
-				Dropdown.UIElements.UIListLayout,
-			}),
-		}),
+		ListFrame,
+	})
+
+	-- Keep Outline OUTSIDE MenuContent's UIListLayout so it never pushes rows off-screen
+	local MenuOutline = Creator.NewRoundFrame(MenuCorner, "SquircleOutline", {
+		Size = UDim2.new(1, 0, 1, 0),
+		ThemeTag = {
+			ImageColor3 = "Outline",
+		},
+		ImageColor3 = GetThemeColor("Outline", "#36363D"),
+		ImageTransparency = 0.08,
+		Name = "Outline",
+		ZIndex = 15,
+	})
+
+	Dropdown.UIElements.Menu = Creator.NewRoundFrame(MenuCorner, "Squircle", {
+		ThemeTag = {
+			ImageColor3 = "DropdownBackground",
+		},
+		ImageColor3 = GetThemeColor("DropdownBackground", "#141417"),
+		ImageTransparency = 1,
+		Size = UDim2.new(1, 0, 1, 0),
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, 0, 0, 0),
+		ClipsDescendants = true,
+		Active = true,
+		ZIndex = 11,
+	}, {
+		MenuContent,
+		MenuOutline,
 	})
 
 	Dropdown.UIElements.MenuCanvas = New("Frame", {
-		Size = UDim2.new(0, math.max(Dropdown.MenuWidth or 180, 180), 0, 200),
+		Size = UDim2.new(0, math.max((Dropdown.MenuWidth or 180) + 28, 196), 0, 180),
 		BackgroundTransparency = 1,
 		Position = UDim2.new(-10, 0, -10, 0),
 		Visible = false,
 		Active = false,
+		ZIndex = 10,
 		Parent = Config.ArkxiUI.DropdownGui,
 		AnchorPoint = Vector2.new(1, 0),
 	}, {
 		Dropdown.UIElements.Menu,
 		New("UISizeConstraint", {
-			MinSize = Vector2.new(176, 0),
-			MaxSize = Vector2.new(320, 400),
+			MinSize = Vector2.new(176, 44),
+			MaxSize = Vector2.new(320, 280),
 		}),
 	})
+
+	local function EstimateContentHeight()
+		local visibleCount = 0
+		local dividerCount = 0
+		for _, tab in next, Dropdown.Tabs do
+			if tab and tab.UIElements and tab.UIElements.TabItem and tab.UIElements.TabItem.Visible then
+				visibleCount = visibleCount + 1
+			end
+		end
+		if visibleCount == 0 and Dropdown.Values then
+			for _, v in next, Dropdown.Values do
+				if typeof(v) == "table" and v.Type == "Divider" then
+					dividerCount = dividerCount + 1
+				else
+					visibleCount = visibleCount + 1
+				end
+			end
+		end
+		local totalItems = visibleCount + dividerCount
+		local est = (visibleCount * RowHeight) + (dividerCount * 7) + (math.max(totalItems - 1, 0) * ItemGap)
+		return math.max(est, RowHeight)
+	end
 
 	local function RecalculateCanvasSize()
 		if destroyed or not Dropdown.UIElements.Menu then
 			return
 		end
-		local listLayout = Dropdown.UIElements.UIListLayout
-		Dropdown.UIElements.Menu.Frame.ScrollingFrame.CanvasSize =
-			UDim2.fromOffset(0, listLayout.AbsoluteContentSize.Y / GetUIScale())
+		local scale = GetUIScale()
+		local rawY = Dropdown.UIElements.UIListLayout.AbsoluteContentSize.Y / scale
+		local contentY = math.max(rawY, EstimateContentHeight())
+		ScrollingFrame.CanvasSize = UDim2.fromOffset(0, contentY)
 	end
 
 	local function RecalculateListSize()
@@ -10008,17 +10286,21 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 			return
 		end
 		local scale = GetUIScale()
-		local guiHeight = Config.ArkxiUI.DropdownGui.AbsoluteSize.Y
+		local cam = workspace.CurrentCamera
+		local vpY = (cam and cam.ViewportSize.Y > 0 and cam.ViewportSize.Y)
+			or (Config.ArkxiUI.DropdownGui.AbsoluteSize.Y > 0 and Config.ArkxiUI.DropdownGui.AbsoluteSize.Y)
+			or 720
 		local topInset = GetGuiInsetTop()
-		local maxHeight = math.max(guiHeight - topInset - 16, 120)
-		local contentY = Dropdown.UIElements.UIListLayout.AbsoluteContentSize.Y / scale
+		local maxHeight = math.min(240, math.max(vpY - topInset - 32, 120))
+		local rawY = Dropdown.UIElements.UIListLayout.AbsoluteContentSize.Y / scale
+		local contentY = math.max(rawY, EstimateContentHeight())
 		local searchBarOffset = Dropdown.SearchBarEnabled and (SearchBarHeight + (MenuPadding * 3)) or (MenuPadding * 2)
-		local totalY = contentY + searchBarOffset
+		local totalY = math.min(contentY + searchBarOffset, maxHeight)
 		local width = Dropdown.UIElements.MenuCanvas.Size.X.Offset
 		if width <= 0 then
-			width = math.max((Dropdown.MenuWidth or 180) + 28, 176)
+			width = math.max((Dropdown.MenuWidth or 180) + 28, 196)
 		end
-		Dropdown.UIElements.MenuCanvas.Size = UDim2.fromOffset(width, math.min(totalY, maxHeight))
+		Dropdown.UIElements.MenuCanvas.Size = UDim2.fromOffset(width, math.max(totalY, RowHeight + MenuPadding * 2))
 	end
 
 	local function UpdatePosition()
@@ -10033,16 +10315,16 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		end
 
 		local cam = workspace.CurrentCamera
-		local vpX = (cam and cam.ViewportSize.X) or dropdownGui.AbsoluteSize.X or 1280
-		local vpY = (cam and cam.ViewportSize.Y) or dropdownGui.AbsoluteSize.Y or 720
+		local vpX = (cam and cam.ViewportSize.X > 0 and cam.ViewportSize.X) or dropdownGui.AbsoluteSize.X or 1280
+		local vpY = (cam and cam.ViewportSize.Y > 0 and cam.ViewportSize.Y) or dropdownGui.AbsoluteSize.Y or 720
 		local insetTop = GetGuiInsetTop()
-		local margin = 8
+		local margin = 12
 
 		local guiOrigin = dropdownGui.AbsolutePosition or Vector2.new(0, 0)
 		local btnPos = button.AbsolutePosition
 		local btnSize = button.AbsoluteSize
-		local menuW = menu.AbsoluteSize.X > 0 and menu.AbsoluteSize.X or menu.Size.X.Offset
-		local menuH = menu.AbsoluteSize.Y > 0 and menu.AbsoluteSize.Y or menu.Size.Y.Offset
+		local menuW = menu.Size.X.Offset > 0 and menu.Size.X.Offset or menu.AbsoluteSize.X
+		local menuH = menu.Size.Y.Offset > 0 and menu.Size.Y.Offset or menu.AbsoluteSize.Y
 
 		local targetX = (btnPos.X + btnSize.X) - guiOrigin.X
 		local minX = menuW + margin
@@ -10129,6 +10411,42 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		end
 	end
 
+	local function SetRowSelectedVisual(tab, selected, locked, instant)
+		if not tab or not tab.UIElements or not tab.UIElements.TabItem then
+			return
+		end
+		local item = tab.UIElements.TabItem
+		local titleLabel = item.Frame.Title.TextLabel
+		local iconFrame = tab.UIElements.TabIcon
+		local iconImg = iconFrame and iconFrame:FindFirstChild("ImageLabel")
+		local highlight = item:FindFirstChild("Highlight")
+
+		local targetBgTrans = (selected and not locked) and 0 or 1
+		local targetHighlightTrans = (selected and not locked) and 0.15 or 1
+		local targetTextTrans = locked and 0.55 or (selected and 0 or 0.12)
+		local targetIconTrans = locked and 0.55 or (selected and 0 or 0.18)
+
+		if instant then
+			item.ImageTransparency = targetBgTrans
+			if highlight then
+				highlight.ImageTransparency = targetHighlightTrans
+			end
+			titleLabel.TextTransparency = targetTextTrans
+			if iconImg then
+				iconImg.ImageTransparency = targetIconTrans
+			end
+		else
+			Tween(item, 0.08, { ImageTransparency = targetBgTrans }):Play()
+			if highlight then
+				Tween(highlight, 0.08, { ImageTransparency = targetHighlightTrans }):Play()
+			end
+			Tween(titleLabel, 0.08, { TextTransparency = targetTextTrans }):Play()
+			if iconImg then
+				Tween(iconImg, 0.08, { ImageTransparency = targetIconTrans }):Play()
+			end
+		end
+	end
+
 	function DropdownModule:LockValues(lockedItems)
 		if not lockedItems then
 			return
@@ -10146,41 +10464,9 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 					end
 				end
 
-				if isLocked then
-					Tween(tab.UIElements.TabItem, 0.1, { ImageTransparency = 1 }):Play()
-					Tween(tab.UIElements.TabItem.Frame.Title.TextLabel, 0.1, { TextTransparency = 0.6 }):Play()
-					if tab.UIElements.TabIcon and tab.UIElements.TabIcon:FindFirstChild("ImageLabel") then
-						Tween(tab.UIElements.TabIcon.ImageLabel, 0.1, { ImageTransparency = 0.6 }):Play()
-					end
-
-					tab.UIElements.TabItem.Active = false
-					tab.Locked = true
-				else
-					if tab.Selected then
-						Tween(tab.UIElements.TabItem, 0.1, { ImageTransparency = TabBackgroundTransparency }):Play()
-						Tween(tab.UIElements.TabItem.Frame.Title.TextLabel, 0.1, { TextTransparency = 0 }):Play()
-						if tab.UIElements.TabIcon and tab.UIElements.TabIcon:FindFirstChild("ImageLabel") then
-							Tween(tab.UIElements.TabIcon.ImageLabel, 0.1, { ImageTransparency = 0 }):Play()
-						end
-					else
-						Tween(tab.UIElements.TabItem, 0.1, { ImageTransparency = 1 }):Play()
-						Tween(
-							tab.UIElements.TabItem.Frame.Title.TextLabel,
-							0.1,
-							{ TextTransparency = Type == "Dropdown" and 0.35 or 0.05 }
-						):Play()
-						if tab.UIElements.TabIcon and tab.UIElements.TabIcon:FindFirstChild("ImageLabel") then
-							Tween(
-								tab.UIElements.TabIcon.ImageLabel,
-								0.1,
-								{ ImageTransparency = Type == "Dropdown" and 0.25 or 0 }
-							):Play()
-						end
-					end
-
-					tab.UIElements.TabItem.Active = true
-					tab.Locked = false
-				end
+				tab.Locked = isLocked
+				tab.UIElements.TabItem.Active = not isLocked
+				SetRowSelectedVisual(tab, tab.Selected, isLocked, false)
 			end
 		end
 	end
@@ -10193,7 +10479,7 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		Values = Values or {}
 		Dropdown.Values = Values
 
-		for _, child in next, Dropdown.UIElements.Menu.Frame.ScrollingFrame:GetChildren() do
+		for _, child in next, ScrollingFrame:GetChildren() do
 			if not child:IsA("UIListLayout") then
 				child:Destroy()
 			end
@@ -10202,7 +10488,7 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		Dropdown.Tabs = {}
 
 		if Dropdown.SearchBarEnabled and not SearchLabel then
-			SearchLabel = CreateInput("Search...", "search", Dropdown.UIElements.Menu, nil, function(val)
+			SearchLabel = CreateInput("Search...", "magnifer-linear", MenuContent, nil, function(val)
 				local needle = string.lower(tostring(val or ""))
 				for _, tab in next, Dropdown.Tabs do
 					local hit = needle == "" or string.find(string.lower(tostring(tab.Name)), needle, 1, true) ~= nil
@@ -10213,7 +10499,8 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 				UpdatePosition()
 			end, true)
 			SearchLabel.Size = UDim2.new(1, 0, 0, SearchBarHeight)
-			SearchLabel.Position = UDim2.new(0, 0, 0, 0)
+			SearchLabel.LayoutOrder = 1
+			SearchLabel.ZIndex = 13
 			SearchLabel.Name = "SearchBar"
 		end
 
@@ -10234,11 +10521,14 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 					TabIcon = Creator.Image(TabMain.Icon, TabMain.Icon, 0, Config.Window.Folder, "Dropdown", true)
 					local iconSz = TabMain.IconSize or Element.TabIcon or 18
 					TabIcon.Size = UDim2.new(0, iconSz, 0, iconSz)
+					TabIcon.ZIndex = 14
 					if TabIcon:FindFirstChild("ImageLabel") then
-						TabIcon.ImageLabel.ImageTransparency = Type == "Dropdown" and 0.25 or 0
+						TabIcon.ImageLabel.ImageTransparency = Type == "Dropdown" and 0.18 or 0
+						TabIcon.ImageLabel.ZIndex = 14
 					end
 					TabMain.UIElements.TabIcon = TabIcon
 				end
+
 				local itemCorner = math.max(MenuCorner - MenuPadding, 6)
 				TabMain.UIElements.TabItem = Creator.NewRoundFrame(
 					itemCorner,
@@ -10247,11 +10537,14 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 						Size = UDim2.new(1, 0, 0, RowHeight),
 						AutomaticSize = TabMain.Desc and "Y" or "None",
 						ImageTransparency = 1,
-						Parent = Dropdown.UIElements.Menu.Frame.ScrollingFrame,
+						Parent = ScrollingFrame,
+						LayoutOrder = Index,
 						ThemeTag = {
 							ImageColor3 = "DropdownTabBackground",
 						},
+						ImageColor3 = GetThemeColor("DropdownTabBackground", "#222226"),
 						Active = not TabMain.Locked,
+						ZIndex = 13,
 					},
 					{
 						Creator.NewRoundFrame(itemCorner, "SquircleOutline", {
@@ -10259,12 +10552,16 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 							ThemeTag = {
 								ImageColor3 = "Outline",
 							},
+							ImageColor3 = GetThemeColor("Outline", "#36363D"),
 							ImageTransparency = 1,
 							Name = "Highlight",
+							ZIndex = 14,
 						}),
 						New("Frame", {
 							Size = UDim2.new(1, 0, 1, 0),
 							BackgroundTransparency = 1,
+							Name = "Frame",
+							ZIndex = 14,
 						}, {
 							New("UIListLayout", {
 								Padding = UDim.new(0, TabPadding),
@@ -10272,13 +10569,10 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 								VerticalAlignment = "Center",
 							}),
 							New("UIPadding", {
-								PaddingTop = UDim.new(0, math.max(TabPadding - 2, 6)),
+								PaddingTop = UDim.new(0, 6),
 								PaddingLeft = UDim.new(0, TabPadding),
 								PaddingRight = UDim.new(0, TabPadding),
-								PaddingBottom = UDim.new(0, math.max(TabPadding - 2, 6)),
-							}),
-							New("UICorner", {
-								CornerRadius = UDim.new(0, itemCorner),
+								PaddingBottom = UDim.new(0, 6),
 							}),
 							TabIcon,
 							New("Frame", {
@@ -10286,6 +10580,7 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 								BackgroundTransparency = 1,
 								AutomaticSize = "Y",
 								Name = "Title",
+								ZIndex = 14,
 							}, {
 								New("TextLabel", {
 									Text = tostring(TabMain.Name),
@@ -10294,12 +10589,14 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 									ThemeTag = {
 										TextColor3 = "Text",
 									},
+									TextColor3 = GetThemeColor("Text", "#F5F5F7"),
 									TextSize = 13.5,
 									BackgroundTransparency = 1,
-									TextTransparency = Type == "Dropdown" and 0.35 or 0.05,
-									LayoutOrder = 999,
+									TextTransparency = 0.12,
+									LayoutOrder = 1,
 									AutomaticSize = "Y",
 									Size = UDim2.new(1, 0, 0, 0),
+									ZIndex = 14,
 								}),
 								New("TextLabel", {
 									Text = TabMain.Desc or "",
@@ -10308,18 +10605,20 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 									ThemeTag = {
 										TextColor3 = "Placeholder",
 									},
+									TextColor3 = GetThemeColor("Placeholder", "#8A8A93"),
 									TextSize = 12,
 									BackgroundTransparency = 1,
-									TextTransparency = Type == "Dropdown" and 0.2 or 0.15,
-									LayoutOrder = 999,
+									TextTransparency = 0.15,
+									LayoutOrder = 2,
 									AutomaticSize = "Y",
 									TextWrapped = true,
 									Size = UDim2.new(1, 0, 0, 0),
 									Visible = TabMain.Desc and true or false,
 									Name = "Desc",
+									ZIndex = 14,
 								}),
 								New("UIListLayout", {
-									Padding = UDim.new(0, math.max(math.floor(TabPadding / 3), 2)),
+									Padding = UDim.new(0, 2),
 									FillDirection = "Vertical",
 								}),
 							}),
@@ -10327,13 +10626,6 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 					},
 					true
 				)
-
-				if TabMain.Locked then
-					TabMain.UIElements.TabItem.Frame.Title.TextLabel.TextTransparency = 0.6
-					if TabMain.UIElements.TabIcon and TabMain.UIElements.TabIcon:FindFirstChild("ImageLabel") then
-						TabMain.UIElements.TabIcon.ImageLabel.ImageTransparency = 0.6
-					end
-				end
 
 				if Dropdown.Multi and typeof(Dropdown.Value) == "string" then
 					for _, i in next, Dropdown.Values do
@@ -10364,15 +10656,7 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 					TabMain.Selected = currentValue == TabMain.Name
 				end
 
-				if TabMain.Selected and not TabMain.Locked then
-					TabMain.UIElements.TabItem.ImageTransparency = TabBackgroundTransparency
-					TabMain.UIElements.TabItem.Highlight.ImageTransparency = 0.55
-					TabMain.UIElements.TabItem.Frame.Title.TextLabel.TextTransparency = 0
-					if TabMain.UIElements.TabIcon and TabMain.UIElements.TabIcon:FindFirstChild("ImageLabel") then
-						TabMain.UIElements.TabIcon.ImageLabel.ImageTransparency = 0
-					end
-				end
-
+				SetRowSelectedVisual(TabMain, TabMain.Selected, TabMain.Locked, true)
 				Dropdown.Tabs[Index] = TabMain
 
 				if Type == "Dropdown" then
@@ -10387,25 +10671,12 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 							end
 							if not TabMain.Selected then
 								TabMain.Selected = true
-								Tween(TabMain.UIElements.TabItem, 0.1, { ImageTransparency = TabBackgroundTransparency }):Play()
-								Tween(TabMain.UIElements.TabItem.Highlight, 0.1, { ImageTransparency = 0.55 }):Play()
-								Tween(TabMain.UIElements.TabItem.Frame.Title.TextLabel, 0.1, { TextTransparency = 0 }):Play()
-								if TabMain.UIElements.TabIcon and TabMain.UIElements.TabIcon:FindFirstChild("ImageLabel") then
-									Tween(TabMain.UIElements.TabIcon.ImageLabel, 0.1, { ImageTransparency = 0 }):Play()
-								end
 								table.insert(Dropdown.Value, TabMain.Original)
 							else
 								if not Dropdown.AllowNone and #Dropdown.Value <= 1 then
 									return
 								end
 								TabMain.Selected = false
-								Tween(TabMain.UIElements.TabItem, 0.1, { ImageTransparency = 1 }):Play()
-								Tween(TabMain.UIElements.TabItem.Highlight, 0.1, { ImageTransparency = 1 }):Play()
-								Tween(TabMain.UIElements.TabItem.Frame.Title.TextLabel, 0.1, { TextTransparency = 0.35 }):Play()
-								if TabMain.UIElements.TabIcon and TabMain.UIElements.TabIcon:FindFirstChild("ImageLabel") then
-									Tween(TabMain.UIElements.TabIcon.ImageLabel, 0.1, { ImageTransparency = 0.25 }):Play()
-								end
-
 								for i, v in next, Dropdown.Value do
 									if (typeof(v) == "table" and v.Title == TabMain.Name) or (v == TabMain.Name) then
 										table.remove(Dropdown.Value, i)
@@ -10413,23 +10684,14 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 									end
 								end
 							end
+							SetRowSelectedVisual(TabMain, TabMain.Selected, false, false)
 						else
 							for _, otherTab in next, Dropdown.Tabs do
-								Tween(otherTab.UIElements.TabItem, 0.1, { ImageTransparency = 1 }):Play()
-								Tween(otherTab.UIElements.TabItem.Highlight, 0.1, { ImageTransparency = 1 }):Play()
-								Tween(otherTab.UIElements.TabItem.Frame.Title.TextLabel, 0.1, { TextTransparency = 0.35 }):Play()
-								if otherTab.UIElements.TabIcon and otherTab.UIElements.TabIcon:FindFirstChild("ImageLabel") then
-									Tween(otherTab.UIElements.TabIcon.ImageLabel, 0.1, { ImageTransparency = 0.25 }):Play()
-								end
 								otherTab.Selected = false
+								SetRowSelectedVisual(otherTab, false, otherTab.Locked, false)
 							end
 							TabMain.Selected = true
-							Tween(TabMain.UIElements.TabItem, 0.1, { ImageTransparency = TabBackgroundTransparency }):Play()
-							Tween(TabMain.UIElements.TabItem.Highlight, 0.1, { ImageTransparency = 0.55 }):Play()
-							Tween(TabMain.UIElements.TabItem.Frame.Title.TextLabel, 0.1, { TextTransparency = 0 }):Play()
-							if TabMain.UIElements.TabIcon and TabMain.UIElements.TabIcon:FindFirstChild("ImageLabel") then
-								Tween(TabMain.UIElements.TabIcon.ImageLabel, 0.1, { ImageTransparency = 0 }):Play()
-							end
+							SetRowSelectedVisual(TabMain, true, false, false)
 							Dropdown.Value = TabMain.Original
 						end
 						Callback()
@@ -10437,10 +10699,10 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 				elseif Type == "Menu" then
 					if not TabMain.Locked then
 						Creator.AddSignal(TabMain.UIElements.TabItem.MouseEnter, function()
-							Tween(TabMain.UIElements.TabItem, 0.08, { ImageTransparency = TabBackgroundTransparency }):Play()
+							SetRowSelectedVisual(TabMain, true, false, false)
 						end)
 						Creator.AddSignal(TabMain.UIElements.TabItem.MouseLeave, function()
-							Tween(TabMain.UIElements.TabItem, 0.08, { ImageTransparency = 1 }):Play()
+							SetRowSelectedVisual(TabMain, false, false, false)
 						end)
 					end
 					Creator.AddSignal(TabMain.UIElements.TabItem.MouseButton1Click, function()
@@ -10451,16 +10713,12 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 					end)
 				end
 			else
-				__arkxi_mods.load("src/elements/Divider.lua"):New({ Parent = Dropdown.UIElements.Menu.Frame.ScrollingFrame })
+				__arkxi_mods.load("src/elements/Divider.lua"):New({ Parent = ScrollingFrame })
 			end
 		end
 
-		Dropdown.UIElements.MenuCanvas.Size = UDim2.new(
-			0,
-			(Dropdown.MenuWidth or 180) + 28,
-			Dropdown.UIElements.MenuCanvas.Size.Y.Scale,
-			Dropdown.UIElements.MenuCanvas.Size.Y.Offset
-		)
+		local menuWidth = math.max((Dropdown.MenuWidth or 180) + 28, 196)
+		Dropdown.UIElements.MenuCanvas.Size = UDim2.new(0, menuWidth, 0, Dropdown.UIElements.MenuCanvas.Size.Y.Offset)
 		RecalculateCanvasSize()
 		RecalculateListSize()
 
@@ -10492,6 +10750,7 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		openSeq = openSeq + 1
 		local mySeq = openSeq
 		Dropdown.Opened = true
+		Dropdown.UIElements.Menu.ImageColor3 = GetThemeColor("DropdownBackground", "#141417")
 		Dropdown.UIElements.Menu.Visible = true
 		Dropdown.UIElements.MenuCanvas.Visible = true
 		Dropdown.UIElements.MenuCanvas.Active = true
@@ -10501,12 +10760,13 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 
 		if Config.ArkxiUI and Config.ArkxiUI.ReducedMotion then
 			Dropdown.UIElements.Menu.Size = UDim2.new(1, 0, 1, 0)
-			Dropdown.UIElements.Menu.ImageTransparency = 0.02
+			Dropdown.UIElements.Menu.ImageTransparency = 0
 		else
 			Dropdown.UIElements.Menu.Size = UDim2.new(1, 0, 0, 0)
+			Dropdown.UIElements.Menu.ImageTransparency = 0
 			Tween(Dropdown.UIElements.Menu, 0.14, {
 				Size = UDim2.new(1, 0, 1, 0),
-				ImageTransparency = 0.02,
+				ImageTransparency = 0,
 			}, Enum.EasingStyle.Quart, Enum.EasingDirection.Out):Play()
 		end
 
@@ -10514,6 +10774,8 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 			if destroyed or openSeq ~= mySeq or Dropdown.Locked then
 				return
 			end
+			RecalculateCanvasSize()
+			RecalculateListSize()
 			UpdatePosition()
 		end)
 	end
@@ -10526,7 +10788,7 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		local mySeq = openSeq
 		Dropdown.Opened = false
 
-		local dur = (Config.ArkxiUI and Config.ArkxiUI.ReducedMotion) and 0 or 0.18
+		local dur = (Config.ArkxiUI and Config.ArkxiUI.ReducedMotion) and 0 or 0.16
 		if dur == 0 then
 			Dropdown.UIElements.Menu.Size = UDim2.new(1, 0, 0, 0)
 			Dropdown.UIElements.Menu.ImageTransparency = 1
@@ -10630,12 +10892,50 @@ local CreateDropdown = __arkxi_mods.load("src/components/ui/Dropdown.lua").New
 local Element = {
 	UICorner = 10,
 	UIPadding = 12,
-	MenuCorner = 14,
+	MenuCorner = 12,
 	MenuPadding = 6,
 	TabPadding = 10,
 	SearchBarHeight = 44,
 	TabIcon = 18,
 }
+
+local function CreateVectorChevron(parent, rightOffset)
+	local holder = New("Frame", {
+		Name = "DropdownChevron",
+		Size = UDim2.new(0, 14, 0, 14),
+		Position = UDim2.new(1, rightOffset, 0.5, 0),
+		AnchorPoint = Vector2.new(1, 0.5),
+		BackgroundTransparency = 1,
+		ZIndex = 5,
+		Parent = parent,
+	}, {
+		New("Frame", {
+			Size = UDim2.new(0, 6, 0, 1.5),
+			Position = UDim2.new(0.5, -2, 0.5, 1),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Rotation = 45,
+			BorderSizePixel = 0,
+			ThemeTag = {
+				BackgroundColor3 = "Icon",
+			},
+			BackgroundColor3 = Color3.fromHex("#A1A1AA"),
+			ZIndex = 5,
+		}),
+		New("Frame", {
+			Size = UDim2.new(0, 6, 0, 1.5),
+			Position = UDim2.new(0.5, 2, 0.5, 1),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Rotation = -45,
+			BorderSizePixel = 0,
+			ThemeTag = {
+				BackgroundColor3 = "Icon",
+			},
+			BackgroundColor3 = Color3.fromHex("#A1A1AA"),
+			ZIndex = 5,
+		}),
+	})
+	return holder
+end
 
 function Element:New(Config)
 	local Dropdown = {
@@ -10683,9 +10983,9 @@ function Element:New(Config)
 		Dropdown.UIElements.Dropdown =
 			CreateLabel("", nil, Dropdown.DropdownFrame.UIElements.Main, nil, Config.Window.NewElements and 10 or 8)
 
-		Dropdown.UIElements.Dropdown.Frame.Frame.TextLabel.TextTruncate = "AtEnd"
-		Dropdown.UIElements.Dropdown.Frame.Frame.TextLabel.Size =
-			UDim2.new(1, Dropdown.UIElements.Dropdown.Frame.Frame.TextLabel.Size.X.Offset - 30, 0, 0)
+		local labelText = Dropdown.UIElements.Dropdown.Frame.Frame.TextLabel
+		labelText.TextTruncate = "AtEnd"
+		labelText.Size = UDim2.new(1, -24, 1, 0)
 
 		Dropdown.UIElements.Dropdown.Size = UDim2.new(0, Dropdown.Width, 0, 44)
 		Dropdown.UIElements.Dropdown.Position = UDim2.new(1, 0, 0.5, 0)
@@ -10700,21 +11000,31 @@ function Element:New(Config)
 	Dropdown.Open = Dropdown.DropdownMenu.Open
 	Dropdown.Close = Dropdown.DropdownMenu.Close
 
-	local DropdownIconData = Creator.Icon("chevrons-up-down")
-	New("ImageLabel", {
-		Image = DropdownIconData and DropdownIconData[1] or "",
-		ImageRectOffset = (DropdownIconData and DropdownIconData[2] and DropdownIconData[2].ImageRectPosition) or Vector2.new(0, 0),
-		ImageRectSize = (DropdownIconData and DropdownIconData[2] and DropdownIconData[2].ImageRectSize) or Vector2.new(0, 0),
-		Size = UDim2.new(0, 16, 0, 16),
-		Position = UDim2.new(1, Dropdown.UIElements.Dropdown and -12 or 0, 0.5, 0),
-		ThemeTag = {
-			ImageColor3 = "Icon",
-		},
-		AnchorPoint = Vector2.new(1, 0.5),
-		BackgroundTransparency = 1,
-		Parent = Dropdown.UIElements.Dropdown and Dropdown.UIElements.Dropdown.Frame
-			or Dropdown.DropdownFrame.UIElements.Main,
-	})
+	local chevronParent = Dropdown.UIElements.Dropdown and Dropdown.UIElements.Dropdown.Frame
+		or Dropdown.DropdownFrame.UIElements.Main
+	local chevronOffset = Dropdown.UIElements.Dropdown and -12 or 0
+
+	local DropdownIconData = Creator.Icon("alt-arrow-down-linear")
+	if DropdownIconData and DropdownIconData[1] and DropdownIconData[1] ~= "" then
+		New("ImageLabel", {
+			Name = "DropdownChevron",
+			Image = DropdownIconData[1],
+			ImageRectOffset = (DropdownIconData[2] and DropdownIconData[2].ImageRectPosition) or Vector2.new(0, 0),
+			ImageRectSize = (DropdownIconData[2] and DropdownIconData[2].ImageRectSize) or Vector2.new(0, 0),
+			Size = UDim2.new(0, 16, 0, 16),
+			Position = UDim2.new(1, chevronOffset, 0.5, 0),
+			ThemeTag = {
+				ImageColor3 = "Icon",
+			},
+			ImageColor3 = Color3.fromHex("#A1A1AA"),
+			AnchorPoint = Vector2.new(1, 0.5),
+			BackgroundTransparency = 1,
+			ZIndex = 5,
+			Parent = chevronParent,
+		})
+	else
+		CreateVectorChevron(chevronParent, chevronOffset)
+	end
 
 	function Dropdown:Lock()
 		Dropdown.Locked = true
@@ -11085,7 +11395,8 @@ function Code.New(CodeCfg, Window, Parent, Callback, UIScale)
 		TextLabel,
 	})
 
-	local CopyIconData = Creator.Icon("copy")
+	local CopyIconData = Creator.Icon("copy-linear")
+	local hasCopyIcon = CopyIconData and CopyIconData[1] and CopyIconData[1] ~= ""
 	local CopyButton = CodeCfg.CanCopied
 			and New("TextButton", {
 				BackgroundTransparency = 1,
@@ -11095,25 +11406,27 @@ function Code.New(CodeCfg, Window, Parent, Callback, UIScale)
 				Position = UDim2.new(1, -math.max(CodeModule.Padding / 4, 2), 0, math.max(CodeModule.Padding / 4, 2)),
 				AnchorPoint = Vector2.new(1, 0),
 				Visible = Callback and true or false,
-				ZIndex = 4,
+				ZIndex = 6,
 			}, {
 				Creator.NewRoundFrame(math.max(CodeModule.Radius - 4, 6), "Squircle", {
 					ThemeTag = {
-						ImageColor3 = "Text",
+						ImageColor3 = "Control",
 					},
-					ImageTransparency = 0.94,
+					ImageColor3 = Color3.fromHex("#222226"),
+					ImageTransparency = 0.08,
 					Size = UDim2.new(0, 32, 0, 32),
 					AnchorPoint = Vector2.new(0.5, 0.5),
 					Position = UDim2.new(0.5, 0, 0.5, 0),
 					Name = "Button",
+					ZIndex = 6,
 				}, {
 					New("UIScale", {
 						Scale = 1,
 					}),
-					New("ImageLabel", {
-						Image = CopyIconData and CopyIconData[1] or "",
-						ImageRectSize = (CopyIconData and CopyIconData[2] and CopyIconData[2].ImageRectSize) or Vector2.new(0, 0),
-						ImageRectOffset = (CopyIconData and CopyIconData[2] and CopyIconData[2].ImageRectPosition) or Vector2.new(0, 0),
+					hasCopyIcon and New("ImageLabel", {
+						Image = CopyIconData[1],
+						ImageRectSize = (CopyIconData[2] and CopyIconData[2].ImageRectSize) or Vector2.new(0, 0),
+						ImageRectOffset = (CopyIconData[2] and CopyIconData[2].ImageRectPosition) or Vector2.new(0, 0),
 						BackgroundTransparency = 1,
 						AnchorPoint = Vector2.new(0.5, 0.5),
 						Position = UDim2.new(0.5, 0, 0.5, 0),
@@ -11121,7 +11434,21 @@ function Code.New(CodeCfg, Window, Parent, Callback, UIScale)
 						ThemeTag = {
 							ImageColor3 = "Icon",
 						},
-						ImageTransparency = 0.1,
+						ImageColor3 = Color3.fromHex("#F5F5F7"),
+						ImageTransparency = 0.08,
+						ZIndex = 7,
+					}) or New("TextLabel", {
+						Name = "CopyFallback",
+						BackgroundTransparency = 1,
+						Size = UDim2.new(1, 0, 1, 0),
+						Text = "Cp",
+						TextSize = 11,
+						FontFace = Font.new(Creator.Font, Enum.FontWeight.SemiBold),
+						ThemeTag = {
+							TextColor3 = "Text",
+						},
+						TextColor3 = Color3.fromHex("#F5F5F7"),
+						ZIndex = 7,
 					}),
 				}),
 			})
@@ -11174,8 +11501,8 @@ function Code.New(CodeCfg, Window, Parent, Callback, UIScale)
 		ThemeTag = {
 			ImageColor3 = "ElementBackground",
 		},
-		ImageColor3 = Color3.fromHex("#161618"),
-		ImageTransparency = 0.04,
+		ImageColor3 = Color3.fromHex("#101013"),
+		ImageTransparency = 0,
 		Size = CodeCfg.Height ~= nil
 				and UDim2.new(1, 0, CodeCfg.Height.Scale, CodeCfg.Height.Offset == 0 and -40 or CodeCfg.Height.Offset)
 			or UDim2.new(1, 0, 0, 20 + (CodeModule.Padding * 2)),
@@ -11187,6 +11514,7 @@ function Code.New(CodeCfg, Window, Parent, Callback, UIScale)
 			BackgroundTransparency = 1,
 			Size = UDim2.new(1, 0, CodeCfg.Height ~= nil and 1 or 0, 0),
 			AutomaticSize = CodeCfg.Height ~= nil and "None" or "Y",
+			ZIndex = 2,
 		}, {
 			TopbarFrame,
 			ScrollingFrame,
@@ -11266,24 +11594,32 @@ function Code.New(CodeCfg, Window, Parent, Callback, UIScale)
 			Callback()
 			copyResetSeq = copyResetSeq + 1
 			local mySeq = copyResetSeq
-			local CheckIcon = Creator.Icon("check")
-			if CheckIcon and CopyButton.Button and CopyButton.Button:FindFirstChild("ImageLabel") then
-				CopyButton.Button.ImageLabel.Image = CheckIcon[1]
-				CopyButton.Button.ImageLabel.ImageRectSize = (CheckIcon[2] and CheckIcon[2].ImageRectSize) or Vector2.new(0, 0)
-				CopyButton.Button.ImageLabel.ImageRectOffset = (CheckIcon[2] and CheckIcon[2].ImageRectPosition) or Vector2.new(0, 0)
+			local CheckIcon = Creator.Icon("check-read-linear")
+			local btn = CopyButton:FindFirstChild("Button")
+			local img = btn and btn:FindFirstChild("ImageLabel")
+			local fallback = btn and btn:FindFirstChild("CopyFallback")
+			if CheckIcon and CheckIcon[1] and CheckIcon[1] ~= "" and img then
+				img.Image = CheckIcon[1]
+				img.ImageRectSize = (CheckIcon[2] and CheckIcon[2].ImageRectSize) or Vector2.new(0, 0)
+				img.ImageRectOffset = (CheckIcon[2] and CheckIcon[2].ImageRectPosition) or Vector2.new(0, 0)
+			elseif fallback then
+				fallback.Text = "OK"
 			end
 
 			task.delay(1, function()
 				if destroyed or copyResetSeq ~= mySeq or not CopyButton or not CopyButton.Parent then
 					return
 				end
-				local btn = CopyButton:FindFirstChild("Button")
-				local img = btn and btn:FindFirstChild("ImageLabel")
-				local CopyIcon = Creator.Icon("copy")
-				if img and CopyIcon then
-					img.Image = CopyIcon[1]
-					img.ImageRectSize = (CopyIcon[2] and CopyIcon[2].ImageRectSize) or Vector2.new(0, 0)
-					img.ImageRectOffset = (CopyIcon[2] and CopyIcon[2].ImageRectPosition) or Vector2.new(0, 0)
+				local btnReset = CopyButton:FindFirstChild("Button")
+				local imgReset = btnReset and btnReset:FindFirstChild("ImageLabel")
+				local fallbackReset = btnReset and btnReset:FindFirstChild("CopyFallback")
+				local CopyIcon = Creator.Icon("copy-linear")
+				if imgReset and CopyIcon and CopyIcon[1] and CopyIcon[1] ~= "" then
+					imgReset.Image = CopyIcon[1]
+					imgReset.ImageRectSize = (CopyIcon[2] and CopyIcon[2].ImageRectSize) or Vector2.new(0, 0)
+					imgReset.ImageRectOffset = (CopyIcon[2] and CopyIcon[2].ImageRectPosition) or Vector2.new(0, 0)
+				elseif fallbackReset then
+					fallbackReset.Text = "Cp"
 				end
 			end)
 		end)
@@ -11349,7 +11685,7 @@ function Element:New(Config)
 				Config.ArkxiUI:Notify({
 					Title = "Error",
 					Content = "The " .. NewTitle .. " is not copied. Error: " .. tostring(result),
-					Icon = "x",
+					Icon = "close-circle-linear",
 					Duration = 5,
 				})
 			end
@@ -12306,24 +12642,55 @@ function Element:New(Config)
 		end
 	end
 
-	local ChevronIconData = Creator.Icon("chevron-down")
-	local ChevronIconFrame = New("Frame", {
-		Size = UDim2.new(0, Section.IconSize, 0, Section.IconSize),
-		BackgroundTransparency = 1,
-		Visible = false,
-	}, {
-		New("ImageLabel", {
+	local ChevronIconData = Creator.Icon("alt-arrow-down-linear")
+	local ChevronRotateTarget
+	local ChevronIconFrame
+	if ChevronIconData and ChevronIconData[1] and ChevronIconData[1] ~= "" then
+		local img = New("ImageLabel", {
+			Name = "ImageLabel",
 			Size = UDim2.new(1, 0, 1, 0),
 			BackgroundTransparency = 1,
-			Image = ChevronIconData and ChevronIconData[1] or "",
-			ImageRectSize = (ChevronIconData and ChevronIconData[2] and ChevronIconData[2].ImageRectSize) or Vector2.new(0, 0),
-			ImageRectOffset = (ChevronIconData and ChevronIconData[2] and ChevronIconData[2].ImageRectPosition) or Vector2.new(0, 0),
+			Image = ChevronIconData[1],
+			ImageRectSize = (ChevronIconData[2] and ChevronIconData[2].ImageRectSize) or Vector2.new(0, 0),
+			ImageRectOffset = (ChevronIconData[2] and ChevronIconData[2].ImageRectPosition) or Vector2.new(0, 0),
 			ThemeTag = {
 				ImageTransparency = "SectionExpandIconTransparency",
 				ImageColor3 = "SectionExpandIcon",
 			},
-		}),
-	})
+		})
+		ChevronRotateTarget = img
+		ChevronIconFrame = New("Frame", {
+			Size = UDim2.new(0, Section.IconSize, 0, Section.IconSize),
+			BackgroundTransparency = 1,
+			Visible = false,
+		}, { img })
+	else
+		ChevronIconFrame = New("Frame", {
+			Size = UDim2.new(0, Section.IconSize, 0, Section.IconSize),
+			BackgroundTransparency = 1,
+			Visible = false,
+		}, {
+			New("Frame", {
+				Size = UDim2.new(0, 6, 0, 1.5),
+				Position = UDim2.new(0.5, -2, 0.5, 1),
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Rotation = 45,
+				BorderSizePixel = 0,
+				ThemeTag = { BackgroundColor3 = "SectionExpandIcon" },
+				BackgroundColor3 = Color3.fromHex("#A1A1AA"),
+			}),
+			New("Frame", {
+				Size = UDim2.new(0, 6, 0, 1.5),
+				Position = UDim2.new(0.5, 2, 0.5, 1),
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Rotation = -45,
+				BorderSizePixel = 0,
+				ThemeTag = { BackgroundColor3 = "SectionExpandIcon" },
+				BackgroundColor3 = Color3.fromHex("#A1A1AA"),
+			}),
+		})
+		ChevronRotateTarget = ChevronIconFrame
+	end
 
 	if Section.Icon then
 		Section:SetIcon(Section.Icon)
@@ -12525,12 +12892,12 @@ function Element:New(Config)
 			+ 10
 		if IsNotAnim or (Config.ArkxiUI and Config.ArkxiUI.ReducedMotion) then
 			Main.Size = UDim2.new(Main.Size.X.Scale, Main.Size.X.Offset, 0, targetH)
-			ChevronIconFrame.ImageLabel.Rotation = 180
+			ChevronRotateTarget.Rotation = 180
 		else
 			Tween(Main, 0.28, {
 				Size = UDim2.new(Main.Size.X.Scale, Main.Size.X.Offset, 0, targetH),
 			}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-			Tween(ChevronIconFrame.ImageLabel, 0.2, { Rotation = 180 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			Tween(ChevronRotateTarget, 0.2, { Rotation = 180 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 		end
 	end
 
@@ -12542,12 +12909,12 @@ function Element:New(Config)
 		local targetH = Main.Outline.Top.AbsoluteSize.Y / GetUIScale()
 		if IsNotAnim or (Config.ArkxiUI and Config.ArkxiUI.ReducedMotion) then
 			Main.Size = UDim2.new(Main.Size.X.Scale, Main.Size.X.Offset, 0, targetH)
-			ChevronIconFrame.ImageLabel.Rotation = 0
+			ChevronRotateTarget.Rotation = 0
 		else
 			Tween(Main, 0.22, {
 				Size = UDim2.new(Main.Size.X.Scale, Main.Size.X.Offset, 0, targetH),
 			}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-			Tween(ChevronIconFrame.ImageLabel, 0.18, { Rotation = 0 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			Tween(ChevronRotateTarget, 0.18, { Rotation = 0 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 		end
 	end
 
@@ -13716,6 +14083,7 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 			Position = UDim2.new(0, 0, 1, 0),
 			AutomaticCanvasSize = "Y",
 			ScrollingDirection = "Y",
+			ClipsDescendants = true,
 		}, {
 			New("UIPadding", {
 				PaddingTop = UDim.new(0, not Window.HidePanelBackground and 16 or 10),
@@ -14050,6 +14418,10 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 			end)
 		end)
 
+		if not TabModule.SelectedTab and not Tab.Locked then
+			TabModule:SelectTab(TabIndex)
+		end
+
 		return Tab
 	end
 
@@ -14112,19 +14484,21 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 		end
 		targetTab.Selected = true
 
-		task.spawn(function()
-			for _, ContainerObject in next, TabModule.Containers do
-				ContainerObject.AnchorPoint = Vector2.new(0, 0.03)
-				ContainerObject.Visible = false
-			end
-			local activeContainer = TabModule.Containers[TabIndex]
-			if activeContainer then
-				activeContainer.Visible = true
+		for _, ContainerObject in next, TabModule.Containers do
+			ContainerObject.AnchorPoint = Vector2.new(0, 0.03)
+			ContainerObject.Visible = false
+		end
+		local activeContainer = TabModule.Containers[TabIndex]
+		if activeContainer then
+			activeContainer.Visible = true
+			if dur <= 0 then
+				activeContainer.AnchorPoint = Vector2.new(0, 0)
+			else
 				Creator.Tween(activeContainer, dur, {
 					AnchorPoint = Vector2.new(0, 0),
 				}, Enum.EasingStyle.Quart, Enum.EasingDirection.Out):Play()
 			end
-		end)
+		end
 
 		if TabModule.OnChangeFunc then
 			TabModule.OnChangeFunc(TabIndex)
@@ -14390,9 +14764,9 @@ function SearchBar.new(TabModule, Parent, OnClose, Window)
 	local SearchBarModule = {
 		IconSize = 18,
 		Padding = 12,
-		Radius = 18,
-		Width = 460,
-		MaxHeight = 360,
+		Radius = 16,
+		Width = 420,
+		MaxHeight = 320,
 		Closed = false,
 
 		Icons = __arkxi_mods.load("src/components/search/Icons.lua"),
@@ -14406,16 +14780,19 @@ function SearchBar.new(TabModule, Parent, OnClose, Window)
 		return base
 	end
 
-	local function getPaletteWidth()
-		local parentW = 640
+	local function getPaletteDims()
+		local parentW, parentH = 640, 440
 		if Parent and Parent:IsA("GuiBase2d") and Parent.AbsoluteSize.X > 0 then
 			local scale = (typeof(Creator.UIScale) == "number" and Creator.UIScale > 0) and Creator.UIScale or 1
 			parentW = Parent.AbsoluteSize.X / scale
+			parentH = Parent.AbsoluteSize.Y / scale
 		end
-		return math.clamp(parentW - 32, 240, SearchBarModule.Width)
+		local w = math.clamp(parentW - 32, 240, SearchBarModule.Width)
+		local maxH = math.clamp(parentH - 96, 120, SearchBarModule.MaxHeight)
+		return w, maxH
 	end
 
-	local paletteWidth = getPaletteWidth()
+	local paletteWidth, paletteMaxH = getPaletteDims()
 	local Conns = {}
 	local function track(sig, fn)
 		local c = Creator.AddSignal(sig, fn)
@@ -14449,7 +14826,8 @@ function SearchBar.new(TabModule, Parent, OnClose, Window)
 
 	local Backdrop = New("TextButton", {
 		Size = UDim2.new(1, 0, 1, 0),
-		BackgroundTransparency = 1,
+		BackgroundColor3 = Color3.fromHex("#000000"),
+		BackgroundTransparency = 0.45,
 		Text = "",
 		AutoButtonColor = false,
 		ZIndex = 99999990,
@@ -14529,18 +14907,23 @@ function SearchBar.new(TabModule, Parent, OnClose, Window)
 	local SearchIconData = Creator.Icon("search")
 	local SearchFrame = Creator.NewRoundFrame(SearchBarModule.Radius, "Squircle", {
 		Size = UDim2.new(1, 0, 1, 0),
+		BackgroundColor3 = Color3.fromHex("#101013"),
+		BackgroundTransparency = 0,
+		ImageColor3 = Color3.fromHex("#101013"),
+		ImageTransparency = 0,
+		ZIndex = 1,
 		ThemeTag = {
+			BackgroundColor3 = "WindowSearchBarBackground",
 			ImageColor3 = "WindowSearchBarBackground",
 		},
-		ImageTransparency = 0.04,
 	}, {
-		Creator.NewRoundFrame(SearchBarModule.Radius, "SquircleOutline", {
-			Size = UDim2.new(1, 0, 1, 0),
-			ThemeTag = {
-				ImageColor3 = "Outline",
-			},
-			ImageTransparency = 0.78,
-			ZIndex = 2,
+		New("UICorner", { CornerRadius = UDim.new(0, SearchBarModule.Radius) }),
+		New("UIStroke", {
+			Thickness = 1,
+			ApplyStrokeMode = "Border",
+			Color = Color3.fromHex("#2E2E33"),
+			Transparency = 0,
+			ThemeTag = { Color = "Outline" },
 		}),
 		New("Frame", {
 			Size = UDim2.new(1, 0, 0, 0),
@@ -14548,9 +14931,10 @@ function SearchBar.new(TabModule, Parent, OnClose, Window)
 			BackgroundTransparency = 1,
 			Visible = false,
 			Name = "Frame",
+			ZIndex = 3,
 		}, {
 			New("Frame", {
-				Size = UDim2.new(1, 0, 0, 50),
+				Size = UDim2.new(1, 0, 0, 48),
 				BackgroundTransparency = 1,
 			}, {
 				New("ImageLabel", {
@@ -14561,7 +14945,7 @@ function SearchBar.new(TabModule, Parent, OnClose, Window)
 					ThemeTag = {
 						ImageColor3 = "Icon",
 					},
-					ImageTransparency = 0.2,
+					ImageTransparency = 0.15,
 					Size = UDim2.new(0, SearchBarModule.IconSize, 0, SearchBarModule.IconSize),
 				}),
 				TextBox,
@@ -14581,11 +14965,12 @@ function SearchBar.new(TabModule, Parent, OnClose, Window)
 				AutomaticSize = "Y",
 				Size = UDim2.new(1, 0, 0, 0),
 				Name = "Results",
+				ClipsDescendants = true,
 			}, {
 				DividerLine,
 				ScrollingFrame,
 				New("UISizeConstraint", {
-					MaxSize = Vector2.new(SearchBarModule.Width, SearchBarModule.MaxHeight),
+					MaxSize = Vector2.new(SearchBarModule.Width, paletteMaxH),
 				}),
 				New("UIListLayout", {
 					FillDirection = "Vertical",
@@ -14608,7 +14993,7 @@ function SearchBar.new(TabModule, Parent, OnClose, Window)
 		AutomaticSize = "Y",
 		Parent = Parent,
 		BackgroundTransparency = 1,
-		Position = UDim2.new(0.5, 0, 0, 20),
+		Position = UDim2.new(0.5, 0, 0, 16),
 		AnchorPoint = Vector2.new(0.5, 0),
 		Visible = false,
 		Active = true,
@@ -14803,7 +15188,7 @@ function SearchBar.new(TabModule, Parent, OnClose, Window)
 					Window:SetToTheCenter()
 				end
 			end)
-			CreateSearchRow("Toggle Fullscreen", "Expand or restore window", "expand", ScrollingFrame, false, function()
+			CreateSearchRow("Toggle Fullscreen", "Expand or restore window", "maximize", ScrollingFrame, false, function()
 				SearchBarModule:Close(true)
 				if Window.ToggleFullscreen then
 					Window:ToggleFullscreen()
@@ -14899,7 +15284,8 @@ function SearchBar.new(TabModule, Parent, OnClose, Window)
 	end
 
 	track(ScrollingFrame.UIListLayout:GetPropertyChangedSignal("AbsoluteContentSize"), function()
-		local targetH = math.clamp(ScrollingFrame.UIListLayout.AbsoluteContentSize.Y + 16, 0, SearchBarModule.MaxHeight)
+		local _, curMaxH = getPaletteDims()
+		local targetH = math.clamp(ScrollingFrame.UIListLayout.AbsoluteContentSize.Y + 16, 0, curMaxH)
 		Tween(ScrollingFrame, getDur(0.08), {
 			Size = UDim2.new(1, 0, 0, targetH),
 		}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
@@ -14979,7 +15365,8 @@ function SearchBar.new(TabModule, Parent, OnClose, Window)
 	end)
 	if Parent and Parent:IsA("GuiBase2d") then
 		track(Parent:GetPropertyChangedSignal("AbsoluteSize"), function()
-			SearchFrameContainer.Size = UDim2.new(0, getPaletteWidth(), 0, 0)
+			local newW = getPaletteDims()
+			SearchFrameContainer.Size = UDim2.new(0, newW, 0, 0)
 		end)
 	end
 
@@ -15334,6 +15721,7 @@ return function(Config)
 		Position = UDim2.new(1, 0, 1, 0),
 		AnchorPoint = Vector2.new(1, 1),
 		BackgroundTransparency = 1,
+		ClipsDescendants = true,
 	}, {
 		Creator.NewRoundFrame(Window.UICorner - (Window.UIPadding / 2), "Squircle", {
 			Size = UDim2.new(1, 0, 1, 0),
@@ -15974,61 +16362,128 @@ return function(Config)
 		end)
 	end
 
+	local function buildTopbarFallbackGlyph(iconName, color3, isMac)
+		local sz = isMac and 7 or 12
+		if iconName == "minus" then
+			return New("Frame", {
+				Size = UDim2.new(0, sz, 0, isMac and 1.5 or 2),
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.new(0.5, 0, 0.5, 0),
+				BorderSizePixel = 0,
+				BackgroundColor3 = color3,
+				ThemeTag = not isMac and { BackgroundColor3 = "WindowTopbarButtonIcon" } or nil,
+				Name = "FallbackGlyph",
+			}, {
+				New("UICorner", { CornerRadius = UDim.new(1, 0) }),
+			})
+		elseif iconName == "x" then
+			local g = New("Frame", {
+				Size = UDim2.new(0, sz, 0, sz),
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.new(0.5, 0, 0.5, 0),
+				BackgroundTransparency = 1,
+				Name = "FallbackGlyph",
+			}, {
+				New("Frame", {
+					Size = UDim2.new(0, sz + 1, 0, isMac and 1.5 or 1.8),
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Position = UDim2.new(0.5, 0, 0.5, 0),
+					Rotation = 45,
+					BorderSizePixel = 0,
+					BackgroundColor3 = color3,
+					ThemeTag = not isMac and { BackgroundColor3 = "WindowTopbarButtonIcon" } or nil,
+				}, { New("UICorner", { CornerRadius = UDim.new(1, 0) }) }),
+				New("Frame", {
+					Size = UDim2.new(0, sz + 1, 0, isMac and 1.5 or 1.8),
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Position = UDim2.new(0.5, 0, 0.5, 0),
+					Rotation = -45,
+					BorderSizePixel = 0,
+					BackgroundColor3 = color3,
+					ThemeTag = not isMac and { BackgroundColor3 = "WindowTopbarButtonIcon" } or nil,
+				}, { New("UICorner", { CornerRadius = UDim.new(1, 0) }) }),
+			})
+			return g
+		elseif iconName == "maximize" or iconName == "minimize" then
+			local sq = isMac and 6 or 10
+			return New("Frame", {
+				Size = UDim2.new(0, sq, 0, sq),
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.new(0.5, 0, 0.5, 0),
+				BackgroundTransparency = 1,
+				Name = "FallbackGlyph",
+			}, {
+				New("UICorner", { CornerRadius = UDim.new(0, 2) }),
+				New("UIStroke", {
+					Thickness = isMac and 1.2 or 1.6,
+					Color = color3,
+					ThemeTag = not isMac and { Color = "WindowTopbarButtonIcon" } or nil,
+				}),
+			})
+		end
+		return nil
+	end
+
 	function Window:CreateTopbarButton(Name, Icon, Callback, LayoutOrder, IconThemed, Color, IconSize)
+		local isDefault = Window.Topbar.ButtonsType == "Default"
 		local IconFrame = Creator.Image(
 			Icon,
 			Icon,
 			0,
 			Window.Folder,
 			"WindowTopbarIcon",
-			Window.Topbar.ButtonsType == "Default" and true or false,
+			isDefault and true or false,
 			IconThemed,
 			"WindowTopbarButtonIcon"
 		)
-		IconFrame.Size = Window.Topbar.ButtonsType == "Default"
+		IconFrame.Size = isDefault
 				and UDim2.new(0, IconSize or Window.TopBarButtonIconSize, 0, IconSize or Window.TopBarButtonIconSize)
 			or UDim2.new(0, 0, 0, 0)
 		IconFrame.AnchorPoint = Vector2.new(0.5, 0.5)
 		IconFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
-		IconFrame.ImageLabel.ImageTransparency = Window.Topbar.ButtonsType == "Default" and 0 or 1
-
-		if Window.Topbar.ButtonsType ~= "Default" then
-			IconFrame.ImageLabel.ImageColor3 = Creator.GetTextColorForHSB(Color)
+		if IconFrame:FindFirstChild("ImageLabel") then
+			IconFrame.ImageLabel.ImageTransparency = isDefault and 0 or 1
+			if not isDefault then
+				IconFrame.ImageLabel.ImageColor3 = Creator.GetTextColorForHSB(Color or Color3.fromHex("#A1A1AA"))
+			end
 		end
 
+		local imgLbl = IconFrame:FindFirstChild("ImageLabel")
+		local needsFallback = (not imgLbl) or (imgLbl.Image == nil) or (imgLbl.Image == "")
+		local fallbackGlyph = nil
+		if needsFallback then
+			fallbackGlyph = buildTopbarFallbackGlyph(
+				Icon,
+				isDefault and Color3.fromHex("#F5F5F7") or Creator.GetTextColorForHSB(Color or Color3.fromHex("#A1A1AA")),
+				not isDefault
+			)
+			if fallbackGlyph then
+				fallbackGlyph.ZIndex = 10000
+				IconFrame.Visible = false
+			end
+		end
+
+		local visualSize = isDefault and math.min(math.max(Window.Topbar.Height - 16, 32), 38) or 14
+		local hitSize = isDefault and 44 or 24
+
 		local Button = Creator.NewRoundFrame(
-			Window.Topbar.ButtonsType == "Default" and Window.UICorner - (Window.UIPadding / 2) or 999,
+			isDefault and math.max(8, Window.UICorner - (Window.UIPadding / 2) - 4) or 999,
 			"Squircle",
 			{
-				Size = Window.Topbar.ButtonsType == "Default"
-						and UDim2.new(0, Window.Topbar.Height - 16, 0, Window.Topbar.Height - 16)
-					or UDim2.new(0, 14, 0, 14),
+				Size = UDim2.new(0, visualSize, 0, visualSize),
 				LayoutOrder = LayoutOrder or 999,
-				--Parent = Window.Topbar.ButtonsType == "Default" and Window.UIElements.Main.Main.Topbar.Right or nil,
-				--Active = true,
 				ZIndex = 9999,
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				Position = UDim2.new(0.5, 0, 0.5, 0),
-				ImageColor3 = Window.Topbar.ButtonsType ~= "Default" and (Color or Color3.fromHex("#A1A1AA")) or nil,
-				ThemeTag = Window.Topbar.ButtonsType == "Default" and {
+				ImageColor3 = not isDefault and (Color or Color3.fromHex("#A1A1AA")) or nil,
+				ThemeTag = isDefault and {
 					ImageColor3 = "Text",
 				} or nil,
-				ImageTransparency = Window.Topbar.ButtonsType == "Default" and 1 or 0, -- .93
+				ImageTransparency = isDefault and 1 or 0,
 			},
 			{
-				--[[Creator.NewRoundFrame(
-					Window.Topbar.ButtonsType == "Default" and Window.UICorner - (Window.UIPadding / 2) or 999,
-					"Glass-1",
-					{
-						Size = UDim2.new(1, 0, 1, 0),
-						ThemeTag = {
-							ImageColor3 = "Outline",
-						},
-						ImageTransparency = Window.Topbar.ButtonsType == "Default" and 1 or 0.5, -- .75
-						Name = "Outline",
-					}
-				),]]
 				IconFrame,
+				fallbackGlyph,
 				New("UIScale", {
 					Scale = 1,
 				}),
@@ -16036,42 +16491,47 @@ return function(Config)
 			true
 		)
 
+		local HitProxy = isDefault and New("TextButton", {
+			Size = UDim2.new(0, hitSize, 0, hitSize),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0.5, 0),
+			BackgroundTransparency = 1,
+			Text = "",
+			ZIndex = 10000,
+			AutoButtonColor = false,
+		}) or nil
+
 		local ButtonContainer = New("Frame", {
-			Size = Window.Topbar.ButtonsType ~= "Default" and UDim2.new(0, 24, 0, 24)
-				or UDim2.new(0, Window.Topbar.Height - 16, 0, Window.Topbar.Height - 16),
+			Size = UDim2.new(0, isDefault and 38 or 24, 0, isDefault and 38 or 24),
 			BackgroundTransparency = 1,
 			Parent = Window.UIElements.Main.Main.Topbar.Right,
 			LayoutOrder = LayoutOrder or 999,
 		}, {
 			Button,
+			HitProxy,
 		})
-
-		-- shhh
 
 		Window.TopBarButtons[100 - LayoutOrder] = {
 			Name = Name,
 			Object = ButtonContainer,
 		}
 
-		Creator.AddSignal(Button.MouseButton1Click, function()
+		local clickTarget = HitProxy or Button
+		Creator.AddSignal(clickTarget.MouseButton1Click, function()
 			if Callback then
 				Callback()
 			end
 		end)
-		Creator.AddSignal(Button.MouseEnter, function()
-			if Window.Topbar.ButtonsType == "Default" then
-				Tween(Button, 0.15, { ImageTransparency = 0.93 }):Play()
-				--Tween(Button.Outline, 0.15, { ImageTransparency = 0.75 }):Play()
-				--Tween(IconFrame.ImageLabel, .15, {ImageTransparency = 0}):Play()
+		Creator.AddSignal(clickTarget.MouseEnter, function()
+			if isDefault then
+				Tween(Button, 0.14, { ImageTransparency = 0.90 }):Play()
 			else
-				--Tween(Button, .1, {Size = UDim2.new(0,14+8,0,14+8)}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-				Tween(
-					IconFrame.ImageLabel,
-					0.1,
-					{ ImageTransparency = 0 },
-					Enum.EasingStyle.Quint,
-					Enum.EasingDirection.Out
-				):Play()
+				if fallbackGlyph then
+					fallbackGlyph.Visible = true
+				end
+				if imgLbl then
+					Tween(imgLbl, 0.1, { ImageTransparency = 0 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+				end
 				Tween(IconFrame, 0.1, {
 					Size = UDim2.new(
 						0,
@@ -16083,24 +16543,17 @@ return function(Config)
 			end
 		end)
 
-		Creator.AddSignal(Button.MouseButton1Down, function()
-			Tween(Button.UIScale, 0.2, { Scale = 0.9 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		Creator.AddSignal(clickTarget.MouseButton1Down, function()
+			Tween(Button.UIScale, 0.16, { Scale = 0.9 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 		end)
 
-		Creator.AddSignal(Button.MouseLeave, function()
-			if Window.Topbar.ButtonsType == "Default" then
+		Creator.AddSignal(clickTarget.MouseLeave, function()
+			if isDefault then
 				Tween(Button, 0.1, { ImageTransparency = 1 }):Play()
-				--Tween(Button.Outline, 0.1, { ImageTransparency = 1 }):Play()
-				--Tween(IconFrame.ImageLabel, .1, {ImageTransparency = .2}):Play()
 			else
-				--Tween(Button, .1, {Size = UDim2.new(0,14,0,14)}, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut):Play()
-				Tween(
-					IconFrame.ImageLabel,
-					0.1,
-					{ ImageTransparency = 1 },
-					Enum.EasingStyle.Quint,
-					Enum.EasingDirection.Out
-				):Play()
+				if imgLbl then
+					Tween(imgLbl, 0.1, { ImageTransparency = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+				end
 				Tween(
 					IconFrame,
 					0.1,
@@ -16111,8 +16564,8 @@ return function(Config)
 			end
 		end)
 
-		Creator.AddSignal(Button.InputEnded, function()
-			Tween(Button.UIScale, 0.2, { Scale = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut):Play()
+		Creator.AddSignal(clickTarget.InputEnded, function()
+			Tween(Button.UIScale, 0.16, { Scale = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut):Play()
 		end)
 
 		return Button
@@ -17297,7 +17750,7 @@ return function(Config)
 	end)
 
 	if not Window.HideSearchBar then
-		local SearchLabel = CreateLabel("Search (Ctrl+K)", "search", Window.UIElements.SideBarContainer, true)
+		local SearchLabel = CreateLabel("Search...", "search", Window.UIElements.SideBarContainer, true)
 		SearchLabel.Size = UDim2.new(1, -Window.UIPadding, 0, 44)
 		SearchLabel.Position = UDim2.new(0, Window.UIPadding / 2, 0, 2)
 
@@ -17684,37 +18137,9 @@ return function(ArkxiUI)
 		if shape.AutoChange ~= false and string.find(kind, "Squircle", 1, true) then
 			local suffix = string.find(kind, "Glass", 1, true) and "Glass"
 				or (string.find(kind, "Outline", 1, true) and "Outline" or "")
-			local sizeConn, destroyConn
-			local function syncShape()
-				if not inst or not inst.Parent then return end
-				local scale = math.max((_Creator and _Creator.UIScale) or ArkxiUI.UIScale or 1, 0.05)
-				local w, h = inst.AbsoluteSize.X / scale, inst.AbsoluteSize.Y / scale
-				if w <= 0 or h <= 0 then return end
-				local mn = math.min(w, h)
-				local rUse = math.min(radius, mn / 2)
-				local pick = "Squircle" .. suffix
-				if (rUse / mn) >= (310 / 1024) then
-					if w > h * 1.12 then
-						pick = "SquircleH" .. suffix
-					elseif h > w * 1.12 then
-						pick = "SquircleV" .. suffix
-					end
-				end
-				local sp = DynamicShapeModule.Shapes[pick] or shape
-				inst.Image = sp.Image
-				inst.SliceCenter = sp.Rect
-				inst.SliceScale = math.max(rUse / sp.Radius, 0.0001)
+			if type(DynamicShapeModule.RegisterAutoShape) == "function" then
+				DynamicShapeModule.RegisterAutoShape(inst, radius, suffix, nil, kind)
 			end
-			pcall(function()
-				sizeConn = _trackConn(inst:GetPropertyChangedSignal("AbsoluteSize"):Connect(syncShape))
-				if inst.Destroying then
-					destroyConn = _trackConn(inst.Destroying:Connect(function()
-						_disconnectConn(sizeConn)
-						_disconnectConn(destroyConn)
-						sizeConn, destroyConn = nil, nil
-					end))
-				end
-			end)
 		end
 		if parent then inst.Parent = parent end
 		return inst
@@ -17768,10 +18193,10 @@ return function(ArkxiUI)
 
 	-- 6. Material Profiles, Accessibility State & Honest Blur Engine
 	ArkxiUI.MaterialProfileOrder = {
+		"Solid Surface",
 		"Clear Glass",
 		"Frosted Glass",
 		"Dark Glass",
-		"Solid Surface",
 		"Performance Mode",
 	}
 
@@ -17858,7 +18283,7 @@ return function(ArkxiUI)
 		},
 	}
 
-	ArkxiUI.MaterialProfileName = "Frosted Glass"
+	ArkxiUI.MaterialProfileName = "Solid Surface"
 	ArkxiUI.PreferredTransparency = 1
 	ArkxiUI.ReducedMotion = false
 	ArkxiUI.HighContrast = false
@@ -18012,6 +18437,47 @@ return function(ArkxiUI)
 		end
 	end
 
+	local function _computeAcrylicViewportRect(targetFrame, cam)
+		local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+		local pos = (targetFrame and targetFrame.AbsolutePosition) or Vector2.new(0, 0)
+		local sz = (targetFrame and targetFrame.AbsoluteSize) or Vector2.new(0, 0)
+		local sg = nil
+		if targetFrame and type(targetFrame.FindFirstAncestorOfClass) == "function" then
+			local okSg, found = pcall(function() return targetFrame:FindFirstAncestorOfClass("ScreenGui") end)
+			if okSg then sg = found end
+		end
+		local sgAbs = Vector2.new(0, 0)
+		local ignoreInset = true
+		if sg then
+			pcall(function()
+				if sg.AbsolutePosition then sgAbs = sg.AbsolutePosition end
+				ignoreInset = (sg.IgnoreGuiInset == true)
+			end)
+		end
+		-- Universal viewport alignment:
+		-- IgnoreGuiInset=true on Delta/CoreGui often reports sg.AbsolutePosition = (0, -topInset),
+		-- shifting targetFrame.AbsolutePosition up by ~36-58px; subtracting sgAbs restores exact viewport coords.
+		local vpOffset = Vector2.new(0, 0)
+		if ignoreInset then
+			vpOffset = Vector2.new(-sgAbs.X, -sgAbs.Y)
+		else
+			local topLeft = Vector2.new(0, 0)
+			if _GuiSvc and type(_GuiSvc.GetGuiInset) == "function" then
+				local okI, tl = pcall(function() return _GuiSvc:GetGuiInset() end)
+				if okI and tl then topLeft = tl end
+			end
+			vpOffset = topLeft
+		end
+		local inset = math.max(10, math.clamp(vp.Y / 2560 * 48 + 8, 8, 56) * 0.35)
+		if sz.X <= inset * 2 or sz.Y <= inset * 2 then inset = 0 end
+		local tlX = math.clamp(pos.X + vpOffset.X + inset, 0, vp.X)
+		local tlY = math.clamp(pos.Y + vpOffset.Y + inset, 0, vp.Y)
+		local brX = math.clamp(pos.X + vpOffset.X + sz.X - inset, 0, vp.X)
+		local brY = math.clamp(pos.Y + vpOffset.Y + sz.Y - inset, 0, vp.Y)
+		return tlX, tlY, brX, brY, sgAbs.X, sgAbs.Y
+	end
+	ArkxiUI._computeAcrylicViewportRect = _computeAcrylicViewportRect
+
 	-- 3D Scene Focus Blur controller (DepthOfFieldEffect — NOT native backdrop blur)
 	-- Only creates Camera GlassBody Part & connects PreRender while actively enabled!
 	local function _createAcrylicController(targetFrame, opts)
@@ -18019,7 +18485,7 @@ return function(ArkxiUI)
 		local ctrl = {
 			_enabled    = (opts.Enabled == true),
 			_blurSize   = math.clamp(tonumber(opts.BlurSize) or 0.85, 0, 1),
-			_glassAlpha = math.clamp(tonumber(opts.GlassAlpha) or 0.22, 0, 0.65),
+			_glassAlpha = math.clamp(tonumber(opts.GlassAlpha) or 0, 0, 0.65),
 			_visible    = true,
 			_active     = false,
 			_destroyed  = false,
@@ -18075,7 +18541,7 @@ return function(ArkxiUI)
 		end
 
 		local lastCF, lastVpX, lastVpY, lastFov = nil, -1, -1, -1
-		local lastPX, lastPY, lastSX, lastSY = -1, -1, -1, -1
+		local lastPX, lastPY, lastSX, lastSY, lastSgX, lastSgY = -1, -1, -1, -1, -1, -1
 
 		local function isVis()
 			if ctrl._destroyed or not ctrl._enabled or not ctrl._visible then return false end
@@ -18096,19 +18562,21 @@ return function(ArkxiUI)
 			if not cam then return end
 			local cf, vp, fov = cam.CFrame, cam.ViewportSize, cam.FieldOfView
 			local pos, sz = targetFrame.AbsolutePosition, targetFrame.AbsoluteSize
+			local tlX, tlY, brX, brY, sgX, sgY = _computeAcrylicViewportRect(targetFrame, cam)
 			if not force and cf == lastCF and vp.X == lastVpX and vp.Y == lastVpY and fov == lastFov
-				and pos.X == lastPX and pos.Y == lastPY and sz.X == lastSX and sz.Y == lastSY then
+				and pos.X == lastPX and pos.Y == lastPY and sz.X == lastSX and sz.Y == lastSY
+				and sgX == lastSgX and sgY == lastSgY then
 				return
 			end
 			lastCF, lastVpX, lastVpY, lastFov = cf, vp.X, vp.Y, fov
-			lastPX, lastPY, lastSX, lastSY = pos.X, pos.Y, sz.X, sz.Y
+			lastPX, lastPY, lastSX, lastSY, lastSgX, lastSgY = pos.X, pos.Y, sz.X, sz.Y, sgX, sgY
 
-			local inset = math.max(10, math.clamp(vp.Y / 2560 * 48 + 8, 8, 56) * 0.35)
+			if brX <= tlX + 2 or brY <= tlY + 2 then return end
 			local dist = 0.25
 			local okR, tl, tr, br = pcall(function()
-				local r1 = cam:ViewportPointToRay(pos.X + inset, pos.Y + inset)
-				local r2 = cam:ViewportPointToRay(pos.X + sz.X - inset, pos.Y + inset)
-				local r3 = cam:ViewportPointToRay(pos.X + sz.X - inset, pos.Y + sz.Y - inset)
+				local r1 = cam:ViewportPointToRay(tlX, tlY)
+				local r2 = cam:ViewportPointToRay(brX, tlY)
+				local r3 = cam:ViewportPointToRay(brX, brY)
 				return r1.Origin + r1.Direction * dist, r2.Origin + r2.Direction * dist, r3.Origin + r3.Direction * dist
 			end)
 			if okR and tl and tr and br then
@@ -18146,7 +18614,7 @@ return function(ArkxiUI)
 			ctrl._active = active
 			if active then
 				if ensureGlassPart() and ctrl._part then
-					pcall(function() ctrl._part.Transparency = 0.992 end)
+					pcall(function() ctrl._part.Transparency = 0.995 end)
 				end
 				startFrameLoop()
 				lastCF = nil
@@ -18230,7 +18698,7 @@ return function(ArkxiUI)
 	local _materialTargets = {}
 
 	local function _applyMaterialVisuals()
-		local profile = ArkxiUI.MaterialProfiles[ArkxiUI.MaterialProfileName] or ArkxiUI.MaterialProfiles["Frosted Glass"]
+		local profile = ArkxiUI.MaterialProfiles[ArkxiUI.MaterialProfileName] or ArkxiUI.MaterialProfiles["Solid Surface"]
 		local pref = math.clamp(ArkxiUI.PreferredTransparency or 1, 0, 1)
 		local shellAlpha = profile.ShellTransparency * pref
 		if ArkxiUI.HighContrast then
@@ -18238,6 +18706,10 @@ return function(ArkxiUI)
 		end
 
 		ArkxiUI.TransparencyValue = shellAlpha
+		ArkxiUI.Transparent = (shellAlpha > 0)
+		if ArkxiUI.Window then
+			ArkxiUI.Window.Transparent = (shellAlpha > 0)
+		end
 
 		if ArkxiUI.AcrylicEngine then
 			ArkxiUI.AcrylicEngine:SetGlassAlpha(shellAlpha)
@@ -18416,7 +18888,7 @@ return function(ArkxiUI)
 	end
 	function ArkxiUI.SetGlassAlpha(selfOrVal, maybeVal)
 		local val = (selfOrVal == ArkxiUI) and maybeVal or selfOrVal
-		local clamped = math.clamp(tonumber(val) or 0.22, 0, 0.65)
+		local clamped = math.clamp(tonumber(val) or 0, 0, 0.65)
 		ArkxiUI.TransparencyValue = clamped
 		if ArkxiUI.AcrylicEngine then ArkxiUI.AcrylicEngine:SetGlassAlpha(clamped) end
 	end
@@ -18463,14 +18935,14 @@ return function(ArkxiUI)
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			Position = UDim2.new(0.5, 0, 0.5, 0),
 			Size = UDim2.fromOffset(360, 128),
-			ImageColor3 = _themeColor("WindowBackground", "#0E0E10"),
-			ImageTransparency = 0.08,
+			ImageColor3 = _themeColor("WindowBackground", "#0C0C0E"),
+			ImageTransparency = 0,
 		})
 		state.Frame = card
 
 		local border = ArkxiUI.Squircle(card, DynamicShapeModule.Radii.Window, "SquircleOutline", {
 			Name = "Border", Size = UDim2.fromScale(1, 1),
-			ImageColor3 = _themeColor("Outline", "#2C2C30"), ImageTransparency = 0.15, ZIndex = 3,
+			ImageColor3 = _themeColor("Outline", "#2E2E33"), ImageTransparency = 0, ZIndex = 3,
 		})
 
 		local bgAsset = ArkxiUI.GetAsset("UiBg")
@@ -18703,14 +19175,14 @@ return function(ArkxiUI)
 				Name = "ArkxiChangelogCard",
 				Size = UDim2.new(1, 0, 0, 0),
 				AutomaticSize = Enum.AutomaticSize.Y,
-				ImageColor3 = _themeColor("ElementBackground", "#161618"),
-				ImageTransparency = 0.06,
+				ImageColor3 = _themeColor("ElementBackground", "#141417"),
+				ImageTransparency = 0,
 				LayoutOrder = opts.LayoutOrder or -10,
 			})
 			local border = ArkxiUI.Squircle(card, DynamicShapeModule.Radii.Card, "SquircleOutline", {
 				Size = UDim2.fromScale(1, 1),
-				ImageColor3 = _themeColor("Outline", "#2C2C30"),
-				ImageTransparency = 0.2,
+				ImageColor3 = _themeColor("Outline", "#2E2E33"),
+				ImageTransparency = 0,
 				ZIndex = 2,
 			})
 
@@ -18850,14 +19322,14 @@ return function(ArkxiUI)
 				Name = "ArkxiCommunityCard",
 				Size = UDim2.new(1, 0, 0, 0),
 				AutomaticSize = Enum.AutomaticSize.Y,
-				ImageColor3 = _themeColor("ElementBackground", "#161618"),
-				ImageTransparency = 0.06,
+				ImageColor3 = _themeColor("ElementBackground", "#141417"),
+				ImageTransparency = 0,
 				LayoutOrder = opts.LayoutOrder or -20,
 			})
 			local border = ArkxiUI.Squircle(card, DynamicShapeModule.Radii.Card, "SquircleOutline", {
 				Size = UDim2.fromScale(1, 1),
-				ImageColor3 = _themeColor("Outline", "#2C2C30"),
-				ImageTransparency = 0.2,
+				ImageColor3 = _themeColor("Outline", "#2E2E33"),
+				ImageTransparency = 0,
 				ZIndex = 2,
 			})
 
@@ -19043,13 +19515,15 @@ return function(ArkxiUI)
 		if rawOpts.Radius == nil then rawOpts.Radius = DynamicShapeModule.Radii.Window end
 		if rawOpts.ElementsRadius == nil then rawOpts.ElementsRadius = DynamicShapeModule.Radii.Card end
 		if rawOpts.NewElements == nil then rawOpts.NewElements = true end
-		if rawOpts.Transparent == nil then rawOpts.Transparent = true end
 		if rawOpts.Folder == nil then rawOpts.Folder = "ArkxiUI" end
 
-		local wantProfile = rawOpts.MaterialProfile or ArkxiUI.MaterialProfileName or "Frosted Glass"
-		if not ArkxiUI.MaterialProfiles[wantProfile] then wantProfile = "Frosted Glass" end
+		local wantProfile = rawOpts.MaterialProfile or ArkxiUI.MaterialProfileName or "Solid Surface"
+		if not ArkxiUI.MaterialProfiles[wantProfile] then wantProfile = "Solid Surface" end
 		ArkxiUI.MaterialProfileName = wantProfile
 		local activeProf = ArkxiUI.MaterialProfiles[wantProfile]
+		if rawOpts.Transparent == nil then
+			rawOpts.Transparent = (not activeProf.ForceBlurOff)
+		end
 
 		if rawOpts.Icon == "crest" then
 			rawOpts.Icon = ArkxiUI.GetAsset("Icon") or "solar:layers"
@@ -19061,11 +19535,12 @@ return function(ArkxiUI)
 			rawOpts.OpenButton = obCopy
 		end
 
-		-- Honest blur default: OFF unless caller explicitly opts in with Acrylic = true
-		local wantAcrylic = (rawOpts.Acrylic == true)
-		_userWantsSceneBlur = wantAcrylic
-		local wantBlurSize = tonumber(rawOpts.BlurSize) or activeProf.BlurSize or 0.85
-		local wantGlassAlpha = tonumber(rawOpts.GlassAlpha) or activeProf.ShellTransparency or 0.22
+		-- Honest blur default: OFF unless caller explicitly opts in with Acrylic = true and profile allows it
+		local wantAcrylic = (rawOpts.Acrylic == true) and not activeProf.ForceBlurOff
+		_userWantsSceneBlur = (rawOpts.Acrylic == true)
+		local wantBlurSize = tonumber(rawOpts.BlurSize) or activeProf.BlurSize or 0
+		local wantGlassAlpha = tonumber(rawOpts.GlassAlpha)
+		if wantGlassAlpha == nil then wantGlassAlpha = activeProf.ShellTransparency end
 		ArkxiUI.TransparencyValue = wantGlassAlpha
 
 		if type(rawOpts.IconStyle) == "string" then ArkxiUI:SetIconStyle(rawOpts.IconStyle) end
@@ -19103,7 +19578,8 @@ return function(ArkxiUI)
 					local nA = Instance.new("ImageLabel")
 					nA.Name = "ArkxiNoiseLayerA"
 					nA.Image = "rbxassetid://9968344105"
-					nA.ImageTransparency = math.min(0.99, activeProf.NoiseTransparency + 0.04)
+					nA.Visible = activeProf.UseNoise == true
+					nA.ImageTransparency = activeProf.UseNoise and math.min(0.99, activeProf.NoiseTransparency + 0.04) or 1
 					nA.ScaleType = Enum.ScaleType.Tile
 					nA.TileSize = UDim2.new(0, 128, 0, 128)
 					nA.Size = UDim2.fromScale(1, 1)
@@ -19120,7 +19596,8 @@ return function(ArkxiUI)
 					local nB = Instance.new("ImageLabel")
 					nB.Name = "ArkxiNoiseLayerB"
 					nB.Image = "rbxassetid://9968344227"
-					nB.ImageTransparency = activeProf.NoiseTransparency
+					nB.Visible = activeProf.UseNoise == true
+					nB.ImageTransparency = activeProf.UseNoise and activeProf.NoiseTransparency or 1
 					nB.ScaleType = Enum.ScaleType.Tile
 					nB.TileSize = UDim2.new(0, 128, 0, 128)
 					nB.Size = UDim2.fromScale(1, 1)
@@ -19141,13 +19618,15 @@ return function(ArkxiUI)
 					local rim = ArkxiUI.Squircle(mainFrame, rawOpts.Radius, "SquircleOutline", {
 						Name = "ArkxiGlassRim",
 						Size = UDim2.fromScale(1, 1),
-						ImageColor3 = _themeColor("Text", "#F5F5F7"),
-						ImageTransparency = 0,
+						ImageColor3 = (activeProf.RimColorMode == "Outline") and _themeColor("Outline", "#2E2E33")
+							or (activeProf.RimColorMode == "Flat" and Color3.fromHex("#242427") or _themeColor("Text", "#F5F5F7")),
+						ImageTransparency = activeProf.UseGradient and 0 or activeProf.RimTransparencyTop,
 						ZIndex = 120,
 						Active = false,
 					})
 					local g = Instance.new("UIGradient")
 					g.Name = "RimGradient"
+					g.Enabled = activeProf.UseGradient == true
 					g.Rotation = 115
 					g.Transparency = NumberSequence.new({
 						NumberSequenceKeypoint.new(0, activeProf.RimTransparencyTop),
@@ -19168,7 +19647,7 @@ return function(ArkxiUI)
 				GlassAlpha = wantGlassAlpha,
 				OnAlpha = function(alpha, blurOn)
 					pcall(function()
-						if rawOpts.Transparent and mainFrame and mainFrame.Parent then
+						if mainFrame and mainFrame.Parent then
 							local bg = mainFrame:FindFirstChild("Background")
 							if bg and bg:IsA("ImageLabel") then
 								bg.ImageTransparency = alpha

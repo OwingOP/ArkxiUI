@@ -8,7 +8,7 @@ function Element:New(Config)
 		__type = "Button",
 		Title = Config.Title or "Button",
 		Desc = Config.Desc or nil,
-		Icon = Config.Icon or "mouse-pointer-click",
+		Icon = Config.Icon or "cursor-linear",
 		IconThemed = Config.IconThemed or false,
 		IconColor = Config.IconColor or nil,
 		Color = Config.Color,

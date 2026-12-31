@@ -66,24 +66,55 @@ function Element:New(Config)
 		end
 	end
 
-	local ChevronIconData = Creator.Icon("chevron-down")
-	local ChevronIconFrame = New("Frame", {
-		Size = UDim2.new(0, Section.IconSize, 0, Section.IconSize),
-		BackgroundTransparency = 1,
-		Visible = false,
-	}, {
-		New("ImageLabel", {
+	local ChevronIconData = Creator.Icon("alt-arrow-down-linear")
+	local ChevronRotateTarget
+	local ChevronIconFrame
+	if ChevronIconData and ChevronIconData[1] and ChevronIconData[1] ~= "" then
+		local img = New("ImageLabel", {
+			Name = "ImageLabel",
 			Size = UDim2.new(1, 0, 1, 0),
 			BackgroundTransparency = 1,
-			Image = ChevronIconData and ChevronIconData[1] or "",
-			ImageRectSize = (ChevronIconData and ChevronIconData[2] and ChevronIconData[2].ImageRectSize) or Vector2.new(0, 0),
-			ImageRectOffset = (ChevronIconData and ChevronIconData[2] and ChevronIconData[2].ImageRectPosition) or Vector2.new(0, 0),
+			Image = ChevronIconData[1],
+			ImageRectSize = (ChevronIconData[2] and ChevronIconData[2].ImageRectSize) or Vector2.new(0, 0),
+			ImageRectOffset = (ChevronIconData[2] and ChevronIconData[2].ImageRectPosition) or Vector2.new(0, 0),
 			ThemeTag = {
 				ImageTransparency = "SectionExpandIconTransparency",
 				ImageColor3 = "SectionExpandIcon",
 			},
-		}),
-	})
+		})
+		ChevronRotateTarget = img
+		ChevronIconFrame = New("Frame", {
+			Size = UDim2.new(0, Section.IconSize, 0, Section.IconSize),
+			BackgroundTransparency = 1,
+			Visible = false,
+		}, { img })
+	else
+		ChevronIconFrame = New("Frame", {
+			Size = UDim2.new(0, Section.IconSize, 0, Section.IconSize),
+			BackgroundTransparency = 1,
+			Visible = false,
+		}, {
+			New("Frame", {
+				Size = UDim2.new(0, 6, 0, 1.5),
+				Position = UDim2.new(0.5, -2, 0.5, 1),
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Rotation = 45,
+				BorderSizePixel = 0,
+				ThemeTag = { BackgroundColor3 = "SectionExpandIcon" },
+				BackgroundColor3 = Color3.fromHex("#A1A1AA"),
+			}),
+			New("Frame", {
+				Size = UDim2.new(0, 6, 0, 1.5),
+				Position = UDim2.new(0.5, 2, 0.5, 1),
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Rotation = -45,
+				BorderSizePixel = 0,
+				ThemeTag = { BackgroundColor3 = "SectionExpandIcon" },
+				BackgroundColor3 = Color3.fromHex("#A1A1AA"),
+			}),
+		})
+		ChevronRotateTarget = ChevronIconFrame
+	end
 
 	if Section.Icon then
 		Section:SetIcon(Section.Icon)
@@ -285,12 +316,12 @@ function Element:New(Config)
 			+ 10
 		if IsNotAnim or (Config.ArkxiUI and Config.ArkxiUI.ReducedMotion) then
 			Main.Size = UDim2.new(Main.Size.X.Scale, Main.Size.X.Offset, 0, targetH)
-			ChevronIconFrame.ImageLabel.Rotation = 180
+			ChevronRotateTarget.Rotation = 180
 		else
 			Tween(Main, 0.28, {
 				Size = UDim2.new(Main.Size.X.Scale, Main.Size.X.Offset, 0, targetH),
 			}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-			Tween(ChevronIconFrame.ImageLabel, 0.2, { Rotation = 180 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			Tween(ChevronRotateTarget, 0.2, { Rotation = 180 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 		end
 	end
 
@@ -302,12 +333,12 @@ function Element:New(Config)
 		local targetH = Main.Outline.Top.AbsoluteSize.Y / GetUIScale()
 		if IsNotAnim or (Config.ArkxiUI and Config.ArkxiUI.ReducedMotion) then
 			Main.Size = UDim2.new(Main.Size.X.Scale, Main.Size.X.Offset, 0, targetH)
-			ChevronIconFrame.ImageLabel.Rotation = 0
+			ChevronRotateTarget.Rotation = 0
 		else
 			Tween(Main, 0.22, {
 				Size = UDim2.new(Main.Size.X.Scale, Main.Size.X.Offset, 0, targetH),
 			}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-			Tween(ChevronIconFrame.ImageLabel, 0.18, { Rotation = 0 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			Tween(ChevronRotateTarget, 0.18, { Rotation = 0 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 		end
 	end
 

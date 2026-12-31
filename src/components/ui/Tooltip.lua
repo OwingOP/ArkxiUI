@@ -39,6 +39,7 @@ function Tooltip.New(Title, Parent, IsArrow, ColorType, Size, IsTextWrap)
 		ThemeTag = {
 			TextColor3 = "Tooltip" .. ColorType .. "Text",
 		},
+		ZIndex = 102,
 	})
 
 	TooltipModule.TitleFrame = TooltipTitle
@@ -84,18 +85,21 @@ function Tooltip.New(Title, Parent, IsArrow, ColorType, Size, IsTextWrap)
 			},
 			ImageTransparency = 1,
 			Name = "Background",
+			ZIndex = 101,
 		}, {
 			Creator.NewRoundFrame(TooltipModule.Radius, "SquircleOutline", {
 				Size = UDim2.new(1, 0, 1, 0),
 				ThemeTag = {
 					ImageColor3 = "Outline",
 				},
-				ImageTransparency = 0.45,
+				ImageTransparency = 0.2,
 				Name = "Stroke",
+				ZIndex = 103,
 			}),
 			New("Frame", {
 				AutomaticSize = "XY",
 				BackgroundTransparency = 1,
+				ZIndex = 102,
 			}, {
 				New("UICorner", {
 					CornerRadius = UDim.new(0, 14),
@@ -183,8 +187,8 @@ function Tooltip.New(Title, Parent, IsArrow, ColorType, Size, IsTextWrap)
 		Container.Visible = true
 		task.defer(ClampToViewport)
 
-		Tween(Container.Background, 0.18, { ImageTransparency = 0.04 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-		Tween(ArrowImg, 0.18, { ImageTransparency = 0.04 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		Tween(Container.Background, 0.18, { ImageTransparency = 0 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		Tween(ArrowImg, 0.18, { ImageTransparency = 0 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 		Tween(TooltipTitle, 0.18, { TextTransparency = 0 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 		Tween(UIScaleObj, 0.2, { Scale = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 

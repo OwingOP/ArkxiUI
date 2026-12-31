@@ -70,6 +70,7 @@ return function(Creator)
 		Sidebar = "PanelBackground",
 		Control = "Button",
 		Border = "Outline",
+		ControlBorder = Color3.fromHex("#36363D"),
 		TextSecondary = "ElementDesc",
 		ToggleOff = Color3.fromHex("#2E2E33"),
 		ToggleThumbOff = Color3.fromHex("#A1A1AA"),
@@ -84,6 +85,7 @@ return function(Creator)
 		SliderIcon = "Icon",
 
 		Slider = "Primary",
+		SliderTrack = Color3.fromHex("#323238"),
 		SliderThumb = "White",
 		SliderIconFrom = "SliderIcon",
 		SliderIconTo = "SliderIcon",
