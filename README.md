@@ -1,6 +1,6 @@
 # ArkxiUI v1.0.0
 
-Monochrome AMOLED Glass Roblox UI library built for **Arkxi-Hub** (source-rebranded and upgraded from MIT-licensed `Footagesus/WindUI` v1.6.66).
+Monochrome AMOLED Glass Roblox UI library built for **Arkxi-Hub** 
 
 - **Apple G² Continuous Squircles:** concentric 9-slice radii (`18px` window → `14px` panel → `12px` card → `8px` control → `999px` pill)
 - **Hardened `ArkxiAcrylic` Blur:** visibility-coupled, single coalesced dirty-check `RenderStepped` loop, `ViewportPointToRay` alignment for `IgnoreGuiInset = true`, `CurrentCamera` swap rebinding, automatic low-graphics fallback (`SavedQualityLevel` 1–3), zero-leak teardown
