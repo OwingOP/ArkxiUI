@@ -140,7 +140,7 @@ function TabModule.New(Config, UIScale)
 					TextColor3 = "TabTitle",
 				},
 				TextTransparency = not Tab.Locked and 0.4 or 0.7,
-				TextSize = 15,
+				TextSize = 13.5,
 				Size = UDim2.new(1, 0, 0, 0),
 				FontFace = Font.new(Creator.Font, Enum.FontWeight.Medium),
 				TextWrapped = true,

@@ -143,10 +143,15 @@ function Creator.AddSignal(Signal, Function)
 end
 
 function Creator.DisconnectAll()
-	for idx, signal in next, Creator.Signals do
-		local Connection = table.remove(Creator.Signals, idx)
-		Connection:Disconnect()
+	for i = #Creator.Signals, 1, -1 do
+		local Connection = Creator.Signals[i]
+		Creator.Signals[i] = nil
+		if Connection then
+			pcall(function() Connection:Disconnect() end)
+		end
 	end
+	Creator.FontObjects = {}
+	Creator.Objects = {}
 end
 
 function Creator.SafeCallback(Function, ...)
@@ -758,7 +763,10 @@ function Creator.SanitizeFilename(url)
 end
 
 function Creator.Image(Img, Name, Corner, Folder, Type, IsThemeTag, Themed, ThemeTagName)
-	Folder = Folder or "Temp"
+	if type(Folder) == "table" then
+		Folder = Folder.Folder
+	end
+	Folder = tostring(Folder or "Temp")
 	Name = Creator.SanitizeFilename(Name)
 
 	local ImageFrame = New("Frame", {

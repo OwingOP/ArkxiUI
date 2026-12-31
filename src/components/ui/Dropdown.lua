@@ -114,11 +114,13 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		end
 	end
 
-	function UpdatePosition()
+	local function UpdatePosition()
 		local button = Dropdown.UIElements.Dropdown or Dropdown.DropdownFrame.UIElements.Main
 		local menu = Dropdown.UIElements.MenuCanvas
 
-		local availableSpaceBelow = Camera.ViewportSize.Y
+		local _cam = workspace.CurrentCamera or Camera
+		local _vpY = (_cam and _cam.ViewportSize.Y) or 720
+		local availableSpaceBelow = _vpY
 			- (button.AbsolutePosition.Y + button.AbsoluteSize.Y)
 			- Element.MenuPadding
 			- 54
@@ -377,7 +379,7 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 										TextColor3 = "Text",
 										BackgroundColor3 = "Text",
 									},
-									TextSize = 15,
+									TextSize = 13.5,
 									BackgroundTransparency = 1,
 									TextTransparency = Type == "Dropdown" and 0.4 or 0.05,
 									LayoutOrder = 999,
@@ -392,7 +394,7 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 										TextColor3 = "Text",
 										BackgroundColor3 = "Text",
 									},
-									TextSize = 15,
+									TextSize = 13.5,
 									BackgroundTransparency = 1,
 									TextTransparency = Type == "Dropdown" and 0.6 or 0.35,
 									LayoutOrder = 999,

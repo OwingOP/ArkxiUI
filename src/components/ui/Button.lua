@@ -12,9 +12,9 @@ function Button.New(Title, Icon, Callback, Variant, Parent, Dialog, FullRounded,
 	if Icon and Icon ~= "" and IconData then
 		IconButtonFrame = New("ImageLabel", {
 			Image = IconData[1],
-			ImageRectSize = IconData[2].ImageRectSize,
-			ImageRectOffset = IconData[2].ImageRectPosition,
-			Size = UDim2.new(0, 24 - 3, 0, 24 - 3),
+			ImageRectSize = (IconData[2] and IconData[2].ImageRectSize) or Vector2.new(0, 0),
+			ImageRectOffset = (IconData[2] and IconData[2].ImageRectPosition) or Vector2.new(0, 0),
+			Size = UDim2.new(0, 16, 0, 16),
 			BackgroundTransparency = 1,
 			ImageColor3 = Variant == "White" and Color3.new(0, 0, 0) or nil,
 			ImageTransparency = Variant == "White" and 0.4 or 0,
@@ -121,7 +121,7 @@ function Button.New(Title, Icon, Callback, Variant, Parent, Dialog, FullRounded,
 					or Variant == "White" and Color3.new(0, 0, 0)
 					or nil,
 				AutomaticSize = "XY",
-				TextSize = 18,
+				TextSize = 13.5,
 			}),
 		}),
 	})

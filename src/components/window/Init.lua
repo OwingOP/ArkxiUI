@@ -67,7 +67,7 @@ return function(Config)
 
 		Position = UDim2.new(0.5, 0, 0.5, 0),
 		UICorner = 16, -- Window.Radius (16)
-		UIPadding = 14,
+		UIPadding = 12,
 		UIElements = {},
 		CanDropdown = true,
 		Closed = false,
@@ -333,12 +333,14 @@ return function(Config)
 	local UserIcon
 	if Window.User then
 		local function GetUserThumb()
-			local ImageId, _ = Players:GetUserThumbnailAsync(
-				Window.User.Anonymous and 1 or Players.LocalPlayer.UserId,
-				Enum.ThumbnailType.HeadShot,
-				Enum.ThumbnailSize.Size420x420
-			)
-			return ImageId
+			local okT, ImageId = pcall(function()
+				return Players:GetUserThumbnailAsync(
+					Window.User.Anonymous and 1 or Players.LocalPlayer.UserId,
+					Enum.ThumbnailType.HeadShot,
+					Enum.ThumbnailSize.Size420x420
+				)
+			end)
+			return (okT and ImageId) or ""
 		end
 
 		UserIcon = New("TextButton", {
@@ -1794,7 +1796,7 @@ return function(Config)
 				DialogConfig.Icon,
 				DialogTable.Title .. ":" .. DialogConfig.Icon,
 				0,
-				Window,
+				Window.Folder,
 				"Dialog",
 				true,
 				DialogConfig.IconThemed
@@ -2150,7 +2152,7 @@ return function(Config)
 		-- end, 996)
 
 		local SearchLabel = CreateLabel("Search", "search", Window.UIElements.SideBarContainer, true)
-		SearchLabel.Size = UDim2.new(1, -Window.UIPadding, 0, 34)
+		SearchLabel.Size = UDim2.new(1, -Window.UIPadding, 0, 38)
 		SearchLabel.Position = UDim2.new(0, Window.UIPadding / 2, 0, 2)
 
 		Creator.AddSignal(SearchLabel.MouseButton1Click, function()

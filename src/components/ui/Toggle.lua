@@ -51,8 +51,8 @@ function Toggle.New(Value, Icon, IconSize, Parent, Callback, NewElement, Config)
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			Position = UDim2.new(0.5, 0, 0.5, 0),
 			Image = IconData[1],
-			ImageRectOffset = IconData[2].ImageRectPosition,
-			ImageRectSize = IconData[2].ImageRectSize,
+			ImageRectOffset = (IconData[2] and IconData[2].ImageRectPosition) or Vector2.new(0, 0),
+			ImageRectSize = (IconData[2] and IconData[2].ImageRectSize) or Vector2.new(0, 0),
 			ImageTransparency = 1,
 			ImageColor3 = Color3.new(0, 0, 0),
 		})

@@ -733,14 +733,14 @@ return function(ArkxiUI)
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			Position = UDim2.new(0.5, 0, 0.5, 0),
 			Size = UDim2.fromOffset(360, 128),
-			ImageColor3 = Color3.fromHex("#09090c"),
+			ImageColor3 = Color3.fromHex("#0c0f16"),
 			ImageTransparency = 0.08,
 		})
 		state.Frame = card
 
 		local border = ArkxiUI.Squircle(card, ArkxiUI.Radii.Window, "SquircleOutline", {
 			Name = "Border", Size = UDim2.fromScale(1, 1),
-			ImageColor3 = Color3.fromHex("#3a3a42"), ImageTransparency = 0.25, ZIndex = 3,
+			ImageColor3 = Color3.fromHex("#2c3546"), ImageTransparency = 0.15, ZIndex = 3,
 		})
 
 		local bgAsset = ArkxiUI.GetAsset("UiBg")
@@ -840,9 +840,10 @@ return function(ArkxiUI)
 		tc.Parent = track
 		track.Parent = card
 
+		local _accent = (ArkxiUI.Theme and ArkxiUI.Theme.Primary) or Color3.fromHex("#0A84FF")
 		local fill = Instance.new("Frame")
 		fill.Size = UDim2.new(0, 0, 1, 0)
-		fill.BackgroundColor3 = Color3.fromHex("#ffffff")
+		fill.BackgroundColor3 = _accent
 		fill.BorderSizePixel = 0
 		fill.ZIndex = 5
 		local fc = Instance.new("UICorner")
@@ -957,11 +958,11 @@ return function(ArkxiUI)
 			local card = ArkxiUI.Squircle(host, ArkxiUI.Radii.Card, "Squircle", {
 				Name = "ArkxiChangelogCard",
 				Size = UDim2.new(1, 0, 0, 58 + math.max(1, #entries) * rowH + 14),
-				ImageColor3 = Color3.fromHex("#111115"), ImageTransparency = 0.08,
-				LayoutOrder = opts.LayoutOrder or 0,
+				ImageColor3 = Color3.fromHex("#171c26"), ImageTransparency = 0.06,
+				LayoutOrder = opts.LayoutOrder or -10,
 			})
 			ArkxiUI.Squircle(card, ArkxiUI.Radii.Card, "SquircleOutline", {
-				Size = UDim2.fromScale(1, 1), ImageColor3 = Color3.fromHex("#303038"), ImageTransparency = 0.3, ZIndex = 2,
+				Size = UDim2.fromScale(1, 1), ImageColor3 = Color3.fromHex("#2c3546"), ImageTransparency = 0.2, ZIndex = 2,
 			})
 			local tl = Instance.new("TextLabel")
 			tl.Position = UDim2.fromOffset(16, 14)
@@ -977,15 +978,15 @@ return function(ArkxiUI)
 
 			local badge = ArkxiUI.Squircle(card, ArkxiUI.Radii.Control, "Squircle", {
 				AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -14, 0, 14),
-				Size = UDim2.fromOffset(math.max(60, #version * 6 + 18), 22),
-				ImageColor3 = Color3.fromHex("#1e1e24"), ZIndex = 3,
+				Size = UDim2.fromOffset(math.max(66, #version * 6 + 20), 22),
+				ImageColor3 = Color3.fromHex("#15253d"), ZIndex = 3,
 			})
 			local bl = Instance.new("TextLabel")
 			bl.Size = UDim2.fromScale(1, 1)
 			bl.BackgroundTransparency = 1
 			bl.Font = Enum.Font.Code
 			bl.TextSize = 11
-			bl.TextColor3 = Color3.fromHex("#e4e4e7")
+			bl.TextColor3 = Color3.fromHex("#60a5fa")
 			bl.Text = version
 			bl.ZIndex = 4
 			bl.Parent = badge
@@ -1040,15 +1041,15 @@ return function(ArkxiUI)
 		if host then
 			local card = ArkxiUI.Squircle(host, ArkxiUI.Radii.Card, "Squircle", {
 				Name = "ArkxiCommunityCard", Size = UDim2.new(1, 0, 0, 108),
-				ImageColor3 = Color3.fromHex("#111115"), ImageTransparency = 0.08,
-				LayoutOrder = opts.LayoutOrder or 0,
+				ImageColor3 = Color3.fromHex("#171c26"), ImageTransparency = 0.06,
+				LayoutOrder = opts.LayoutOrder or -20,
 			})
 			ArkxiUI.Squircle(card, ArkxiUI.Radii.Card, "SquircleOutline", {
-				Size = UDim2.fromScale(1, 1), ImageColor3 = Color3.fromHex("#303038"), ImageTransparency = 0.3, ZIndex = 2,
+				Size = UDim2.fromScale(1, 1), ImageColor3 = Color3.fromHex("#2c3546"), ImageTransparency = 0.2, ZIndex = 2,
 			})
 			local iconBox = ArkxiUI.Squircle(card, ArkxiUI.Radii.Control, "Squircle", {
 				Position = UDim2.fromOffset(14, 14), Size = UDim2.fromOffset(44, 44),
-				ImageColor3 = Color3.fromHex("#1b1b21"), ZIndex = 3,
+				ImageColor3 = Color3.fromHex("#0f1a2b"), ZIndex = 3,
 			})
 			local crest = ArkxiUI.GetAsset("Icon")
 			if crest then
@@ -1110,17 +1111,18 @@ return function(ArkxiUI)
 			descLbl.ZIndex = 3
 			descLbl.Parent = card
 
+			local _ctaColor = (ArkxiUI.Theme and ArkxiUI.Theme.Primary) or Color3.fromHex("#0A84FF")
 			local btn = ArkxiUI.Squircle(card, ArkxiUI.Radii.Control, "Squircle", {
 				IsButton = true, Name = "CopyInviteBtn",
 				AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -14, 0.5, 0),
-				Size = UDim2.fromOffset(92, 32), ImageColor3 = Color3.fromHex("#ffffff"), ZIndex = 4,
+				Size = UDim2.fromOffset(96, 34), ImageColor3 = _ctaColor, ZIndex = 4,
 			})
 			local btnTxt = Instance.new("TextLabel")
 			btnTxt.Size = UDim2.fromScale(1, 1)
 			btnTxt.BackgroundTransparency = 1
 			btnTxt.Font = Enum.Font.GothamBold
 			btnTxt.TextSize = 12
-			btnTxt.TextColor3 = Color3.fromHex("#09090b")
+			btnTxt.TextColor3 = Color3.fromHex("#ffffff")
 			btnTxt.Text = "Copy Invite"
 			btnTxt.ZIndex = 5
 			btnTxt.Parent = btn

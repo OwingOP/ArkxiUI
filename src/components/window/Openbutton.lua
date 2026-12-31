@@ -21,25 +21,24 @@ function OpenButton.New(Window)
 		LayoutOrder = 2,
 	})
 
-	local DragIconData = Creator.Icon("grip-vertical") or Creator.Icon("move")
+	local dotChildren = {}
+	for row = 0, 2 do
+		for col = 0, 1 do
+			table.insert(dotChildren, New("Frame", {
+				Size = UDim2.fromOffset(3, 3),
+				Position = UDim2.new(0.5, col == 0 and -4 or 1, 0.5, (row - 1) * 5 - 1),
+				BackgroundColor3 = Color3.fromHex("#9ba6bc"),
+				BackgroundTransparency = 0.25,
+				BorderSizePixel = 0,
+			}, { New("UICorner", { CornerRadius = UDim.new(1, 0) }) }))
+		end
+	end
 	local Drag = New("Frame", {
-		Size = UDim2.new(0, 22, 0, 28),
+		Size = UDim2.new(0, 24, 0, 32),
 		BackgroundTransparency = 1,
 		Name = "Drag",
 		LayoutOrder = 0,
-	}, {
-		New("ImageLabel", {
-			Image = DragIconData and DragIconData[1] or "",
-			ImageRectOffset = DragIconData and DragIconData[2] and DragIconData[2].ImageRectPosition or Vector2.new(0, 0),
-			ImageRectSize = DragIconData and DragIconData[2] and DragIconData[2].ImageRectSize or Vector2.new(0, 0),
-			Size = UDim2.new(0, 14, 0, 14),
-			BackgroundTransparency = 1,
-			Position = UDim2.new(0.5, 0, 0.5, 0),
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			ImageColor3 = Color3.fromHex("#b8b8c4"),
-			ImageTransparency = 0.25,
-		}),
-	})
+	}, dotChildren)
 
 	local Divider = New("Frame", {
 		Size = UDim2.new(0, 1, 0, 16),
@@ -79,7 +78,7 @@ function OpenButton.New(Window)
 		}, {
 			New("UIGradient", {
 				Rotation = 90,
-				Color = ColorSequence.new(Color3.fromHex("#ffffff"), Color3.fromHex("#7c7c88")),
+				Color = ColorSequence.new(Color3.fromHex("#5aa9ff"), Color3.fromHex("#2c3546")),
 			}),
 		}),
 		Drag,
@@ -185,7 +184,7 @@ function OpenButton.New(Window)
 		Button.TextButton.UICorner.CornerRadius = UDim.new(1, 0)
 		Button.UIStroke.Thickness = 1
 		Button.UIStroke.Transparency = 0.80
-		Button.UIStroke.UIGradient.Color = ColorSequence.new(Color3.fromHex("#ffffff"), Color3.fromHex("#7c7c88"))
+		Button.UIStroke.UIGradient.Color = ColorSequence.new(Color3.fromHex("#5aa9ff"), Color3.fromHex("#2c3546"))
 	end
 
 	return OpenButtonMain

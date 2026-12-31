@@ -103,7 +103,7 @@ function NotificationModule.New(Config)
 			Notification.Icon,
 			Notification.Title .. ":" .. Notification.Icon,
 			0,
-			Config.Window,
+			(type(Config.Window) == "table" and Config.Window.Folder) or "Temp",
 			"Notification",
 			Notification.IconThemed
 		)

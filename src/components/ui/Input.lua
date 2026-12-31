@@ -12,9 +12,9 @@ function Input.New(Placeholder, Icon, Parent, Type, Callback, OnChange, Radius, 
 	if Icon and Icon ~= "" and IconData then
 		IconInputFrame = New("ImageLabel", {
 			Image = IconData[1],
-			ImageRectSize = IconData[2].ImageRectSize,
-			ImageRectOffset = IconData[2].ImageRectPosition,
-			Size = UDim2.new(0, 24 - 3, 0, 24 - 3),
+			ImageRectSize = (IconData[2] and IconData[2].ImageRectSize) or Vector2.new(0, 0),
+			ImageRectOffset = (IconData[2] and IconData[2].ImageRectPosition) or Vector2.new(0, 0),
+			Size = UDim2.new(0, 16, 0, 16),
 			BackgroundTransparency = 1,
 			ThemeTag = {
 				ImageColor3 = "Icon",
@@ -26,7 +26,7 @@ function Input.New(Placeholder, Icon, Parent, Type, Callback, OnChange, Radius, 
 
 	local TextBox = New("TextBox", {
 		BackgroundTransparency = 1,
-		TextSize = 17,
+		TextSize = 13.5,
 		FontFace = Font.new(Creator.Font, Enum.FontWeight.Regular),
 		Size = UDim2.new(1, IconInputFrame and -29 or 0, 1, 0),
 		PlaceholderText = Placeholder,
@@ -38,7 +38,7 @@ function Input.New(Placeholder, Icon, Parent, Type, Callback, OnChange, Radius, 
 		TextYAlignment = Type ~= "Textarea" and "Center" or "Top",
 		--AutomaticSize = "XY",
 		ThemeTag = {
-			PlaceholderColor3 = "PlaceholderText",
+			PlaceholderColor3 = "Placeholder",
 			TextColor3 = "Text",
 		},
 	})

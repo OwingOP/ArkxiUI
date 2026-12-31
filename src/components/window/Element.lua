@@ -137,7 +137,7 @@ return function(Config)
 		return New("TextLabel", {
 			BackgroundTransparency = 1,
 			Text = Title or "",
-			TextSize = Type == "Desc" and 15 or 17,
+			TextSize = Type == "Desc" and 12 or 14,
 			TextXAlignment = "Left",
 			ThemeTag = {
 				TextColor3 = not Element.Color and ("Element" .. Type) or nil,

@@ -1,6 +1,6 @@
 --[[
-    ArkxiUI v1.0.0 — Full Component Showcase
-    Monochrome AMOLED Glass • Apple G² Squircles • ArkxiAcrylic • Solar Icons • Koi-A Crest
+    ArkxiUI v2.0 — Full Component Showcase
+    Apple Dark Liquid Glass (Sapphire default) • G² Squircles • ArkxiAcrylic • Solar Icons • Koi-A Crest
 
     Direct GitHub loadstring: https://github.com/OwingOP/ArkxiUI
 ]]
@@ -28,22 +28,22 @@ local Loader = ArkxiUI:LoadingScreen({
 Loader:Step(1, "Loading Solar Icons (linear)...")
 pcall(function() ArkxiUI.LoadSolarIcons(false) end)
 
-Loader:Step(1, "Applying Monochrome AMOLED Glass theme...")
-ArkxiUI:SetTheme("Arkxi-Theme")
+Loader:Step(1, "Applying Apple Dark Liquid Glass theme...")
+ArkxiUI:SetTheme("Arkxi-Sapphire")
 ArkxiUI:SetIconStyle("linear")
 
 Loader:Step(1, "Building main window...")
 
--- 2. Main Window (concentric Apple G² squircles: 18px outer / 12px cards / 8px controls)
+-- 2. Main Window (concentric Apple G² squircles: 24px outer / 12px cards / 9px controls / pill)
 local Window = ArkxiUI:CreateWindow({
     Title = "arkxi",
-    Author = "Arkxi-Hub  •  v1.0",
+    Author = "Arkxi-Hub  •  v2.0",
     Icon = "crest",
     Folder = "ArkxiUI_Example",
     Size = UDim2.fromOffset(620, 440),
     MinSize = Vector2.new(440, 300),
     MaxSize = Vector2.new(900, 620),
-    Theme = "Arkxi-Theme",
+    Theme = "Arkxi-Sapphire",
     NewElements = true,
     Transparent = true,
     Acrylic = true,
@@ -80,21 +80,21 @@ ArkxiUI:CommunityCard(HomeTab, {
     Invite = "https://discord.gg/sMCHwCjEnp",
     Description = "Updates, scripts, premium keys & support tickets.",
     FetchCounts = true,
-    LayoutOrder = 1,
+    LayoutOrder = -20,
 })
 
 ArkxiUI:ChangelogCard(HomeTab, {
     Title = "What's New",
-    Version = ArkxiUI.Version,
-    Date = "ArkxiUI v1.0",
+    Version = "v2.0",
+    Date = "Apple Liquid Glass",
     Entries = {
-        "Apple G² continuous squircle geometry (18px -> 14px -> 12px -> 8px -> pill)",
-        "Hardened ArkxiAcrylic blur (visibility-coupled, ViewportPointToRay, camera rebind)",
-        "Monochrome AMOLED Glass theme + PureBlack option",
-        "Solar Icons (7,330 icons, linear default) with Lucide fallback",
-        "Koi-A Crest brand kit + clean text fallback when fs APIs are unavailable",
+        "Apple iOS 26 Dark Liquid Glass (Sapphire / Indigo / Crimson / Emerald)",
+        "Concentric G² squircles (24px window -> 12px card -> 9px control -> pill)",
+        "Elevated card surfaces (no muddy glass-on-glass washout)",
+        "Koi-A Crest + arkxi wordmark loading screen & native 6-dot OpenPill",
+        "Fixed Notification/Dialog folder bug, Placeholder tag & DisconnectAll leak",
     },
-    LayoutOrder = 2,
+    LayoutOrder = -10,
 })
 
 HomeTab:Section({ Title = "Glass & Visuals" })
@@ -120,7 +120,7 @@ HomeTab:Slider({
 
 HomeTab:Slider({
     Title = "Glass Transparency",
-    Desc = "Balances AMOLED darkness against background blur.",
+    Desc = "Balances dark slate glass opacity against background blur.",
     Step = 0.02,
     Value = { Min = 0, Max = 0.55, Default = 0.20 },
     Callback = function(val)
@@ -130,9 +130,9 @@ HomeTab:Slider({
 
 HomeTab:Dropdown({
     Title = "Theme",
-    Desc = "Switch between frosted glass and true pure black.",
-    Values = { "Arkxi-Theme", "AMOLED Dark", "Arkxi-PureBlack" },
-    Value = "Arkxi-Theme",
+    Desc = "Switch Apple Dark Liquid Glass accent palettes live.",
+    Values = { "Arkxi-Sapphire", "Arkxi-Indigo", "Arkxi-Crimson", "Arkxi-Emerald", "AMOLED Dark", "Arkxi-PureBlack" },
+    Value = "Arkxi-Sapphire",
     Callback = function(selected)
         ArkxiUI:SetTheme(selected)
     end,
@@ -164,7 +164,7 @@ local InputSec = CompTab:Section({ Title = "Interactive Controls" })
 
 InputSec:Toggle({
     Title = "Sample Toggle",
-    Desc = "Monochrome G² squircle switch.",
+    Desc = "Liquid glass capsule switch with semantic accent.",
     Value = false,
     Callback = function(v)
         ArkxiUI:Notify({
@@ -221,13 +221,13 @@ InputSec:Keybind({
 
 InputSec:Colorpicker({
     Title = "Accent Preview",
-    Default = Color3.fromHex("#ffffff"),
+    Default = Color3.fromHex("#0A84FF"),
     Callback = function() end,
 })
 
 InputSec:Button({
     Title = "Trigger Notification",
-    Desc = "Shows a monochrome Arkxi toast notification.",
+    Desc = "Shows a sleek Arkxi toast notification.",
     Icon = "solar:bell",
     Callback = function()
         ArkxiUI:Notify({

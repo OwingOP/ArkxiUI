@@ -11,8 +11,8 @@ function Label.New(Text, Icon, Parent, IsPlaceholder, Radius, RemoveGlass)
 	if Icon and Icon ~= "" and IconData then
 		IconLabelFrame = New("ImageLabel", {
 			Image = IconData[1],
-			ImageRectSize = IconData[2].ImageRectSize,
-			ImageRectOffset = IconData[2].ImageRectPosition,
+			ImageRectSize = (IconData[2] and IconData[2].ImageRectSize) or Vector2.new(0, 0),
+			ImageRectOffset = (IconData[2] and IconData[2].ImageRectPosition) or Vector2.new(0, 0),
 			Size = UDim2.new(0, 15, 0, 15),
 			BackgroundTransparency = 1,
 			ThemeTag = {
@@ -23,7 +23,7 @@ function Label.New(Text, Icon, Parent, IsPlaceholder, Radius, RemoveGlass)
 
 	local TextLabel = New("TextLabel", {
 		BackgroundTransparency = 1,
-		TextSize = 14,
+		TextSize = 13.5,
 		FontFace = Font.new(Creator.Font, Enum.FontWeight.Regular),
 		Size = UDim2.new(1, IconLabelFrame and -23 or 0, 1, 0),
 		TextXAlignment = "Left",

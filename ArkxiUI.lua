@@ -984,10 +984,15 @@ function Creator.AddSignal(Signal, Function)
 end
 
 function Creator.DisconnectAll()
-	for idx, signal in next, Creator.Signals do
-		local Connection = table.remove(Creator.Signals, idx)
-		Connection:Disconnect()
+	for i = #Creator.Signals, 1, -1 do
+		local Connection = Creator.Signals[i]
+		Creator.Signals[i] = nil
+		if Connection then
+			pcall(function() Connection:Disconnect() end)
+		end
 	end
+	Creator.FontObjects = {}
+	Creator.Objects = {}
 end
 
 function Creator.SafeCallback(Function, ...)
@@ -1599,7 +1604,10 @@ function Creator.SanitizeFilename(url)
 end
 
 function Creator.Image(Img, Name, Corner, Folder, Type, IsThemeTag, Themed, ThemeTagName)
-	Folder = Folder or "Temp"
+	if type(Folder) == "table" then
+		Folder = Folder.Folder
+	end
+	Folder = tostring(Folder or "Temp")
 	Name = Creator.SanitizeFilename(Name)
 
 	local ImageFrame = New("Frame", {
@@ -2003,7 +2011,7 @@ function NotificationModule.New(Config)
 			Notification.Icon,
 			Notification.Title .. ":" .. Notification.Icon,
 			0,
-			Config.Window,
+			(type(Config.Window) == "table" and Config.Window.Folder) or "Temp",
 			"Notification",
 			Notification.IconThemed
 		)
@@ -2774,9 +2782,9 @@ function Button.New(Title, Icon, Callback, Variant, Parent, Dialog, FullRounded,
 	if Icon and Icon ~= "" and IconData then
 		IconButtonFrame = New("ImageLabel", {
 			Image = IconData[1],
-			ImageRectSize = IconData[2].ImageRectSize,
-			ImageRectOffset = IconData[2].ImageRectPosition,
-			Size = UDim2.new(0, 24 - 3, 0, 24 - 3),
+			ImageRectSize = (IconData[2] and IconData[2].ImageRectSize) or Vector2.new(0, 0),
+			ImageRectOffset = (IconData[2] and IconData[2].ImageRectPosition) or Vector2.new(0, 0),
+			Size = UDim2.new(0, 16, 0, 16),
 			BackgroundTransparency = 1,
 			ImageColor3 = Variant == "White" and Color3.new(0, 0, 0) or nil,
 			ImageTransparency = Variant == "White" and 0.4 or 0,
@@ -2883,7 +2891,7 @@ function Button.New(Title, Icon, Callback, Variant, Parent, Dialog, FullRounded,
 					or Variant == "White" and Color3.new(0, 0, 0)
 					or nil,
 				AutomaticSize = "XY",
-				TextSize = 18,
+				TextSize = 13.5,
 			}),
 		}),
 	})
@@ -2924,9 +2932,9 @@ function Input.New(Placeholder, Icon, Parent, Type, Callback, OnChange, Radius, 
 	if Icon and Icon ~= "" and IconData then
 		IconInputFrame = New("ImageLabel", {
 			Image = IconData[1],
-			ImageRectSize = IconData[2].ImageRectSize,
-			ImageRectOffset = IconData[2].ImageRectPosition,
-			Size = UDim2.new(0, 24 - 3, 0, 24 - 3),
+			ImageRectSize = (IconData[2] and IconData[2].ImageRectSize) or Vector2.new(0, 0),
+			ImageRectOffset = (IconData[2] and IconData[2].ImageRectPosition) or Vector2.new(0, 0),
+			Size = UDim2.new(0, 16, 0, 16),
 			BackgroundTransparency = 1,
 			ThemeTag = {
 				ImageColor3 = "Icon",
@@ -2938,7 +2946,7 @@ function Input.New(Placeholder, Icon, Parent, Type, Callback, OnChange, Radius, 
 
 	local TextBox = New("TextBox", {
 		BackgroundTransparency = 1,
-		TextSize = 17,
+		TextSize = 13.5,
 		FontFace = Font.new(Creator.Font, Enum.FontWeight.Regular),
 		Size = UDim2.new(1, IconInputFrame and -29 or 0, 1, 0),
 		PlaceholderText = Placeholder,
@@ -2950,7 +2958,7 @@ function Input.New(Placeholder, Icon, Parent, Type, Callback, OnChange, Radius, 
 		TextYAlignment = Type ~= "Textarea" and "Center" or "Top",
 		--AutomaticSize = "XY",
 		ThemeTag = {
-			PlaceholderColor3 = "PlaceholderText",
+			PlaceholderColor3 = "Placeholder",
 			TextColor3 = "Text",
 		},
 	})
@@ -4290,79 +4298,268 @@ return function(ArkxiUI, Creator)
 	return {
 		["Arkxi-Theme"] = {
 			Name = "Arkxi-Theme",
-			Accent = Color3.fromHex("#18181b"),
-			Primary = Color3.fromHex("#ffffff"),
-			Background = Color3.fromHex("#09090c"),
-			BackgroundTransparency = 0.22,
-			Outline = Color3.fromHex("#3a3a44"),
-			Text = Color3.fromHex("#f8f8fa"),
-			Placeholder = Color3.fromHex("#8e8e98"),
-			Button = Color3.fromHex("#1c1c22"),
-			Icon = Color3.fromHex("#e4e4ec"),
-			Hover = Color3.fromHex("#f4f4f8"),
-			Dialog = Color3.fromHex("#0d0d11"),
-			WindowBackground = Color3.fromHex("#0a0a0e"),
+			Accent = Color3.fromHex("#0A84FF"),
+			Primary = Color3.fromHex("#0A84FF"),
+			Success = Color3.fromHex("#30D158"),
+			Warning = Color3.fromHex("#FFD60A"),
+			Danger = Color3.fromHex("#FF453A"),
+			Background = Color3.fromHex("#0C0F16"),
+			BackgroundTransparency = 0.16,
+			Outline = Color3.fromHex("#2C3546"),
+			Text = Color3.fromHex("#F5F7FA"),
+			Placeholder = Color3.fromHex("#8E96A8"),
+			PlaceholderText = Color3.fromHex("#8E96A8"),
+			Button = Color3.fromHex("#1F2635"),
+			Icon = Color3.fromHex("#C8D0E0"),
+			Hover = Color3.fromHex("#3B9CFF"),
+			Dialog = Color3.fromHex("#141923"),
+			WindowBackground = Color3.fromHex("#0B0E14"),
 			WindowShadow = Color3.fromHex("#000000"),
-			WindowTopbarTitle = Color3.fromHex("#ffffff"),
-			WindowTopbarAuthor = Color3.fromHex("#9e9eaa"),
-			WindowTopbarIcon = Color3.fromHex("#ffffff"),
-			WindowTopbarButtonIcon = Color3.fromHex("#d4d4dc"),
-			PanelBackground = Color3.fromHex("#ffffff"),
-			PanelBackgroundTransparency = 0.96,
-			TabBackground = Color3.fromHex("#141419"),
-			TabBackgroundHover = Color3.fromHex("#ffffff"),
-			TabBackgroundHoverTransparency = 0.93,
-			TabBackgroundActive = Color3.fromHex("#ffffff"),
-			TabBackgroundActiveTransparency = 0.89,
-			TabBorder = Color3.fromHex("#ffffff"),
-			TabTitle = Color3.fromHex("#ffffff"),
-			TabIcon = Color3.fromHex("#e4e4ec"),
-			ElementBackground = Color3.fromHex("#ffffff"),
-			ElementBackgroundTransparency = 0.935,
-			ElementTitle = Color3.fromHex("#f8f8fa"),
-			ElementDesc = Color3.fromHex("#a6a6b2"),
-			ElementIcon = Color3.fromHex("#d8d8e0"),
-			LabelBackground = Color3.fromHex("#ffffff"),
-			LabelBackgroundTransparency = 0.93,
-			SectionBackground = Color3.fromHex("#111116"),
-			Toggle = Color3.fromHex("#f5f5f7"),
-			ToggleBar = Color3.fromHex("#ffffff"),
-			Checkbox = Color3.fromHex("#f4f4f6"),
-			CheckboxIcon = Color3.fromHex("#09090b"),
-			Slider = Color3.fromHex("#ffffff"),
-			SliderThumb = Color3.fromHex("#ffffff"),
-			SliderIcon = Color3.fromHex("#a8a8b2"),
-			Input = Color3.fromHex("#141419"),
-			InputBackground = Color3.fromHex("#141419"),
-			InputOutline = Color3.fromHex("#303038"),
-			DropdownBackground = Color3.fromHex("#0c0c10"),
-			DropdownTabBackground = Color3.fromHex("#18181d"),
-			PopupBackground = Color3.fromHex("#0b0b0e"),
-			PopupBackgroundTransparency = 0.06,
-			PopupTitle = Color3.fromHex("#ffffff"),
-			PopupContent = Color3.fromHex("#b4b4be"),
-			PopupIcon = Color3.fromHex("#ffffff"),
-			DialogBackground = Color3.fromHex("#0b0b0e"),
-			DialogBackgroundTransparency = 0.06,
-			DialogTitle = Color3.fromHex("#ffffff"),
-			DialogContent = Color3.fromHex("#b4b4be"),
-			DialogIcon = Color3.fromHex("#ffffff"),
-			AcrylicMain = Color3.fromHex("#09090c"),
+			WindowTopbarTitle = Color3.fromHex("#FFFFFF"),
+			WindowTopbarAuthor = Color3.fromHex("#94A0B8"),
+			WindowTopbarIcon = Color3.fromHex("#FFFFFF"),
+			WindowTopbarButtonIcon = Color3.fromHex("#C2CBD9"),
+			PanelBackground = Color3.fromHex("#10141D"),
+			PanelBackgroundTransparency = 0.52,
+			TabBackground = Color3.fromHex("#141923"),
+			TabBackgroundHover = Color3.fromHex("#222A3A"),
+			TabBackgroundHoverTransparency = 0.35,
+			TabBackgroundActive = Color3.fromHex("#0A84FF"),
+			TabBackgroundActiveTransparency = 0.80,
+			TabBorder = Color3.fromHex("#0A84FF"),
+			TabTitle = Color3.fromHex("#F5F7FA"),
+			TabIcon = Color3.fromHex("#CBD5E1"),
+			ElementBackground = Color3.fromHex("#171C26"),
+			ElementBackgroundTransparency = 0.06,
+			ElementTitle = Color3.fromHex("#F8FAFC"),
+			ElementDesc = Color3.fromHex("#9BA6BC"),
+			ElementIcon = Color3.fromHex("#0A84FF"),
+			LabelBackground = Color3.fromHex("#161B26"),
+			LabelBackgroundTransparency = 0.12,
+			SectionBackground = Color3.fromHex("#131822"),
+			Toggle = Color3.fromHex("#30D158"),
+			ToggleBar = Color3.fromHex("#FFFFFF"),
+			Checkbox = Color3.fromHex("#0A84FF"),
+			CheckboxIcon = Color3.fromHex("#FFFFFF"),
+			Slider = Color3.fromHex("#0A84FF"),
+			SliderThumb = Color3.fromHex("#FFFFFF"),
+			SliderIcon = Color3.fromHex("#9BA6BC"),
+			Input = Color3.fromHex("#161B26"),
+			InputBackground = Color3.fromHex("#161B26"),
+			InputOutline = Color3.fromHex("#2C3546"),
+			DropdownBackground = Color3.fromHex("#121721"),
+			DropdownTabBackground = Color3.fromHex("#1D2433"),
+			PopupBackground = Color3.fromHex("#121721"),
+			PopupBackgroundTransparency = 0.04,
+			PopupTitle = Color3.fromHex("#FFFFFF"),
+			PopupContent = Color3.fromHex("#B4C0D4"),
+			PopupIcon = Color3.fromHex("#0A84FF"),
+			DialogBackground = Color3.fromHex("#121721"),
+			DialogBackgroundTransparency = 0.04,
+			DialogTitle = Color3.fromHex("#FFFFFF"),
+			DialogContent = Color3.fromHex("#B4C0D4"),
+			DialogIcon = Color3.fromHex("#0A84FF"),
+			AcrylicMain = Color3.fromHex("#0B0E14"),
+			AcrylicNoise = 0.94,
+		},
+
+		["Arkxi-Sapphire"] = {
+			Name = "Arkxi-Sapphire",
+			Accent = Color3.fromHex("#0A84FF"),
+			Primary = Color3.fromHex("#0A84FF"),
+			Success = Color3.fromHex("#30D158"),
+			Warning = Color3.fromHex("#FFD60A"),
+			Danger = Color3.fromHex("#FF453A"),
+			Background = Color3.fromHex("#0C0F16"),
+			BackgroundTransparency = 0.16,
+			Outline = Color3.fromHex("#2C3546"),
+			Text = Color3.fromHex("#F5F7FA"),
+			Placeholder = Color3.fromHex("#8E96A8"),
+			PlaceholderText = Color3.fromHex("#8E96A8"),
+			Button = Color3.fromHex("#1F2635"),
+			Icon = Color3.fromHex("#C8D0E0"),
+			Hover = Color3.fromHex("#3B9CFF"),
+			Dialog = Color3.fromHex("#141923"),
+			WindowBackground = Color3.fromHex("#0B0E14"),
+			WindowShadow = Color3.fromHex("#000000"),
+			WindowTopbarTitle = Color3.fromHex("#FFFFFF"),
+			WindowTopbarAuthor = Color3.fromHex("#94A0B8"),
+			WindowTopbarIcon = Color3.fromHex("#FFFFFF"),
+			WindowTopbarButtonIcon = Color3.fromHex("#C2CBD9"),
+			PanelBackground = Color3.fromHex("#10141D"),
+			PanelBackgroundTransparency = 0.52,
+			TabBackgroundActive = Color3.fromHex("#0A84FF"),
+			TabBackgroundActiveTransparency = 0.80,
+			TabBorder = Color3.fromHex("#0A84FF"),
+			ElementBackground = Color3.fromHex("#171C26"),
+			ElementBackgroundTransparency = 0.06,
+			ElementTitle = Color3.fromHex("#F8FAFC"),
+			ElementDesc = Color3.fromHex("#9BA6BC"),
+			ElementIcon = Color3.fromHex("#0A84FF"),
+			LabelBackground = Color3.fromHex("#161B26"),
+			LabelBackgroundTransparency = 0.12,
+			Toggle = Color3.fromHex("#30D158"),
+			ToggleBar = Color3.fromHex("#FFFFFF"),
+			Checkbox = Color3.fromHex("#0A84FF"),
+			CheckboxIcon = Color3.fromHex("#FFFFFF"),
+			Slider = Color3.fromHex("#0A84FF"),
+			SliderThumb = Color3.fromHex("#FFFFFF"),
+			DropdownBackground = Color3.fromHex("#121721"),
+			AcrylicMain = Color3.fromHex("#0B0E14"),
+			AcrylicNoise = 0.94,
+		},
+
+		["Arkxi-Indigo"] = {
+			Name = "Arkxi-Indigo",
+			Accent = Color3.fromHex("#6366F1"),
+			Primary = Color3.fromHex("#6366F1"),
+			Success = Color3.fromHex("#22C55E"),
+			Warning = Color3.fromHex("#F59E0B"),
+			Danger = Color3.fromHex("#EF4444"),
+			Background = Color3.fromHex("#0D0D18"),
+			BackgroundTransparency = 0.16,
+			Outline = Color3.fromHex("#2F2E48"),
+			Text = Color3.fromHex("#F5F6FF"),
+			Placeholder = Color3.fromHex("#8F8FB0"),
+			PlaceholderText = Color3.fromHex("#8F8FB0"),
+			Button = Color3.fromHex("#212036"),
+			Icon = Color3.fromHex("#C7C7E8"),
+			Hover = Color3.fromHex("#818CF8"),
+			Dialog = Color3.fromHex("#161626"),
+			WindowBackground = Color3.fromHex("#0C0C15"),
+			WindowShadow = Color3.fromHex("#000000"),
+			WindowTopbarTitle = Color3.fromHex("#FFFFFF"),
+			WindowTopbarAuthor = Color3.fromHex("#9D9DC2"),
+			WindowTopbarIcon = Color3.fromHex("#FFFFFF"),
+			WindowTopbarButtonIcon = Color3.fromHex("#C8C8E6"),
+			PanelBackground = Color3.fromHex("#111120"),
+			PanelBackgroundTransparency = 0.52,
+			TabBackgroundActive = Color3.fromHex("#6366F1"),
+			TabBackgroundActiveTransparency = 0.78,
+			TabBorder = Color3.fromHex("#818CF8"),
+			ElementBackground = Color3.fromHex("#18182A"),
+			ElementBackgroundTransparency = 0.06,
+			ElementTitle = Color3.fromHex("#F8FAFF"),
+			ElementDesc = Color3.fromHex("#A5A5C8"),
+			ElementIcon = Color3.fromHex("#818CF8"),
+			LabelBackground = Color3.fromHex("#171728"),
+			LabelBackgroundTransparency = 0.12,
+			Toggle = Color3.fromHex("#6366F1"),
+			ToggleBar = Color3.fromHex("#FFFFFF"),
+			Checkbox = Color3.fromHex("#6366F1"),
+			CheckboxIcon = Color3.fromHex("#FFFFFF"),
+			Slider = Color3.fromHex("#6366F1"),
+			SliderThumb = Color3.fromHex("#FFFFFF"),
+			DropdownBackground = Color3.fromHex("#141422"),
+			AcrylicMain = Color3.fromHex("#0C0C15"),
+			AcrylicNoise = 0.94,
+		},
+
+		["Arkxi-Crimson"] = {
+			Name = "Arkxi-Crimson",
+			Accent = Color3.fromHex("#FF3B5C"),
+			Primary = Color3.fromHex("#FF3B5C"),
+			Success = Color3.fromHex("#30D158"),
+			Warning = Color3.fromHex("#FFD60A"),
+			Danger = Color3.fromHex("#FF453A"),
+			Background = Color3.fromHex("#120A0E"),
+			BackgroundTransparency = 0.16,
+			Outline = Color3.fromHex("#3D242E"),
+			Text = Color3.fromHex("#FFF5F7"),
+			Placeholder = Color3.fromHex("#A88490"),
+			PlaceholderText = Color3.fromHex("#A88490"),
+			Button = Color3.fromHex("#2A1820"),
+			Icon = Color3.fromHex("#E0C4CE"),
+			Hover = Color3.fromHex("#FF6B81"),
+			Dialog = Color3.fromHex("#1C1016"),
+			WindowBackground = Color3.fromHex("#10080C"),
+			WindowShadow = Color3.fromHex("#000000"),
+			WindowTopbarTitle = Color3.fromHex("#FFFFFF"),
+			WindowTopbarAuthor = Color3.fromHex("#B894A0"),
+			WindowTopbarIcon = Color3.fromHex("#FFFFFF"),
+			WindowTopbarButtonIcon = Color3.fromHex("#DFC0CC"),
+			PanelBackground = Color3.fromHex("#160C11"),
+			PanelBackgroundTransparency = 0.52,
+			TabBackgroundActive = Color3.fromHex("#FF3B5C"),
+			TabBackgroundActiveTransparency = 0.80,
+			TabBorder = Color3.fromHex("#FF6B81"),
+			ElementBackground = Color3.fromHex("#1E1218"),
+			ElementBackgroundTransparency = 0.06,
+			ElementTitle = Color3.fromHex("#FFF8F9"),
+			ElementDesc = Color3.fromHex("#BC99A6"),
+			ElementIcon = Color3.fromHex("#FF4D6D"),
+			LabelBackground = Color3.fromHex("#1C1016"),
+			LabelBackgroundTransparency = 0.12,
+			Toggle = Color3.fromHex("#FF3B5C"),
+			ToggleBar = Color3.fromHex("#FFFFFF"),
+			Checkbox = Color3.fromHex("#FF3B5C"),
+			CheckboxIcon = Color3.fromHex("#FFFFFF"),
+			Slider = Color3.fromHex("#FF3B5C"),
+			SliderThumb = Color3.fromHex("#FFFFFF"),
+			DropdownBackground = Color3.fromHex("#180D13"),
+			AcrylicMain = Color3.fromHex("#10080C"),
+			AcrylicNoise = 0.94,
+		},
+
+		["Arkxi-Emerald"] = {
+			Name = "Arkxi-Emerald",
+			Accent = Color3.fromHex("#10B981"),
+			Primary = Color3.fromHex("#10B981"),
+			Success = Color3.fromHex("#34D399"),
+			Warning = Color3.fromHex("#F59E0B"),
+			Danger = Color3.fromHex("#EF4444"),
+			Background = Color3.fromHex("#08110F"),
+			BackgroundTransparency = 0.16,
+			Outline = Color3.fromHex("#1E3A32"),
+			Text = Color3.fromHex("#F0FDF8"),
+			Placeholder = Color3.fromHex("#7BA396"),
+			PlaceholderText = Color3.fromHex("#7BA396"),
+			Button = Color3.fromHex("#142923"),
+			Icon = Color3.fromHex("#B8E0D4"),
+			Hover = Color3.fromHex("#34D399"),
+			Dialog = Color3.fromHex("#0E1D19"),
+			WindowBackground = Color3.fromHex("#070F0D"),
+			WindowShadow = Color3.fromHex("#000000"),
+			WindowTopbarTitle = Color3.fromHex("#FFFFFF"),
+			WindowTopbarAuthor = Color3.fromHex("#88B4A6"),
+			WindowTopbarIcon = Color3.fromHex("#FFFFFF"),
+			WindowTopbarButtonIcon = Color3.fromHex("#B8DFD2"),
+			PanelBackground = Color3.fromHex("#0C1915"),
+			PanelBackgroundTransparency = 0.52,
+			TabBackgroundActive = Color3.fromHex("#10B981"),
+			TabBackgroundActiveTransparency = 0.80,
+			TabBorder = Color3.fromHex("#34D399"),
+			ElementBackground = Color3.fromHex("#11211D"),
+			ElementBackgroundTransparency = 0.06,
+			ElementTitle = Color3.fromHex("#F2FFF9"),
+			ElementDesc = Color3.fromHex("#92BCAE"),
+			ElementIcon = Color3.fromHex("#34D399"),
+			LabelBackground = Color3.fromHex("#101F1B"),
+			LabelBackgroundTransparency = 0.12,
+			Toggle = Color3.fromHex("#10B981"),
+			ToggleBar = Color3.fromHex("#FFFFFF"),
+			Checkbox = Color3.fromHex("#10B981"),
+			CheckboxIcon = Color3.fromHex("#FFFFFF"),
+			Slider = Color3.fromHex("#10B981"),
+			SliderThumb = Color3.fromHex("#FFFFFF"),
+			DropdownBackground = Color3.fromHex("#0D1A16"),
+			AcrylicMain = Color3.fromHex("#070F0D"),
 			AcrylicNoise = 0.94,
 		},
 
 		["AMOLED Dark"] = {
 			Name = "AMOLED Dark",
-			Accent = Color3.fromHex("#18181b"),
-			Primary = Color3.fromHex("#ffffff"),
+			Accent = Color3.fromHex("#0A84FF"),
+			Primary = Color3.fromHex("#0A84FF"),
 			Background = Color3.fromHex("#09090b"),
 			BackgroundTransparency = 0.14,
 			Outline = Color3.fromHex("#2e2e33"),
 			Text = Color3.fromHex("#f8f8fa"),
 			Placeholder = Color3.fromHex("#82828c"),
+			PlaceholderText = Color3.fromHex("#82828c"),
 			Button = Color3.fromHex("#18181c"),
 			Icon = Color3.fromHex("#d4d4d8"),
-			Hover = Color3.fromHex("#e4e4e7"),
+			Hover = Color3.fromHex("#3B9CFF"),
 			Dialog = Color3.fromHex("#0c0c0f"),
 			WindowBackground = Color3.fromHex("#08080b"),
 			WindowShadow = Color3.fromHex("#000000"),
@@ -4370,60 +4567,57 @@ return function(ArkxiUI, Creator)
 			WindowTopbarAuthor = Color3.fromHex("#a8a8b2"),
 			WindowTopbarIcon = Color3.fromHex("#ffffff"),
 			WindowTopbarButtonIcon = Color3.fromHex("#c4c4cc"),
-			PanelBackground = Color3.fromHex("#ffffff"),
-			PanelBackgroundTransparency = 0.94,
-			TabBackground = Color3.fromHex("#101014"),
-			TabTitle = Color3.fromHex("#f4f4f6"),
-			TabIcon = Color3.fromHex("#d4d4d8"),
-			ElementBackground = Color3.fromHex("#111115"),
+			PanelBackground = Color3.fromHex("#101014"),
+			PanelBackgroundTransparency = 0.4,
+			TabBackgroundActive = Color3.fromHex("#0A84FF"),
+			TabBackgroundActiveTransparency = 0.80,
+			ElementBackground = Color3.fromHex("#141418"),
 			ElementBackgroundTransparency = 0.08,
 			ElementTitle = Color3.fromHex("#ffffff"),
 			ElementDesc = Color3.fromHex("#b0b0ba"),
-			ElementIcon = Color3.fromHex("#d4d4d8"),
-			Toggle = Color3.fromHex("#f5f5f7"),
+			ElementIcon = Color3.fromHex("#0A84FF"),
+			Toggle = Color3.fromHex("#30D158"),
 			ToggleBar = Color3.fromHex("#ffffff"),
-			Checkbox = Color3.fromHex("#f4f4f6"),
-			CheckboxIcon = Color3.fromHex("#09090b"),
-			Slider = Color3.fromHex("#ffffff"),
+			Checkbox = Color3.fromHex("#0A84FF"),
+			CheckboxIcon = Color3.fromHex("#ffffff"),
+			Slider = Color3.fromHex("#0A84FF"),
 			SliderThumb = Color3.fromHex("#ffffff"),
-			SliderIcon = Color3.fromHex("#a8a8b2"),
 			Input = Color3.fromHex("#141419"),
 			InputBackground = Color3.fromHex("#141419"),
 			InputOutline = Color3.fromHex("#303038"),
-			SectionBackground = Color3.fromHex("#0e0e12"),
 			AcrylicMain = Color3.fromHex("#09090c"),
 			AcrylicNoise = 0.94,
 		},
 
 		["Arkxi-PureBlack"] = {
 			Name = "Arkxi-PureBlack",
-			Accent = Color3.fromHex("#18181b"),
-			Primary = Color3.fromHex("#ffffff"),
+			Accent = Color3.fromHex("#0A84FF"),
+			Primary = Color3.fromHex("#0A84FF"),
 			Background = Color3.fromHex("#000000"),
 			BackgroundTransparency = 0,
 			Outline = Color3.fromHex("#27272a"),
 			Text = Color3.fromHex("#f8f8fa"),
 			Placeholder = Color3.fromHex("#82828c"),
+			PlaceholderText = Color3.fromHex("#82828c"),
 			Button = Color3.fromHex("#141417"),
 			Icon = Color3.fromHex("#d4d4d8"),
-			Hover = Color3.fromHex("#e4e4e7"),
+			Hover = Color3.fromHex("#3B9CFF"),
 			Dialog = Color3.fromHex("#050506"),
 			WindowBackground = Color3.fromHex("#000000"),
 			WindowShadow = Color3.fromHex("#000000"),
 			PanelBackground = Color3.fromHex("#09090b"),
 			PanelBackgroundTransparency = 0,
-			ElementBackground = Color3.fromHex("#09090b"),
+			ElementBackground = Color3.fromHex("#0d0d11"),
 			ElementBackgroundTransparency = 0,
 			ElementTitle = Color3.fromHex("#ffffff"),
 			ElementDesc = Color3.fromHex("#b0b0ba"),
-			ElementIcon = Color3.fromHex("#d4d4d8"),
-			Toggle = Color3.fromHex("#f5f5f7"),
+			ElementIcon = Color3.fromHex("#0A84FF"),
+			Toggle = Color3.fromHex("#30D158"),
 			ToggleBar = Color3.fromHex("#ffffff"),
-			Checkbox = Color3.fromHex("#f4f4f6"),
-			CheckboxIcon = Color3.fromHex("#000000"),
-			Slider = Color3.fromHex("#ffffff"),
+			Checkbox = Color3.fromHex("#0A84FF"),
+			CheckboxIcon = Color3.fromHex("#ffffff"),
+			Slider = Color3.fromHex("#0A84FF"),
 			SliderThumb = Color3.fromHex("#ffffff"),
-			SliderIcon = Color3.fromHex("#a8a8b2"),
 			Input = Color3.fromHex("#111114"),
 			InputBackground = Color3.fromHex("#111114"),
 			InputOutline = Color3.fromHex("#27272a"),
@@ -4829,8 +5023,8 @@ function Label.New(Text, Icon, Parent, IsPlaceholder, Radius, RemoveGlass)
 	if Icon and Icon ~= "" and IconData then
 		IconLabelFrame = New("ImageLabel", {
 			Image = IconData[1],
-			ImageRectSize = IconData[2].ImageRectSize,
-			ImageRectOffset = IconData[2].ImageRectPosition,
+			ImageRectSize = (IconData[2] and IconData[2].ImageRectSize) or Vector2.new(0, 0),
+			ImageRectOffset = (IconData[2] and IconData[2].ImageRectPosition) or Vector2.new(0, 0),
 			Size = UDim2.new(0, 15, 0, 15),
 			BackgroundTransparency = 1,
 			ThemeTag = {
@@ -4841,7 +5035,7 @@ function Label.New(Text, Icon, Parent, IsPlaceholder, Radius, RemoveGlass)
 
 	local TextLabel = New("TextLabel", {
 		BackgroundTransparency = 1,
-		TextSize = 14,
+		TextSize = 13.5,
 		FontFace = Font.new(Creator.Font, Enum.FontWeight.Regular),
 		Size = UDim2.new(1, IconLabelFrame and -23 or 0, 1, 0),
 		TextXAlignment = "Left",
@@ -5638,25 +5832,24 @@ function OpenButton.New(Window)
 		LayoutOrder = 2,
 	})
 
-	local DragIconData = Creator.Icon("grip-vertical") or Creator.Icon("move")
+	local dotChildren = {}
+	for row = 0, 2 do
+		for col = 0, 1 do
+			table.insert(dotChildren, New("Frame", {
+				Size = UDim2.fromOffset(3, 3),
+				Position = UDim2.new(0.5, col == 0 and -4 or 1, 0.5, (row - 1) * 5 - 1),
+				BackgroundColor3 = Color3.fromHex("#9ba6bc"),
+				BackgroundTransparency = 0.25,
+				BorderSizePixel = 0,
+			}, { New("UICorner", { CornerRadius = UDim.new(1, 0) }) }))
+		end
+	end
 	local Drag = New("Frame", {
-		Size = UDim2.new(0, 22, 0, 28),
+		Size = UDim2.new(0, 24, 0, 32),
 		BackgroundTransparency = 1,
 		Name = "Drag",
 		LayoutOrder = 0,
-	}, {
-		New("ImageLabel", {
-			Image = DragIconData and DragIconData[1] or "",
-			ImageRectOffset = DragIconData and DragIconData[2] and DragIconData[2].ImageRectPosition or Vector2.new(0, 0),
-			ImageRectSize = DragIconData and DragIconData[2] and DragIconData[2].ImageRectSize or Vector2.new(0, 0),
-			Size = UDim2.new(0, 14, 0, 14),
-			BackgroundTransparency = 1,
-			Position = UDim2.new(0.5, 0, 0.5, 0),
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			ImageColor3 = Color3.fromHex("#b8b8c4"),
-			ImageTransparency = 0.25,
-		}),
-	})
+	}, dotChildren)
 
 	local Divider = New("Frame", {
 		Size = UDim2.new(0, 1, 0, 16),
@@ -5696,7 +5889,7 @@ function OpenButton.New(Window)
 		}, {
 			New("UIGradient", {
 				Rotation = 90,
-				Color = ColorSequence.new(Color3.fromHex("#ffffff"), Color3.fromHex("#7c7c88")),
+				Color = ColorSequence.new(Color3.fromHex("#5aa9ff"), Color3.fromHex("#2c3546")),
 			}),
 		}),
 		Drag,
@@ -5802,7 +5995,7 @@ function OpenButton.New(Window)
 		Button.TextButton.UICorner.CornerRadius = UDim.new(1, 0)
 		Button.UIStroke.Thickness = 1
 		Button.UIStroke.Transparency = 0.80
-		Button.UIStroke.UIGradient.Color = ColorSequence.new(Color3.fromHex("#ffffff"), Color3.fromHex("#7c7c88"))
+		Button.UIStroke.UIGradient.Color = ColorSequence.new(Color3.fromHex("#5aa9ff"), Color3.fromHex("#2c3546"))
 	end
 
 	return OpenButtonMain
@@ -6116,7 +6309,7 @@ return function(Config)
 		return New("TextLabel", {
 			BackgroundTransparency = 1,
 			Text = Title or "",
-			TextSize = Type == "Desc" and 15 or 17,
+			TextSize = Type == "Desc" and 12 or 14,
 			TextXAlignment = "Left",
 			ThemeTag = {
 				TextColor3 = not Element.Color and ("Element" .. Type) or nil,
@@ -6927,8 +7120,8 @@ function Toggle.New(Value, Icon, IconSize, Parent, Callback, NewElement, Config)
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			Position = UDim2.new(0.5, 0, 0.5, 0),
 			Image = IconData[1],
-			ImageRectOffset = IconData[2].ImageRectPosition,
-			ImageRectSize = IconData[2].ImageRectSize,
+			ImageRectOffset = (IconData[2] and IconData[2].ImageRectPosition) or Vector2.new(0, 0),
+			ImageRectSize = (IconData[2] and IconData[2].ImageRectSize) or Vector2.new(0, 0),
 			ImageTransparency = 1,
 			ImageColor3 = Color3.new(0, 0, 0),
 		})
@@ -8702,11 +8895,13 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		end
 	end
 
-	function UpdatePosition()
+	local function UpdatePosition()
 		local button = Dropdown.UIElements.Dropdown or Dropdown.DropdownFrame.UIElements.Main
 		local menu = Dropdown.UIElements.MenuCanvas
 
-		local availableSpaceBelow = Camera.ViewportSize.Y
+		local _cam = workspace.CurrentCamera or Camera
+		local _vpY = (_cam and _cam.ViewportSize.Y) or 720
+		local availableSpaceBelow = _vpY
 			- (button.AbsolutePosition.Y + button.AbsoluteSize.Y)
 			- Element.MenuPadding
 			- 54
@@ -8965,7 +9160,7 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 										TextColor3 = "Text",
 										BackgroundColor3 = "Text",
 									},
-									TextSize = 15,
+									TextSize = 13.5,
 									BackgroundTransparency = 1,
 									TextTransparency = Type == "Dropdown" and 0.4 or 0.05,
 									LayoutOrder = 999,
@@ -8980,7 +9175,7 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 										TextColor3 = "Text",
 										BackgroundColor3 = "Text",
 									},
-									TextSize = 15,
+									TextSize = 13.5,
 									BackgroundTransparency = 1,
 									TextTransparency = Type == "Dropdown" and 0.6 or 0.35,
 									LayoutOrder = 999,
@@ -12171,7 +12366,7 @@ function TabModule.New(Config, UIScale)
 					TextColor3 = "TabTitle",
 				},
 				TextTransparency = not Tab.Locked and 0.4 or 0.7,
-				TextSize = 15,
+				TextSize = 13.5,
 				Size = UDim2.new(1, 0, 0, 0),
 				FontFace = Font.new(Creator.Font, Enum.FontWeight.Medium),
 				TextWrapped = true,
@@ -13490,7 +13685,7 @@ return function(Config)
 
 		Position = UDim2.new(0.5, 0, 0.5, 0),
 		UICorner = 16, -- Window.Radius (16)
-		UIPadding = 14,
+		UIPadding = 12,
 		UIElements = {},
 		CanDropdown = true,
 		Closed = false,
@@ -13756,12 +13951,14 @@ return function(Config)
 	local UserIcon
 	if Window.User then
 		local function GetUserThumb()
-			local ImageId, _ = Players:GetUserThumbnailAsync(
-				Window.User.Anonymous and 1 or Players.LocalPlayer.UserId,
-				Enum.ThumbnailType.HeadShot,
-				Enum.ThumbnailSize.Size420x420
-			)
-			return ImageId
+			local okT, ImageId = pcall(function()
+				return Players:GetUserThumbnailAsync(
+					Window.User.Anonymous and 1 or Players.LocalPlayer.UserId,
+					Enum.ThumbnailType.HeadShot,
+					Enum.ThumbnailSize.Size420x420
+				)
+			end)
+			return (okT and ImageId) or ""
 		end
 
 		UserIcon = New("TextButton", {
@@ -15217,7 +15414,7 @@ return function(Config)
 				DialogConfig.Icon,
 				DialogTable.Title .. ":" .. DialogConfig.Icon,
 				0,
-				Window,
+				Window.Folder,
 				"Dialog",
 				true,
 				DialogConfig.IconThemed
@@ -15573,7 +15770,7 @@ return function(Config)
 		-- end, 996)
 
 		local SearchLabel = CreateLabel("Search", "search", Window.UIElements.SideBarContainer, true)
-		SearchLabel.Size = UDim2.new(1, -Window.UIPadding, 0, 34)
+		SearchLabel.Size = UDim2.new(1, -Window.UIPadding, 0, 38)
 		SearchLabel.Position = UDim2.new(0, Window.UIPadding / 2, 0, 2)
 
 		Creator.AddSignal(SearchLabel.MouseButton1Click, function()
@@ -16377,14 +16574,14 @@ return function(ArkxiUI)
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			Position = UDim2.new(0.5, 0, 0.5, 0),
 			Size = UDim2.fromOffset(360, 128),
-			ImageColor3 = Color3.fromHex("#09090c"),
+			ImageColor3 = Color3.fromHex("#0c0f16"),
 			ImageTransparency = 0.08,
 		})
 		state.Frame = card
 
 		local border = ArkxiUI.Squircle(card, ArkxiUI.Radii.Window, "SquircleOutline", {
 			Name = "Border", Size = UDim2.fromScale(1, 1),
-			ImageColor3 = Color3.fromHex("#3a3a42"), ImageTransparency = 0.25, ZIndex = 3,
+			ImageColor3 = Color3.fromHex("#2c3546"), ImageTransparency = 0.15, ZIndex = 3,
 		})
 
 		local bgAsset = ArkxiUI.GetAsset("UiBg")
@@ -16484,9 +16681,10 @@ return function(ArkxiUI)
 		tc.Parent = track
 		track.Parent = card
 
+		local _accent = (ArkxiUI.Theme and ArkxiUI.Theme.Primary) or Color3.fromHex("#0A84FF")
 		local fill = Instance.new("Frame")
 		fill.Size = UDim2.new(0, 0, 1, 0)
-		fill.BackgroundColor3 = Color3.fromHex("#ffffff")
+		fill.BackgroundColor3 = _accent
 		fill.BorderSizePixel = 0
 		fill.ZIndex = 5
 		local fc = Instance.new("UICorner")
@@ -16601,11 +16799,11 @@ return function(ArkxiUI)
 			local card = ArkxiUI.Squircle(host, ArkxiUI.Radii.Card, "Squircle", {
 				Name = "ArkxiChangelogCard",
 				Size = UDim2.new(1, 0, 0, 58 + math.max(1, #entries) * rowH + 14),
-				ImageColor3 = Color3.fromHex("#111115"), ImageTransparency = 0.08,
-				LayoutOrder = opts.LayoutOrder or 0,
+				ImageColor3 = Color3.fromHex("#171c26"), ImageTransparency = 0.06,
+				LayoutOrder = opts.LayoutOrder or -10,
 			})
 			ArkxiUI.Squircle(card, ArkxiUI.Radii.Card, "SquircleOutline", {
-				Size = UDim2.fromScale(1, 1), ImageColor3 = Color3.fromHex("#303038"), ImageTransparency = 0.3, ZIndex = 2,
+				Size = UDim2.fromScale(1, 1), ImageColor3 = Color3.fromHex("#2c3546"), ImageTransparency = 0.2, ZIndex = 2,
 			})
 			local tl = Instance.new("TextLabel")
 			tl.Position = UDim2.fromOffset(16, 14)
@@ -16621,15 +16819,15 @@ return function(ArkxiUI)
 
 			local badge = ArkxiUI.Squircle(card, ArkxiUI.Radii.Control, "Squircle", {
 				AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -14, 0, 14),
-				Size = UDim2.fromOffset(math.max(60, #version * 6 + 18), 22),
-				ImageColor3 = Color3.fromHex("#1e1e24"), ZIndex = 3,
+				Size = UDim2.fromOffset(math.max(66, #version * 6 + 20), 22),
+				ImageColor3 = Color3.fromHex("#15253d"), ZIndex = 3,
 			})
 			local bl = Instance.new("TextLabel")
 			bl.Size = UDim2.fromScale(1, 1)
 			bl.BackgroundTransparency = 1
 			bl.Font = Enum.Font.Code
 			bl.TextSize = 11
-			bl.TextColor3 = Color3.fromHex("#e4e4e7")
+			bl.TextColor3 = Color3.fromHex("#60a5fa")
 			bl.Text = version
 			bl.ZIndex = 4
 			bl.Parent = badge
@@ -16684,15 +16882,15 @@ return function(ArkxiUI)
 		if host then
 			local card = ArkxiUI.Squircle(host, ArkxiUI.Radii.Card, "Squircle", {
 				Name = "ArkxiCommunityCard", Size = UDim2.new(1, 0, 0, 108),
-				ImageColor3 = Color3.fromHex("#111115"), ImageTransparency = 0.08,
-				LayoutOrder = opts.LayoutOrder or 0,
+				ImageColor3 = Color3.fromHex("#171c26"), ImageTransparency = 0.06,
+				LayoutOrder = opts.LayoutOrder or -20,
 			})
 			ArkxiUI.Squircle(card, ArkxiUI.Radii.Card, "SquircleOutline", {
-				Size = UDim2.fromScale(1, 1), ImageColor3 = Color3.fromHex("#303038"), ImageTransparency = 0.3, ZIndex = 2,
+				Size = UDim2.fromScale(1, 1), ImageColor3 = Color3.fromHex("#2c3546"), ImageTransparency = 0.2, ZIndex = 2,
 			})
 			local iconBox = ArkxiUI.Squircle(card, ArkxiUI.Radii.Control, "Squircle", {
 				Position = UDim2.fromOffset(14, 14), Size = UDim2.fromOffset(44, 44),
-				ImageColor3 = Color3.fromHex("#1b1b21"), ZIndex = 3,
+				ImageColor3 = Color3.fromHex("#0f1a2b"), ZIndex = 3,
 			})
 			local crest = ArkxiUI.GetAsset("Icon")
 			if crest then
@@ -16754,17 +16952,18 @@ return function(ArkxiUI)
 			descLbl.ZIndex = 3
 			descLbl.Parent = card
 
+			local _ctaColor = (ArkxiUI.Theme and ArkxiUI.Theme.Primary) or Color3.fromHex("#0A84FF")
 			local btn = ArkxiUI.Squircle(card, ArkxiUI.Radii.Control, "Squircle", {
 				IsButton = true, Name = "CopyInviteBtn",
 				AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -14, 0.5, 0),
-				Size = UDim2.fromOffset(92, 32), ImageColor3 = Color3.fromHex("#ffffff"), ZIndex = 4,
+				Size = UDim2.fromOffset(96, 34), ImageColor3 = _ctaColor, ZIndex = 4,
 			})
 			local btnTxt = Instance.new("TextLabel")
 			btnTxt.Size = UDim2.fromScale(1, 1)
 			btnTxt.BackgroundTransparency = 1
 			btnTxt.Font = Enum.Font.GothamBold
 			btnTxt.TextSize = 12
-			btnTxt.TextColor3 = Color3.fromHex("#09090b")
+			btnTxt.TextColor3 = Color3.fromHex("#ffffff")
 			btnTxt.Text = "Copy Invite"
 			btnTxt.ZIndex = 5
 			btnTxt.Parent = btn

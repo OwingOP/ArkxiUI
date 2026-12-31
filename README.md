@@ -1,14 +1,15 @@
 # ArkxiUI
 
-Monochrome AMOLED Glass Roblox UI library built for **Arkxi-Hub**.
+Apple iOS 26 Dark Liquid Glass Roblox UI library built for **Arkxi-Hub**.
 
 - **Apple G² Continuous Squircles:** concentric 9-slice radii (`24px` window → `16px` panel → `12px` card → `9px` control → `999px` pill)
-- **Apple Liquid Glass Elements:** wide capsule toggles, pill slider thumbs, grouped stacks, crisp `1px` specular hairline borders, Dynamic Island open pill
+- **Apple Dark Liquid Glass Themes:** `Arkxi-Sapphire` (default `#0A84FF` + `#30D158` toggle), `Arkxi-Indigo`, `Arkxi-Crimson`, `Arkxi-Emerald`, plus optional `AMOLED Dark` and `Arkxi-PureBlack`
+- **Elevated Card Hierarchy:** frosted dark slate window shell + elevated `#171C26` cards (zero muddy glass-on-glass washout)
+- **Dynamic Island Open Pill:** native 6-dot drag grip (zero HTTP icon dependency) + Koi-A Crest
 - **Hardened `ArkxiAcrylic` Blur:** visibility-coupled, single coalesced dirty-check `RenderStepped` loop, `ViewportPointToRay` alignment for `IgnoreGuiInset = true`, `CurrentCamera` swap rebinding, automatic low-graphics fallback (`SavedQualityLevel` 1–3), zero-leak teardown
-- **Built-in Monochrome Themes:** `Arkxi-Theme` (default), `AMOLED Dark`, `Arkxi-PureBlack`
 - **Lazy-Loaded Icon Engine:** `7,330` Solar icons (`linear` default, cached locally) with automatic fallback
 - **Koi-A Crest Brand Kit:** `brand/` (18 PNGs + favicons), `icons/Icons.lua`, `fonts/` (optional `arkxi-sans` & `jetbrains-mono` TTFs)
-- **Built-in Extras:** `LoadingScreen`, `ChangelogCard`, `CommunityCard`, `Squircle`, `ValidateImageBytes`, `GetAsset`, `LoadCustomFont`, `Destroy` / `Unload`
+- **Built-in Extras:** `LoadingScreen` (crest + `arkxi` wordmark + theme-aware progress bar), `ChangelogCard`, `CommunityCard`, `Squircle`, `ValidateImageBytes`, `GetAsset`, `LoadCustomFont`, `Destroy` / `Unload`
 
 ## Quick Loadstring
 
