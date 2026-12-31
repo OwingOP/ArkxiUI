@@ -57,7 +57,7 @@ function TabModule.New(Config, UIScale)
 		UIElements = {},
 		Elements = {},
 		ContainerFrame = nil,
-		UICorner = Window.UICorner - (Window.UIPadding / 2),
+		UICorner = 10,
 
 		Gap = Window.NewElements and 1 or 6,
 

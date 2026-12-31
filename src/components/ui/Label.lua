@@ -13,7 +13,7 @@ function Label.New(Text, Icon, Parent, IsPlaceholder, Radius, RemoveGlass)
 			Image = IconData[1],
 			ImageRectSize = IconData[2].ImageRectSize,
 			ImageRectOffset = IconData[2].ImageRectPosition,
-			Size = UDim2.new(0, 24 - 3, 0, 24 - 3),
+			Size = UDim2.new(0, 15, 0, 15),
 			BackgroundTransparency = 1,
 			ThemeTag = {
 				ImageColor3 = "Icon",
@@ -23,9 +23,9 @@ function Label.New(Text, Icon, Parent, IsPlaceholder, Radius, RemoveGlass)
 
 	local TextLabel = New("TextLabel", {
 		BackgroundTransparency = 1,
-		TextSize = 17,
+		TextSize = 14,
 		FontFace = Font.new(Creator.Font, Enum.FontWeight.Regular),
-		Size = UDim2.new(1, IconLabelFrame and -29 or 0, 1, 0),
+		Size = UDim2.new(1, IconLabelFrame and -23 or 0, 1, 0),
 		TextXAlignment = "Left",
 		ThemeTag = {
 			TextColor3 = IsPlaceholder and "Placeholder" or "Text",
@@ -75,7 +75,7 @@ function Label.New(Text, Icon, Parent, IsPlaceholder, Radius, RemoveGlass)
 				}),
 				New("UIListLayout", {
 					FillDirection = "Horizontal",
-					Padding = UDim.new(0, 8),
+					Padding = UDim.new(0, 7),
 					VerticalAlignment = "Center",
 					HorizontalAlignment = "Left",
 				}),

@@ -10,8 +10,7 @@
 
     Arkxi-Hub: https://github.com/OwingOP/ArkxiUI
     Discord:   https://discord.gg/sMCHwCjEnp
-
-    MIT License — Base engine derived from Footagesus/WindUI v1.6.66
+    License:   MIT (see LICENSE)
 ]]
 
 local __arkxi_mods = { cache = {}, defs = {} }
@@ -854,7 +853,7 @@ local DynamicShapeModule = __arkxi_mods.load("src/modules/DynamicShape.lua")
 
 local RenderStepped = RunService.Heartbeat
 
-local IconsURL = "https://raw.githubusercontent.com/OwingOP/ArkxiUI/main/icons/Icons.lua"
+local IconsURL = "https://raw.githubusercontent.com/Footagesus/Icons/main/Main-v2.lua"
 
 local Icons = __arkxi_mods.load("src/Icons/Main-v2.lua")
 
@@ -1610,7 +1609,7 @@ function Creator.Image(Img, Name, Corner, Folder, Type, IsThemeTag, Themed, Them
 		New("ImageLabel", {
 			Size = UDim2.new(1, 0, 1, 0),
 			BackgroundTransparency = 1,
-			ScaleType = "Crop",
+			ScaleType = (Type == "Thumbnail") and "Crop" or "Fit",
 			ThemeTag = (Icons.Icon2(Img) or Themed) and {
 				ImageColor3 = IsThemeTag and (ThemeTagName or "Icon") or nil,
 			} or nil,
@@ -2750,7 +2749,7 @@ return [[
   "main": "./ArkxiUI.lua",
   "repository": "https://github.com/OwingOP/ArkxiUI",
   "discord": "https://discord.gg/sMCHwCjEnp",
-  "author": "Arkxi-Hub (based on WindUI v1.6.66 by Footagesus, MIT)",
+  "author": "Arkxi-Hub",
   "description": "ArkxiUI \u2014 Monochrome AMOLED Glass Roblox UI Library (Apple G\u00b2 Squircles, ArkxiAcrylic, Solar Icons, Koi-A Crest)",
   "license": "MIT",
   "scripts": {
@@ -4293,39 +4292,40 @@ return function(ArkxiUI, Creator)
 			Name = "Arkxi-Theme",
 			Accent = Color3.fromHex("#18181b"),
 			Primary = Color3.fromHex("#ffffff"),
-			Background = Color3.fromHex("#09090b"),
-			BackgroundTransparency = 0.14,
-			Outline = Color3.fromHex("#2e2e33"),
+			Background = Color3.fromHex("#09090c"),
+			BackgroundTransparency = 0.22,
+			Outline = Color3.fromHex("#3a3a44"),
 			Text = Color3.fromHex("#f8f8fa"),
-			Placeholder = Color3.fromHex("#82828c"),
-			Button = Color3.fromHex("#18181c"),
-			Icon = Color3.fromHex("#d4d4d8"),
-			Hover = Color3.fromHex("#e4e4e7"),
-			Dialog = Color3.fromHex("#0c0c0f"),
-			WindowBackground = Color3.fromHex("#08080b"),
+			Placeholder = Color3.fromHex("#8e8e98"),
+			Button = Color3.fromHex("#1c1c22"),
+			Icon = Color3.fromHex("#e4e4ec"),
+			Hover = Color3.fromHex("#f4f4f8"),
+			Dialog = Color3.fromHex("#0d0d11"),
+			WindowBackground = Color3.fromHex("#0a0a0e"),
 			WindowShadow = Color3.fromHex("#000000"),
 			WindowTopbarTitle = Color3.fromHex("#ffffff"),
-			WindowTopbarAuthor = Color3.fromHex("#a8a8b2"),
+			WindowTopbarAuthor = Color3.fromHex("#9e9eaa"),
 			WindowTopbarIcon = Color3.fromHex("#ffffff"),
-			WindowTopbarButtonIcon = Color3.fromHex("#c4c4cc"),
+			WindowTopbarButtonIcon = Color3.fromHex("#d4d4dc"),
 			PanelBackground = Color3.fromHex("#ffffff"),
-			PanelBackgroundTransparency = 0.94,
-			TabBackground = Color3.fromHex("#101014"),
-			TabBackgroundHover = Color3.fromHex("#1b1b20"),
-			TabBackgroundHoverTransparency = 0.35,
-			TabBackgroundActive = Color3.fromHex("#222228"),
-			TabBackgroundActiveTransparency = 0.15,
-			TabTitle = Color3.fromHex("#f4f4f6"),
-			TabIcon = Color3.fromHex("#d4d4d8"),
-			ElementBackground = Color3.fromHex("#111115"),
-			ElementBackgroundTransparency = 0.08,
-			ElementTitle = Color3.fromHex("#ffffff"),
-			ElementDesc = Color3.fromHex("#b0b0ba"),
-			ElementIcon = Color3.fromHex("#d4d4d8"),
-			LabelBackground = Color3.fromHex("#141418"),
-			LabelBackgroundTransparency = 0.35,
-			SectionBackground = Color3.fromHex("#0e0e12"),
-			Toggle = Color3.fromHex("#27272c"),
+			PanelBackgroundTransparency = 0.96,
+			TabBackground = Color3.fromHex("#141419"),
+			TabBackgroundHover = Color3.fromHex("#ffffff"),
+			TabBackgroundHoverTransparency = 0.93,
+			TabBackgroundActive = Color3.fromHex("#ffffff"),
+			TabBackgroundActiveTransparency = 0.89,
+			TabBorder = Color3.fromHex("#ffffff"),
+			TabTitle = Color3.fromHex("#ffffff"),
+			TabIcon = Color3.fromHex("#e4e4ec"),
+			ElementBackground = Color3.fromHex("#ffffff"),
+			ElementBackgroundTransparency = 0.935,
+			ElementTitle = Color3.fromHex("#f8f8fa"),
+			ElementDesc = Color3.fromHex("#a6a6b2"),
+			ElementIcon = Color3.fromHex("#d8d8e0"),
+			LabelBackground = Color3.fromHex("#ffffff"),
+			LabelBackgroundTransparency = 0.93,
+			SectionBackground = Color3.fromHex("#111116"),
+			Toggle = Color3.fromHex("#f5f5f7"),
 			ToggleBar = Color3.fromHex("#ffffff"),
 			Checkbox = Color3.fromHex("#f4f4f6"),
 			CheckboxIcon = Color3.fromHex("#09090b"),
@@ -4380,7 +4380,7 @@ return function(ArkxiUI, Creator)
 			ElementTitle = Color3.fromHex("#ffffff"),
 			ElementDesc = Color3.fromHex("#b0b0ba"),
 			ElementIcon = Color3.fromHex("#d4d4d8"),
-			Toggle = Color3.fromHex("#27272c"),
+			Toggle = Color3.fromHex("#f5f5f7"),
 			ToggleBar = Color3.fromHex("#ffffff"),
 			Checkbox = Color3.fromHex("#f4f4f6"),
 			CheckboxIcon = Color3.fromHex("#09090b"),
@@ -4417,7 +4417,7 @@ return function(ArkxiUI, Creator)
 			ElementTitle = Color3.fromHex("#ffffff"),
 			ElementDesc = Color3.fromHex("#b0b0ba"),
 			ElementIcon = Color3.fromHex("#d4d4d8"),
-			Toggle = Color3.fromHex("#27272c"),
+			Toggle = Color3.fromHex("#f5f5f7"),
 			ToggleBar = Color3.fromHex("#ffffff"),
 			Checkbox = Color3.fromHex("#f4f4f6"),
 			CheckboxIcon = Color3.fromHex("#000000"),
@@ -4831,7 +4831,7 @@ function Label.New(Text, Icon, Parent, IsPlaceholder, Radius, RemoveGlass)
 			Image = IconData[1],
 			ImageRectSize = IconData[2].ImageRectSize,
 			ImageRectOffset = IconData[2].ImageRectPosition,
-			Size = UDim2.new(0, 24 - 3, 0, 24 - 3),
+			Size = UDim2.new(0, 15, 0, 15),
 			BackgroundTransparency = 1,
 			ThemeTag = {
 				ImageColor3 = "Icon",
@@ -4841,9 +4841,9 @@ function Label.New(Text, Icon, Parent, IsPlaceholder, Radius, RemoveGlass)
 
 	local TextLabel = New("TextLabel", {
 		BackgroundTransparency = 1,
-		TextSize = 17,
+		TextSize = 14,
 		FontFace = Font.new(Creator.Font, Enum.FontWeight.Regular),
-		Size = UDim2.new(1, IconLabelFrame and -29 or 0, 1, 0),
+		Size = UDim2.new(1, IconLabelFrame and -23 or 0, 1, 0),
 		TextXAlignment = "Left",
 		ThemeTag = {
 			TextColor3 = IsPlaceholder and "Placeholder" or "Text",
@@ -4893,7 +4893,7 @@ function Label.New(Text, Icon, Parent, IsPlaceholder, Radius, RemoveGlass)
 				}),
 				New("UIListLayout", {
 					FillDirection = "Horizontal",
-					Padding = UDim.new(0, 8),
+					Padding = UDim.new(0, 7),
 					VerticalAlignment = "Center",
 					HorizontalAlignment = "Left",
 				}),
@@ -5615,290 +5615,198 @@ return ConfigManager
 end
 
 __arkxi_mods.defs["src/components/window/Openbutton.lua"] = function()
+-- ArkxiUI Apple Dynamic Island Open Pill
 local OpenButton = {}
 
 local Creator = __arkxi_mods.load("src/modules/Creator.lua")
 local New = Creator.New
 local Tween = Creator.Tween
 
-
-local cloneref = (cloneref or clonereference or function(instance) return instance end)
-
-
-local UserInputService = cloneref(game:GetService("UserInputService"))
-
-
 function OpenButton.New(Window)
-    local OpenButtonMain = {
-        Button = nil
-    }
-    
-    local Icon
-    
-    
-    
-    -- Icon = New("ImageLabel", {
-    --     Image = "",
-    --     Size = UDim2.new(0,22,0,22),
-    --     Position = UDim2.new(0.5,0,0.5,0),
-    --     LayoutOrder = -1,
-    --     AnchorPoint = Vector2.new(0.5,0.5),
-    --     BackgroundTransparency = 1,
-    --     Name = "Icon"
-    -- })
+	local OpenButtonMain = {
+		Button = nil,
+	}
 
-    local Title = New("TextLabel", {
-        Text = Window.Title,
-        TextSize = 17,
-        FontFace = Font.new(Creator.Font, Enum.FontWeight.Medium),
-        BackgroundTransparency = 1,
-        AutomaticSize = "XY",
-    })
+	local Icon
+	local Title = New("TextLabel", {
+		Text = Window.Title or "arkxi",
+		TextSize = 14,
+		TextColor3 = Color3.fromHex("#f8f8fa"),
+		FontFace = Font.new(Creator.Font, Enum.FontWeight.SemiBold),
+		BackgroundTransparency = 1,
+		AutomaticSize = "XY",
+		LayoutOrder = 2,
+	})
 
-    local DragIconData = Creator.Icon("move")
-    local Drag = New("Frame", {
-        Size = UDim2.new(0,44-8,0,44-8),
-        BackgroundTransparency = 1, 
-        Name = "Drag",
-    }, {
-        New("ImageLabel", {
-            Image = DragIconData and DragIconData[1],
-            ImageRectOffset = DragIconData and DragIconData[2] and DragIconData[2].ImageRectPosition,
-            ImageRectSize = DragIconData and DragIconData[2] and DragIconData[2].ImageRectSize,
-            Size = UDim2.new(0,18,0,18),
-            BackgroundTransparency = 1,
-            Position = UDim2.new(0.5,0,0.5,0),
-            AnchorPoint = Vector2.new(0.5,0.5),
-            ThemeTag = {
-                ImageColor3 = "Icon",
-            },
-            ImageTransparency = .3,
-        })
-    })
-    local Divider = New("Frame", {
-        Size = UDim2.new(0,1,1,0),
-        Position = UDim2.new(0,20+16,0.5,0),
-        AnchorPoint = Vector2.new(0,0.5),
-        BackgroundColor3 = Color3.new(1,1,1),
-        BackgroundTransparency = .9,
-    })
+	local DragIconData = Creator.Icon("grip-vertical") or Creator.Icon("move")
+	local Drag = New("Frame", {
+		Size = UDim2.new(0, 22, 0, 28),
+		BackgroundTransparency = 1,
+		Name = "Drag",
+		LayoutOrder = 0,
+	}, {
+		New("ImageLabel", {
+			Image = DragIconData and DragIconData[1] or "",
+			ImageRectOffset = DragIconData and DragIconData[2] and DragIconData[2].ImageRectPosition or Vector2.new(0, 0),
+			ImageRectSize = DragIconData and DragIconData[2] and DragIconData[2].ImageRectSize or Vector2.new(0, 0),
+			Size = UDim2.new(0, 14, 0, 14),
+			BackgroundTransparency = 1,
+			Position = UDim2.new(0.5, 0, 0.5, 0),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			ImageColor3 = Color3.fromHex("#b8b8c4"),
+			ImageTransparency = 0.25,
+		}),
+	})
 
-    local Container = New("Frame", {
-        Size = UDim2.new(0,0,0,0),
-        Position = UDim2.new(0.5,0,0,6+44/2),
-        AnchorPoint = Vector2.new(0.5,0.5),
-        Parent = Window.Parent,
-        BackgroundTransparency = 1,
-        Active = true,
-        Visible = false,
-    })
+	local Divider = New("Frame", {
+		Size = UDim2.new(0, 1, 0, 16),
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		BackgroundTransparency = 0.88,
+		LayoutOrder = 1,
+	})
 
+	local Container = New("Frame", {
+		Size = UDim2.new(0, 0, 0, 0),
+		Position = UDim2.new(0.5, 0, 0, 26),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Parent = Window.Parent,
+		BackgroundTransparency = 1,
+		Active = true,
+		Visible = false,
+	})
 
-    local UIScale = New("UIScale", {
-        Scale = 1,
-    })
+	local UIScale = New("UIScale", { Scale = 1 })
 
-    local Button = New("Frame", {
-        Size = UDim2.new(0,0,0,44),
-        AutomaticSize = "X",
-        Parent = Container,
-        Active = false,
-        BackgroundTransparency = .25,
-        ZIndex = 99,
-        BackgroundColor3 = Color3.new(0,0,0),
-    }, {
-        UIScale,
-	    New("UICorner", {
-            CornerRadius = UDim.new(1,0)
-        }),
-        New("UIStroke", {
-            Thickness = 1,
-            ApplyStrokeMode = "Border",
-            Color = Color3.new(1,1,1),
-            Transparency = 0,
-        }, {
-            New("UIGradient", {
-                Color = ColorSequence.new(Color3.fromHex("40c9ff"), Color3.fromHex("e81cff"))
-            })
-        }),
-        Drag,
-        Divider,
-        
-        New("UIListLayout", {
-            Padding = UDim.new(0, 4),
-            FillDirection = "Horizontal",
-            VerticalAlignment = "Center",
-        }),
-        
-        New("TextButton",{
-            AutomaticSize = "XY",
-            Active = true,
-            BackgroundTransparency = 1, -- .93
-            Size = UDim2.new(0,0,0,44-(4*2)),
-            --Position = UDim2.new(0,20+16+16+1,0,0),
-            BackgroundColor3 = Color3.new(1,1,1),
-        }, {
-            New("UICorner", {
-                CornerRadius = UDim.new(1,-4)
-            }),
-            Icon,
-            New("UIListLayout", {
-                Padding = UDim.new(0, Window.UIPadding),
-                FillDirection = "Horizontal",
-                VerticalAlignment = "Center",
-            }),
-            Title,
-            New("UIPadding", {
-                PaddingLeft = UDim.new(0,7+4),
-                PaddingRight = UDim.new(0,7+4),
-            }),
-        }),
-        New("UIPadding", {
-            PaddingLeft = UDim.new(0,4),
-            PaddingRight = UDim.new(0,4),
-        })
-    })
-    
-    OpenButtonMain.Button = Button
-    
-    
-    
-    function OpenButtonMain:SetIcon(newIcon)
-        if Icon then
-            Icon:Destroy()
-        end
-        if newIcon then
-            Icon = Creator.Image(
-                newIcon,
-                Window.Title,
-                0,
-                Window.Folder,
-                "OpenButton",
-                true,
-                Window.IconThemed
-            )
-            Icon.Size = UDim2.new(0,22,0,22)
-            Icon.LayoutOrder = -1
-            Icon.Parent = OpenButtonMain.Button.TextButton
-        end
-    end
-    
-    if Window.Icon then
-        OpenButtonMain:SetIcon(Window.Icon)
-    end
-    
-    
-    
-    Creator.AddSignal(Button:GetPropertyChangedSignal("AbsoluteSize"), function()
-        Container.Size = UDim2.new(
-            0, Button.AbsoluteSize.X,
-            0, Button.AbsoluteSize.Y
-        )
-    end)
-    
-    Creator.AddSignal(Button.TextButton.MouseEnter, function()
-        Tween(Button.TextButton, .1, {BackgroundTransparency = .93}):Play()
-    end)
-    Creator.AddSignal(Button.TextButton.MouseLeave, function()
-        Tween(Button.TextButton, .1, {BackgroundTransparency = 1}):Play()
-    end)
-    
-    local DragModule = Creator.Drag(Container)
-    
-    
-    function OpenButtonMain:Visible(v)
-        Container.Visible = v
-    end
-    
-    function OpenButtonMain:SetScale(scale)
-        UIScale.Scale = scale
-    end
-    
-    function OpenButtonMain:Edit(OpenButtonConfig)
-        local OpenButtonModule = {
-            Title = OpenButtonConfig.Title,
-            Icon = OpenButtonConfig.Icon,
-            Enabled = OpenButtonConfig.Enabled,
-            Position = OpenButtonConfig.Position,
-            OnlyIcon = OpenButtonConfig.OnlyIcon or false,
-            Draggable = OpenButtonConfig.Draggable or nil,
-            OnlyMobile = OpenButtonConfig.OnlyMobile,
-            CornerRadius = OpenButtonConfig.CornerRadius or UDim.new(1, 0),
-            StrokeThickness = OpenButtonConfig.StrokeThickness or 2,
-            Scale = OpenButtonConfig.Scale or 1,
-            Color = OpenButtonConfig.Color 
-                or ColorSequence.new(Color3.fromHex("40c9ff"), Color3.fromHex("e81cff")),
-        }
-        
-        -- wtf lol
-        
-        if OpenButtonModule.Enabled == false then
-            Window.IsOpenButtonEnabled = false
-        end
-        
-        if OpenButtonModule.OnlyMobile ~= false then
-            OpenButtonModule.OnlyMobile = true
-        else
-            Window.IsPC = false
-        end
-        
-        
-        if OpenButtonModule.Draggable == false and Drag and Divider then
-            Drag.Visible = OpenButtonModule.Draggable
-            Divider.Visible = OpenButtonModule.Draggable
-            
-            if DragModule then
-                DragModule:Set(OpenButtonModule.Draggable)
-            end
-        end
-        
-        if OpenButtonModule.Position and Container then
-            Container.Position = OpenButtonModule.Position
-        end
-        
-        if OpenButtonModule.OnlyIcon == true and Title then
-            Title.Visible = false
-            Button.TextButton.UIPadding.PaddingLeft = UDim.new(0,7)
-            Button.TextButton.UIPadding.PaddingRight = UDim.new(0,7)
-        elseif OpenButtonModule.OnlyIcon == false then
-            Title.Visible = true
-            Button.TextButton.UIPadding.PaddingLeft = UDim.new(0,7+4)
-            Button.TextButton.UIPadding.PaddingRight = UDim.new(0,7+4)
-        end
-        
-        --OpenButtonMain:Visible((not OpenButtonModule.OnlyMobile) or (not Window.IsPC))
-        
-        --if not OpenButton.Visible then return end
-        
-        if Title then
-            if OpenButtonModule.Title then
-                Title.Text = OpenButtonModule.Title
-                Creator:ChangeTranslationKey(Title, OpenButtonModule.Title)
-            elseif OpenButtonModule.Title == nil then
-                --Title.Visible = false
-            end
-        end
-        
-        if OpenButtonModule.Icon then
-            OpenButtonMain:SetIcon(OpenButtonModule.Icon)
-        end
+	local Button = New("Frame", {
+		Size = UDim2.new(0, 0, 0, 38),
+		AutomaticSize = "X",
+		Parent = Container,
+		Active = false,
+		BackgroundTransparency = 0.14,
+		ZIndex = 99,
+		BackgroundColor3 = Color3.fromHex("#0c0c10"),
+	}, {
+		UIScale,
+		New("UICorner", { CornerRadius = UDim.new(1, 0) }),
+		New("UIStroke", {
+			Thickness = 1,
+			ApplyStrokeMode = "Border",
+			Color = Color3.new(1, 1, 1),
+			Transparency = 0.80,
+		}, {
+			New("UIGradient", {
+				Rotation = 90,
+				Color = ColorSequence.new(Color3.fromHex("#ffffff"), Color3.fromHex("#7c7c88")),
+			}),
+		}),
+		Drag,
+		Divider,
+		New("UIListLayout", {
+			Padding = UDim.new(0, 4),
+			FillDirection = "Horizontal",
+			VerticalAlignment = "Center",
+		}),
+		New("TextButton", {
+			AutomaticSize = "XY",
+			Active = true,
+			BackgroundTransparency = 1,
+			Size = UDim2.new(0, 0, 0, 32),
+			BackgroundColor3 = Color3.new(1, 1, 1),
+			LayoutOrder = 2,
+		}, {
+			New("UICorner", { CornerRadius = UDim.new(1, 0) }),
+			New("UIListLayout", {
+				Padding = UDim.new(0, 7),
+				FillDirection = "Horizontal",
+				VerticalAlignment = "Center",
+			}),
+			Title,
+			New("UIPadding", {
+				PaddingLeft = UDim.new(0, 8),
+				PaddingRight = UDim.new(0, 12),
+			}),
+		}),
+		New("UIPadding", {
+			PaddingLeft = UDim.new(0, 6),
+			PaddingRight = UDim.new(0, 4),
+		}),
+	})
 
-        Button.UIStroke.UIGradient.Color = OpenButtonModule.Color
-        if Glow then
-            Glow.UIGradient.Color = OpenButtonModule.Color
-        end
+	OpenButtonMain.Button = Button
 
-        Button.UICorner.CornerRadius = OpenButtonModule.CornerRadius
-        Button.TextButton.UICorner.CornerRadius = UDim.new(OpenButtonModule.CornerRadius.Scale, OpenButtonModule.CornerRadius.Offset-4)
-        Button.UIStroke.Thickness = OpenButtonModule.StrokeThickness
-        
-        OpenButtonMain:SetScale(OpenButtonModule.Scale)
-    end
+	function OpenButtonMain:SetIcon(newIcon)
+		if Icon then Icon:Destroy() Icon = nil end
+		if newIcon then
+			Icon = Creator.Image(newIcon, Window.Title, 0, Window.Folder, "OpenButton", false, false)
+			Icon.Size = UDim2.new(0, 18, 0, 18)
+			Icon.LayoutOrder = 0
+			if Icon:FindFirstChild("ImageLabel") then
+				Icon.ImageLabel.ImageColor3 = Color3.fromRGB(255, 255, 255)
+				Icon.ImageLabel.ScaleType = Enum.ScaleType.Fit
+			end
+			Icon.Parent = OpenButtonMain.Button.TextButton
+		end
+	end
 
-    return OpenButtonMain
+	if Window.Icon then
+		OpenButtonMain:SetIcon(Window.Icon)
+	end
+
+	Creator.AddSignal(Button:GetPropertyChangedSignal("AbsoluteSize"), function()
+		Container.Size = UDim2.new(0, Button.AbsoluteSize.X, 0, Button.AbsoluteSize.Y)
+	end)
+	Creator.AddSignal(Button.TextButton.MouseEnter, function()
+		Tween(Button.TextButton, 0.12, { BackgroundTransparency = 0.92 }):Play()
+	end)
+	Creator.AddSignal(Button.TextButton.MouseLeave, function()
+		Tween(Button.TextButton, 0.12, { BackgroundTransparency = 1 }):Play()
+	end)
+
+	local DragModule = Creator.Drag(Container)
+
+	function OpenButtonMain:Visible(v)
+		Container.Visible = v
+	end
+	function OpenButtonMain:SetScale(scale)
+		UIScale.Scale = scale
+	end
+	function OpenButtonMain:Edit(cfg)
+		cfg = cfg or {}
+		if cfg.Enabled == false then Window.IsOpenButtonEnabled = false end
+		if cfg.OnlyMobile ~= false then
+			Window.IsPC = Window.IsPC
+		else
+			Window.IsPC = false
+		end
+		if cfg.Draggable == false and Drag and Divider then
+			Drag.Visible = false
+			Divider.Visible = false
+			if DragModule then DragModule:Set(false) end
+		end
+		if cfg.Position and Container then Container.Position = cfg.Position end
+		if cfg.OnlyIcon == true and Title then
+			Title.Visible = false
+			Button.TextButton.UIPadding.PaddingLeft = UDim.new(0, 6)
+			Button.TextButton.UIPadding.PaddingRight = UDim.new(0, 6)
+		elseif cfg.OnlyIcon == false and Title then
+			Title.Visible = true
+		end
+		if Title and cfg.Title then
+			Title.Text = cfg.Title
+			Creator:ChangeTranslationKey(Title, cfg.Title)
+		end
+		if cfg.Icon then OpenButtonMain:SetIcon(cfg.Icon) end
+		if cfg.Scale then OpenButtonMain:SetScale(cfg.Scale) end
+		-- Keep true Apple Dynamic Island pill geometry + subtle monochrome glass hairline
+		Button.UICorner.CornerRadius = UDim.new(1, 0)
+		Button.TextButton.UICorner.CornerRadius = UDim.new(1, 0)
+		Button.UIStroke.Thickness = 1
+		Button.UIStroke.Transparency = 0.80
+		Button.UIStroke.UIGradient.Color = ColorSequence.new(Color3.fromHex("#ffffff"), Color3.fromHex("#7c7c88"))
+	end
+
+	return OpenButtonMain
 end
-
-
 
 return OpenButton
 end
@@ -6509,6 +6417,13 @@ return function(Config)
 			Creator.Colors[Element.Color]
 		) or typeof(Element.Color) == "Color3" and Element.Color) or nil,
 	}, {
+		NewRoundFrame(Element.UICorner, "SquircleOutline", {
+			Size = UDim2.new(1, 0, 1, 0),
+			ImageColor3 = Color3.new(1, 1, 1),
+			ImageTransparency = 0.90,
+			Active = false,
+			ZIndex = 2,
+		}),
 		Element.UIElements.Container,
 		ElementFullFrame,
 		New("UIPadding", {
@@ -9493,7 +9408,7 @@ end
 
 __arkxi_mods.defs["src/modules/Highlighter.lua"] = function()
 -- Credits: https://devforum.roblox.com/t/realtime-richtext-lua-syntax-highlighting/2500399
--- Modified by me (Footagesus)
+-- Adapted for ArkxiUI
 
 local highlighter = {}
 local keywords = {
@@ -12173,7 +12088,7 @@ function TabModule.New(Config, UIScale)
 		UIElements = {},
 		Elements = {},
 		ContainerFrame = nil,
-		UICorner = Window.UICorner - (Window.UIPadding / 2),
+		UICorner = 10,
 
 		Gap = Window.NewElements and 1 or 6,
 
@@ -13560,13 +13475,13 @@ return function(Config)
 
 		ToggleKey = Config.ToggleKey,
 		ElementsRadius = Config.ElementsRadius,
-		Radius = Config.Radius or 18,
+		Radius = Config.Radius or 24,
 		Transparent = Config.Transparent or false,
 		HideSearchBar = Config.HideSearchBar ~= false,
 		ScrollBarEnabled = Config.ScrollBarEnabled or false,
 		SideBarWidth = Config.SideBarWidth or 200,
 		Acrylic = Config.Acrylic or false,
-		NewElements = Config.NewElements or false,
+		NewElements = Config.NewElements ~= false,
 		IgnoreAlerts = Config.IgnoreAlerts or false,
 		HidePanelBackground = Config.HidePanelBackground or false,
 		AutoScale = Config.AutoScale ~= false,
@@ -13615,7 +13530,7 @@ return function(Config)
 
 	Window.ElementConfig = {
 		UIPadding = (Window.NewElements and 10 or 13),
-		UICorner = Window.ElementsRadius or (Window.NewElements and 23 or 12),
+		UICorner = Window.ElementsRadius or 12,
 	}
 
 	local WindowSize = Window.Size or UDim2.new(0, 580, 0, 460)
@@ -13712,7 +13627,7 @@ return function(Config)
 			1,
 			Window.ScrollBarEnabled and -3 - (Window.UIPadding / 2) or 0,
 			1,
-			not Window.HideSearchBar and -39 - 6 or 0
+			not Window.HideSearchBar and -34 - 12 or 0
 		),
 		Position = UDim2.new(0, 0, 1, 0),
 		AnchorPoint = Vector2.new(0, 1),
@@ -15658,8 +15573,8 @@ return function(Config)
 		-- end, 996)
 
 		local SearchLabel = CreateLabel("Search", "search", Window.UIElements.SideBarContainer, true)
-		SearchLabel.Size = UDim2.new(1, -Window.UIPadding / 2, 0, 39)
-		SearchLabel.Position = UDim2.new(0, Window.UIPadding / 2, 0,--[[Window.UIPadding/2]] 0)
+		SearchLabel.Size = UDim2.new(1, -Window.UIPadding, 0, 34)
+		SearchLabel.Position = UDim2.new(0, Window.UIPadding / 2, 0, 2)
 
 		Creator.AddSignal(SearchLabel.MouseButton1Click, function()
 			if IsOpen then
@@ -15801,7 +15716,18 @@ return function(ArkxiUI)
 	local function _httpGet(url)
 		local ok, res = pcall(function()
 			if type(game.HttpGet) == "function" then
-				return game:HttpGet(url)
+				local b = game:HttpGet(url)
+				if type(b) == "string" and #b > 0 then return b end
+			end
+			local reqFn = (type(http_request) == "function" and http_request)
+				or (type(syn) == "table" and type(syn.request) == "function" and syn.request)
+				or (type(request) == "function" and request)
+				or nil
+			if reqFn then
+				local r = reqFn({ Url = url, Method = "GET" })
+				if type(r) == "table" and type(r.Body) == "string" and #r.Body > 0 then
+					return r.Body
+				end
 			end
 			if _HttpSvc and type(_HttpSvc.GetAsync) == "function" then
 				return _HttpSvc:GetAsync(url)
@@ -15815,7 +15741,7 @@ return function(ArkxiUI)
 	end
 
 	-- 1. Metadata, Radii, Shapes & Live Koi-A Crest Brand Kit
-	ArkxiUI.WindUIVersion = "1.6.66"
+	ArkxiUI.EngineVersion = "1.0.0"
 	ArkxiUI.Version       = "1.0.0-Arkxi"
 	ArkxiUI.AssetsVersion = "v6"
 	ArkxiUI.IconStyle     = "linear"
@@ -15823,10 +15749,10 @@ return function(ArkxiUI)
 	ArkxiUI.DiscordInvite = "https://discord.gg/sMCHwCjEnp"
 
 	ArkxiUI.Radii = {
-		Window  = 18,
-		Panel   = 14,
+		Window  = 24,
+		Panel   = 16,
 		Card    = 12,
-		Control = 8,
+		Control = 9,
 		Pill    = 999,
 	}
 
@@ -16232,6 +16158,7 @@ return function(ArkxiUI)
 			part.Name = "GlassBody"
 			part.Color = Color3.new(0, 0, 0)
 			part.Material = Enum.Material.Glass
+			part.Reflectance = 0
 			part.Size = Vector3.new(1, 1, 0)
 			part.Anchored = true
 			part.CanCollide = false
@@ -16267,7 +16194,7 @@ return function(ArkxiUI)
 			if ctrl._part then
 				pcall(function()
 					local allow = active and _isGraphicsBlurAllowed() and ctrl._blurSize > 0
-					ctrl._part.Transparency = allow and 0.985 or 1
+					ctrl._part.Transparency = allow and 0.992 or 1
 				end)
 			end
 			_syncGlobalDof()
@@ -16289,12 +16216,13 @@ return function(ArkxiUI)
 			lastCF, lastVpX, lastVpY, lastFov = cf, vp.X, vp.Y, fov
 			lastPX, lastPY, lastSX, lastSY = pos.X, pos.Y, sz.X, sz.Y
 
-			local inset = math.clamp(vp.Y / 2560 * 48 + 8, 8, 56) * 0.25
+			local inset = math.max(10, math.clamp(vp.Y / 2560 * 48 + 8, 8, 56) * 0.35)
+			local dist = 0.25
 			local okR, tl, tr, br = pcall(function()
 				local r1 = cam:ViewportPointToRay(pos.X + inset, pos.Y + inset)
 				local r2 = cam:ViewportPointToRay(pos.X + sz.X - inset, pos.Y + inset)
 				local r3 = cam:ViewportPointToRay(pos.X + sz.X - inset, pos.Y + sz.Y - inset)
-				return r1.Origin + r1.Direction * 0.001, r2.Origin + r2.Direction * 0.001, r3.Origin + r3.Direction * 0.001
+				return r1.Origin + r1.Direction * dist, r2.Origin + r2.Direction * dist, r3.Origin + r3.Direction * dist
 			end)
 			if okR and tl and tr and br then
 				pcall(function()
@@ -16889,12 +16817,24 @@ return function(ArkxiUI)
 		if rawOpts.Theme == nil then rawOpts.Theme = "Arkxi-Theme" end
 		if rawOpts.Radius == nil then rawOpts.Radius = ArkxiUI.Radii.Window end
 		if rawOpts.ElementsRadius == nil then rawOpts.ElementsRadius = ArkxiUI.Radii.Card end
+		if rawOpts.NewElements == nil then rawOpts.NewElements = true end
 		if rawOpts.Transparent == nil then rawOpts.Transparent = true end
 		if rawOpts.Folder == nil then rawOpts.Folder = "ArkxiUI" end
 
+		-- Support Icon = "crest" to display the Koi-A Crest right in the topbar & open pill
+		if rawOpts.Icon == "crest" then
+			rawOpts.Icon = ArkxiUI.GetAsset("Icon") or "solar:layers"
+		end
+		if type(rawOpts.OpenButton) == "table" and rawOpts.OpenButton.Icon == "crest" then
+			local obCopy = {}
+			for k, v in pairs(rawOpts.OpenButton) do obCopy[k] = v end
+			obCopy.Icon = ArkxiUI.GetAsset("Icon") or "solar:compass"
+			rawOpts.OpenButton = obCopy
+		end
+
 		local wantAcrylic = (rawOpts.Acrylic ~= false)
-		local wantBlurSize = tonumber(rawOpts.BlurSize) or 0.78
-		local wantGlassAlpha = tonumber(rawOpts.GlassAlpha) or 0.16
+		local wantBlurSize = tonumber(rawOpts.BlurSize) or 0.85
+		local wantGlassAlpha = tonumber(rawOpts.GlassAlpha) or 0.20
 
 		if type(rawOpts.IconStyle) == "string" then ArkxiUI:SetIconStyle(rawOpts.IconStyle) end
 		if rawOpts.CustomFont then
@@ -16924,6 +16864,27 @@ return function(ArkxiUI)
 		end
 
 		if mainFrame then
+			-- Add crisp Apple visionOS/iOS cut-glass specular hairline border on the outer squircle window
+			pcall(function()
+				if not mainFrame:FindFirstChild("ArkxiGlassRim") then
+					local rim = ArkxiUI.Squircle(mainFrame, rawOpts.Radius, "SquircleOutline", {
+						Name = "ArkxiGlassRim",
+						Size = UDim2.fromScale(1, 1),
+						ImageColor3 = Color3.new(1, 1, 1),
+						ImageTransparency = 0.78,
+						ZIndex = 120,
+						Active = false,
+					})
+					local g = Instance.new("UIGradient")
+					g.Rotation = 115
+					g.Transparency = NumberSequence.new({
+						NumberSequenceKeypoint.new(0, 0.05),
+						NumberSequenceKeypoint.new(0.45, 0.55),
+						NumberSequenceKeypoint.new(1, 0.35),
+					})
+					g.Parent = rim
+				end
+			end)
 			win.Acrylic = wantAcrylic
 			ArkxiUI.AcrylicEngine = _createAcrylicController(mainFrame, {
 				Name = "Window",

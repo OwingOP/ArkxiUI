@@ -7,7 +7,7 @@ local HttpService = cloneref(game:GetService("HttpService"))
 local RunService = cloneref(game:GetService("RunService"))
 
 local PACK_URLS = {
-	solar     = "https://raw.githubusercontent.com/OwingOP/assets/main/icons/Icons.lua",
+	solar     = "https://raw.githubusercontent.com/OwingOP/ArkxiUI/main/icons/Icons.lua",
 	lucide    = "https://raw.githubusercontent.com/Footagesus/Icons/refs/heads/main/lucide/dist/Icons.lua",
 	craft     = "https://raw.githubusercontent.com/Footagesus/Icons/refs/heads/main/craft/dist/Icons.lua",
 	geist     = "https://raw.githubusercontent.com/Footagesus/Icons/refs/heads/main/geist/dist/Icons.lua",

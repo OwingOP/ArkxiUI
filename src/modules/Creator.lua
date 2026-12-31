@@ -12,7 +12,7 @@ local DynamicShapeModule = require("./DynamicShape")
 
 local RenderStepped = RunService.Heartbeat
 
-local IconsURL = "https://raw.githubusercontent.com/OwingOP/assets/main/icons/Icons.lua"
+local IconsURL = "https://raw.githubusercontent.com/Footagesus/Icons/main/Main-v2.lua"
 
 local Icons = require("../Icons/Main-v2")
 
@@ -768,7 +768,7 @@ function Creator.Image(Img, Name, Corner, Folder, Type, IsThemeTag, Themed, Them
 		New("ImageLabel", {
 			Size = UDim2.new(1, 0, 1, 0),
 			BackgroundTransparency = 1,
-			ScaleType = "Crop",
+			ScaleType = (Type == "Thumbnail") and "Crop" or "Fit",
 			ThemeTag = (Icons.Icon2(Img) or Themed) and {
 				ImageColor3 = IsThemeTag and (ThemeTagName or "Icon") or nil,
 			} or nil,

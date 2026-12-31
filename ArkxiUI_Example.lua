@@ -9,8 +9,8 @@ local ARKXI_UI_URL = "https://raw.githubusercontent.com/OwingOP/ArkxiUI/main/Ark
 
 local rawSource = game:HttpGet(ARKXI_UI_URL)
 assert(
-    type(rawSource) == "string" and (rawSource:find("ArkxiUI v1.0.0", 1, true) or rawSource:find("Footagesus/WindUI", 1, true)),
-    "[ArkxiUI_Example] Old build detected on GitHub — upload the latest ArkxiUI.lua to OwingOP/ArkxiUI (main) first."
+    type(rawSource) == "string" and rawSource:find("ArkxiUI", 1, true) and rawSource:find("ArkxiAcrylic", 1, true),
+    "[ArkxiUI_Example] Old build detected on GitHub — push the latest ArkxiUI.lua to OwingOP/ArkxiUI (main) first."
 )
 local chunk, compileErr = loadstring(rawSource)
 assert(chunk, "[ArkxiUI_Example] Failed to compile ArkxiUI.lua: " .. tostring(compileErr))
@@ -20,7 +20,7 @@ assert(type(ArkxiUI) == "table" and type(ArkxiUI.CreateWindow) == "function", "[
 -- 1. Apple G² Squircle Loading Screen with Koi-A Crest + Wordmark
 local Loader = ArkxiUI:LoadingScreen({
     Title = "arkxi",
-    Subtitle = "Loading ArkxiUI (WindUI v1.6.66 Arkxi Edition)...",
+    Subtitle = "Loading ArkxiUI...",
     Total = 5,
     Acrylic = true,
 })
@@ -37,36 +37,33 @@ Loader:Step(1, "Building main window...")
 -- 2. Main Window (concentric Apple G² squircles: 18px outer / 12px cards / 8px controls)
 local Window = ArkxiUI:CreateWindow({
     Title = "arkxi",
-    Author = "Arkxi-Hub  •  WindUI v1.6.66 Arkxi Edition",
-    Icon = "solar:layers",
+    Author = "Arkxi-Hub  •  v1.0",
+    Icon = "crest",
     Folder = "ArkxiUI_Example",
-    Size = UDim2.fromOffset(610, 440),
+    Size = UDim2.fromOffset(620, 440),
     MinSize = Vector2.new(440, 300),
     MaxSize = Vector2.new(900, 620),
     Theme = "Arkxi-Theme",
+    NewElements = true,
     Transparent = true,
     Acrylic = true,
-    BlurSize = 0.78,
-    GlassAlpha = 0.16,
-    Radius = 18,
+    BlurSize = 0.85,
+    GlassAlpha = 0.20,
+    Radius = 24,
     ElementsRadius = 12,
     IconStyle = "linear",
-    SideBarWidth = 176,
+    SideBarWidth = 172,
     HideSearchBar = false,
     ScrollBarEnabled = true,
     ToggleKey = Enum.KeyCode.RightControl,
     OpenButton = {
         Title = "arkxi",
-        Icon = "solar:compass",
-        CornerRadius = UDim.new(0, 10),
+        Icon = "crest",
+        CornerRadius = UDim.new(1, 0),
         StrokeThickness = 1,
         Enabled = true,
         OnlyMobile = false,
         Draggable = true,
-        Color = ColorSequence.new(
-            Color3.fromHex("#18181b"),
-            Color3.fromHex("#2c2c34")
-        ),
     },
 })
 
@@ -89,7 +86,7 @@ ArkxiUI:CommunityCard(HomeTab, {
 ArkxiUI:ChangelogCard(HomeTab, {
     Title = "What's New",
     Version = ArkxiUI.Version,
-    Date = "WindUI v1.6.66 Fork",
+    Date = "ArkxiUI v1.0",
     Entries = {
         "Apple G² continuous squircle geometry (18px -> 14px -> 12px -> 8px -> pill)",
         "Hardened ArkxiAcrylic blur (visibility-coupled, ViewportPointToRay, camera rebind)",
@@ -115,7 +112,7 @@ HomeTab:Slider({
     Title = "Blur Intensity",
     Desc = "Adjusts DepthOfField NearIntensity.",
     Step = 0.02,
-    Value = { Min = 0, Max = 1, Default = 0.78 },
+    Value = { Min = 0, Max = 1, Default = 0.85 },
     Callback = function(val)
         ArkxiUI:SetBlurSize(val)
     end,
@@ -125,7 +122,7 @@ HomeTab:Slider({
     Title = "Glass Transparency",
     Desc = "Balances AMOLED darkness against background blur.",
     Step = 0.02,
-    Value = { Min = 0, Max = 0.55, Default = 0.16 },
+    Value = { Min = 0, Max = 0.55, Default = 0.20 },
     Callback = function(val)
         ArkxiUI:SetGlassAlpha(val)
     end,
@@ -284,7 +281,7 @@ Loader:Step(1, "Ready")
 Loader:Close(function()
     ArkxiUI:Notify({
         Title = "arkxi",
-        Content = "ArkxiUI (WindUI v1.6.66 Arkxi Edition) loaded cleanly.",
+        Content = "ArkxiUI loaded cleanly.",
         Duration = 3.5,
         Icon = "solar:check",
     })

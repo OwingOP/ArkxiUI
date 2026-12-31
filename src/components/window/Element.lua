@@ -438,6 +438,13 @@ return function(Config)
 			Creator.Colors[Element.Color]
 		) or typeof(Element.Color) == "Color3" and Element.Color) or nil,
 	}, {
+		NewRoundFrame(Element.UICorner, "SquircleOutline", {
+			Size = UDim2.new(1, 0, 1, 0),
+			ImageColor3 = Color3.new(1, 1, 1),
+			ImageTransparency = 0.90,
+			Active = false,
+			ZIndex = 2,
+		}),
 		Element.UIElements.Container,
 		ElementFullFrame,
 		New("UIPadding", {

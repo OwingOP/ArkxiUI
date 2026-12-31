@@ -72,7 +72,18 @@ return function(ArkxiUI)
 	local function _httpGet(url)
 		local ok, res = pcall(function()
 			if type(game.HttpGet) == "function" then
-				return game:HttpGet(url)
+				local b = game:HttpGet(url)
+				if type(b) == "string" and #b > 0 then return b end
+			end
+			local reqFn = (type(http_request) == "function" and http_request)
+				or (type(syn) == "table" and type(syn.request) == "function" and syn.request)
+				or (type(request) == "function" and request)
+				or nil
+			if reqFn then
+				local r = reqFn({ Url = url, Method = "GET" })
+				if type(r) == "table" and type(r.Body) == "string" and #r.Body > 0 then
+					return r.Body
+				end
 			end
 			if _HttpSvc and type(_HttpSvc.GetAsync) == "function" then
 				return _HttpSvc:GetAsync(url)
@@ -86,18 +97,18 @@ return function(ArkxiUI)
 	end
 
 	-- 1. Metadata, Radii, Shapes & Live Koi-A Crest Brand Kit
-	ArkxiUI.WindUIVersion = "1.6.66"
+	ArkxiUI.EngineVersion = "1.0.0"
 	ArkxiUI.Version       = "1.0.0-Arkxi"
 	ArkxiUI.AssetsVersion = "v6"
 	ArkxiUI.IconStyle     = "linear"
-	ArkxiUI.SolarIconsUrl = "https://raw.githubusercontent.com/OwingOP/assets/main/icons/Icons.lua"
+	ArkxiUI.SolarIconsUrl = "https://raw.githubusercontent.com/OwingOP/ArkxiUI/main/icons/Icons.lua"
 	ArkxiUI.DiscordInvite = "https://discord.gg/sMCHwCjEnp"
 
 	ArkxiUI.Radii = {
-		Window  = 18,
-		Panel   = 14,
+		Window  = 24,
+		Panel   = 16,
 		Card    = 12,
-		Control = 8,
+		Control = 9,
 		Pill    = 999,
 	}
 
@@ -118,7 +129,7 @@ return function(ArkxiUI)
 		["Squircle-BL-BR"] = { Image = "rbxassetid://83676684425544", Rect = Rect.new(512, 0, 512, 0),     Radius = 310, AutoChange = false },
 	}
 
-	local _BrandBase = "https://raw.githubusercontent.com/OwingOP/assets/main/brand/"
+	local _BrandBase = "https://raw.githubusercontent.com/OwingOP/ArkxiUI/main/brand/"
 	ArkxiUI.Assets = {
 		Wordmark     = _BrandBase .. "arkxi_wordmark_white.png",
 		WordmarkDark = _BrandBase .. "arkxi_wordmark_dark.png",
@@ -130,7 +141,7 @@ return function(ArkxiUI)
 		UiBg         = _BrandBase .. "arkxi_ui_bg.png",
 	}
 
-	local _FontBase = "https://raw.githubusercontent.com/OwingOP/assets/main/fonts/"
+	local _FontBase = "https://raw.githubusercontent.com/OwingOP/ArkxiUI/main/fonts/"
 	ArkxiUI.Fonts = {
 		["arkxi-sans"] = {
 			{ name = "Regular",  weight = 400, file = "arkxi-sans-Regular.ttf" },
@@ -503,6 +514,7 @@ return function(ArkxiUI)
 			part.Name = "GlassBody"
 			part.Color = Color3.new(0, 0, 0)
 			part.Material = Enum.Material.Glass
+			part.Reflectance = 0
 			part.Size = Vector3.new(1, 1, 0)
 			part.Anchored = true
 			part.CanCollide = false
@@ -538,7 +550,7 @@ return function(ArkxiUI)
 			if ctrl._part then
 				pcall(function()
 					local allow = active and _isGraphicsBlurAllowed() and ctrl._blurSize > 0
-					ctrl._part.Transparency = allow and 0.985 or 1
+					ctrl._part.Transparency = allow and 0.992 or 1
 				end)
 			end
 			_syncGlobalDof()
@@ -560,12 +572,13 @@ return function(ArkxiUI)
 			lastCF, lastVpX, lastVpY, lastFov = cf, vp.X, vp.Y, fov
 			lastPX, lastPY, lastSX, lastSY = pos.X, pos.Y, sz.X, sz.Y
 
-			local inset = math.clamp(vp.Y / 2560 * 48 + 8, 8, 56) * 0.25
+			local inset = math.max(10, math.clamp(vp.Y / 2560 * 48 + 8, 8, 56) * 0.35)
+			local dist = 0.25
 			local okR, tl, tr, br = pcall(function()
 				local r1 = cam:ViewportPointToRay(pos.X + inset, pos.Y + inset)
 				local r2 = cam:ViewportPointToRay(pos.X + sz.X - inset, pos.Y + inset)
 				local r3 = cam:ViewportPointToRay(pos.X + sz.X - inset, pos.Y + sz.Y - inset)
-				return r1.Origin + r1.Direction * 0.001, r2.Origin + r2.Direction * 0.001, r3.Origin + r3.Direction * 0.001
+				return r1.Origin + r1.Direction * dist, r2.Origin + r2.Direction * dist, r3.Origin + r3.Direction * dist
 			end)
 			if okR and tl and tr and br then
 				pcall(function()
@@ -1160,12 +1173,24 @@ return function(ArkxiUI)
 		if rawOpts.Theme == nil then rawOpts.Theme = "Arkxi-Theme" end
 		if rawOpts.Radius == nil then rawOpts.Radius = ArkxiUI.Radii.Window end
 		if rawOpts.ElementsRadius == nil then rawOpts.ElementsRadius = ArkxiUI.Radii.Card end
+		if rawOpts.NewElements == nil then rawOpts.NewElements = true end
 		if rawOpts.Transparent == nil then rawOpts.Transparent = true end
 		if rawOpts.Folder == nil then rawOpts.Folder = "ArkxiUI" end
 
+		-- Support Icon = "crest" to display the Koi-A Crest right in the topbar & open pill
+		if rawOpts.Icon == "crest" then
+			rawOpts.Icon = ArkxiUI.GetAsset("Icon") or "solar:layers"
+		end
+		if type(rawOpts.OpenButton) == "table" and rawOpts.OpenButton.Icon == "crest" then
+			local obCopy = {}
+			for k, v in pairs(rawOpts.OpenButton) do obCopy[k] = v end
+			obCopy.Icon = ArkxiUI.GetAsset("Icon") or "solar:compass"
+			rawOpts.OpenButton = obCopy
+		end
+
 		local wantAcrylic = (rawOpts.Acrylic ~= false)
-		local wantBlurSize = tonumber(rawOpts.BlurSize) or 0.78
-		local wantGlassAlpha = tonumber(rawOpts.GlassAlpha) or 0.16
+		local wantBlurSize = tonumber(rawOpts.BlurSize) or 0.85
+		local wantGlassAlpha = tonumber(rawOpts.GlassAlpha) or 0.20
 
 		if type(rawOpts.IconStyle) == "string" then ArkxiUI:SetIconStyle(rawOpts.IconStyle) end
 		if rawOpts.CustomFont then
@@ -1195,6 +1220,27 @@ return function(ArkxiUI)
 		end
 
 		if mainFrame then
+			-- Add crisp Apple visionOS/iOS cut-glass specular hairline border on the outer squircle window
+			pcall(function()
+				if not mainFrame:FindFirstChild("ArkxiGlassRim") then
+					local rim = ArkxiUI.Squircle(mainFrame, rawOpts.Radius, "SquircleOutline", {
+						Name = "ArkxiGlassRim",
+						Size = UDim2.fromScale(1, 1),
+						ImageColor3 = Color3.new(1, 1, 1),
+						ImageTransparency = 0.78,
+						ZIndex = 120,
+						Active = false,
+					})
+					local g = Instance.new("UIGradient")
+					g.Rotation = 115
+					g.Transparency = NumberSequence.new({
+						NumberSequenceKeypoint.new(0, 0.05),
+						NumberSequenceKeypoint.new(0.45, 0.55),
+						NumberSequenceKeypoint.new(1, 0.35),
+					})
+					g.Parent = rim
+				end
+			end)
 			win.Acrylic = wantAcrylic
 			ArkxiUI.AcrylicEngine = _createAcrylicController(mainFrame, {
 				Name = "Window",
