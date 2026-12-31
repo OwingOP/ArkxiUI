@@ -5,6 +5,17 @@ local Tween = Creator.Tween
 local Element = {}
 
 function Element:New(Config)
+	local function GetUIScale()
+		local s = (Config.Window and Config.Window.GetUIScale and Config.Window:GetUIScale())
+			or (Config.ArkxiUI and Config.ArkxiUI.UIScale)
+			or Config.UIScale
+			or 1
+		if type(s) ~= "number" or s <= 0 then
+			return 1
+		end
+		return s
+	end
+
 	local Section = {
 		__type = "Section",
 		Title = Config.Title or "Section",
@@ -12,32 +23,33 @@ function Element:New(Config)
 		Icon = Config.Icon,
 		IconThemed = Config.IconThemed,
 		TextXAlignment = Config.TextXAlignment or "Left",
-		TextSize = Config.TextSize or 19,
-		DescTextSize = Config.DescTextSize or 16,
+		TextSize = Config.TextSize or 17,
+		DescTextSize = Config.DescTextSize or 13,
 		Box = Config.Box or false,
 		BoxBorder = Config.BoxBorder or false,
 		FontWeight = Config.FontWeight or Enum.FontWeight.SemiBold,
-		DescFontWeight = Config.DescFontWeight or Enum.FontWeight.Medium,
-		TextTransparency = Config.TextTransparency or 0.05,
-		DescTextTransparency = Config.DescTextTransparency or 0.4,
+		DescFontWeight = Config.DescFontWeight or Enum.FontWeight.Regular,
+		TextTransparency = Config.TextTransparency or 0.04,
+		DescTextTransparency = Config.DescTextTransparency or 0.35,
 		Opened = Config.Opened or false,
 		UIElements = {},
 
-		HeaderSize = 48,
+		HeaderSize = math.max(Config.HeaderSize or 48, 44),
 		IconSize = 20,
 		Padding = 10,
 
 		Elements = {},
-
 		Expandable = false,
 	}
 
 	local Icon
+	local destroyed = false
 
 	function Section:SetIcon(i)
 		Section.Icon = i or nil
 		if Icon then
 			Icon:Destroy()
+			Icon = nil
 		end
 		if i then
 			Icon = Creator.Image(
@@ -63,9 +75,9 @@ function Element:New(Config)
 		New("ImageLabel", {
 			Size = UDim2.new(1, 0, 1, 0),
 			BackgroundTransparency = 1,
-			Image = ChevronIconData and ChevronIconData[1],
-			ImageRectSize = ChevronIconData and ChevronIconData[2] and ChevronIconData[2].ImageRectSize,
-			ImageRectOffset = ChevronIconData and ChevronIconData[2] and ChevronIconData[2].ImageRectPosition,
+			Image = ChevronIconData and ChevronIconData[1] or "",
+			ImageRectSize = (ChevronIconData and ChevronIconData[2] and ChevronIconData[2].ImageRectSize) or Vector2.new(0, 0),
+			ImageRectOffset = (ChevronIconData and ChevronIconData[2] and ChevronIconData[2].ImageRectPosition) or Vector2.new(0, 0),
 			ThemeTag = {
 				ImageTransparency = "SectionExpandIconTransparency",
 				ImageColor3 = "SectionExpandIcon",
@@ -85,7 +97,7 @@ function Element:New(Config)
 			FillDirection = "Vertical",
 			HorizontalAlignment = Section.TextXAlignment,
 			VerticalAlignment = "Center",
-			Padding = UDim.new(0, 4),
+			Padding = UDim.new(0, 3),
 		}),
 	})
 
@@ -99,11 +111,9 @@ function Element:New(Config)
 			TextSize = Type == "Title" and Section.TextSize or Section.DescTextSize,
 			TextTransparency = Type == "Title" and Section.TextTransparency or Section.DescTextTransparency,
 			ThemeTag = {
-				TextColor3 = "Text",
+				TextColor3 = Type == "Title" and "Text" or "Placeholder",
 			},
 			FontFace = Font.new(Creator.Font, Type == "Title" and Section.FontWeight or Section.DescFontWeight),
-			--Parent = Config.Parent,
-			--Size = UDim2.new(1,0,0,0),
 			Text = Text,
 			Size = UDim2.new(1, 0, 0, 0),
 			TextWrapped = true,
@@ -131,7 +141,6 @@ function Element:New(Config)
 		Size = UDim2.new(1, 0, 0, 0),
 		BackgroundTransparency = 1,
 		Parent = Config.Parent,
-		--ClipsDescendants = true,
 		AutomaticSize = "Y",
 		ThemeTag = {
 			ImageTransparency = Section.Box and "SectionBoxBackgroundTransparency" or nil,
@@ -139,16 +148,12 @@ function Element:New(Config)
 		},
 		ImageTransparency = not Section.Box and 1 or nil,
 	}, {
-		Creator.NewRoundFrame(Config.Window.ElementConfig.UICorner - 1, "SquircleOutline", {
+		Creator.NewRoundFrame(math.max(Config.Window.ElementConfig.UICorner - 1, 6), "SquircleOutline", {
 			Size = UDim2.new(1, 0, 1, 0),
-			--AnchorPoint = Vector2.new(0.5, 0.5),
-			--Position = UDim2.new(0.5, 0, 0.5, 0),
-			--ImageTransparency = .75,
 			ThemeTag = {
-				--ImageTransparency = "SectionBoxBorderTransparency",
 				ImageColor3 = "SectionBoxBorder",
 			},
-			ImageTransparency = Section.Box and Section.BoxBorder and 0.92 or 1,
+			ImageTransparency = Section.Box and Section.BoxBorder and 0.45 or 1,
 			Name = "Outline",
 			ClipsDescendants = true,
 		}, {
@@ -158,6 +163,7 @@ function Element:New(Config)
 				AutomaticSize = (not Section.Expandable or DescFrame) and "Y" or nil,
 				Text = "",
 				Name = "Top",
+				AutoButtonColor = false,
 			}, {
 				Section.Box and New("UIPadding", {
 					PaddingTop = UDim.new(
@@ -209,19 +215,18 @@ function Element:New(Config)
 		}),
 	})
 
-	-- Section.UIElements.Main:GetPropertyChangedSignal("TextBounds"):Connect(function()
-	--     Section.UIElements.Main.Size = UDim2.new(1,0,0,Section.UIElements.Main.TextBounds.Y)
-	-- end)
-
 	Section.ElementFrame = Main
 
-	Main.Outline.Top:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
-		Main.Outline.Content.Position = UDim2.new(0, 0, 0, (Main.Outline.Top.AbsoluteSize.Y / Config.UIScale) + 10)
+	Creator.AddSignal(Main.Outline.Top:GetPropertyChangedSignal("AbsoluteSize"), function()
+		if destroyed or not Main or not Main.Parent then
+			return
+		end
+		Main.Outline.Content.Position = UDim2.new(0, 0, 0, (Main.Outline.Top.AbsoluteSize.Y / GetUIScale()) + 10)
 
 		if Section.Opened then
 			Section:Open(true)
 		else
-			Section.Close(true)
+			Section:Close(true)
 		end
 	end)
 
@@ -251,83 +256,58 @@ function Element:New(Config)
 	end
 
 	function Section:Destroy()
-		for _, element in next, Section.Elements do
-			element:Destroy()
+		if destroyed then
+			return
 		end
-
-		-- Section.UIElements.Main.AutomaticSize = "None"
-		-- Section.UIElements.Main.Size = UDim2.new(1,0,0,Section.UIElements.Main.TextBounds.Y)
-
-		-- Tween(Section.UIElements.Main, .1, {TextTransparency = 1}):Play()
-		-- task.wait(.1)
-		-- Tween(Section.UIElements.Main, .15, {Size = UDim2.new(1,0,0,0)}, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut):Play()
-
-		Main:Destroy()
+		destroyed = true
+		local snapshot = {}
+		for _, element in next, Section.Elements do
+			table.insert(snapshot, element)
+		end
+		for _, element in ipairs(snapshot) do
+			if element and element.Destroy then
+				element:Destroy()
+			end
+		end
+		if Main then
+			Main:Destroy()
+		end
 	end
 
 	function Section:Open(IsNotAnim)
-		if Section.Expandable then
-			Section.Opened = true
-			if IsNotAnim then
-				Main.Size = UDim2.new(
-					Main.Size.X.Scale,
-					Main.Size.X.Offset,
-					0,
-					Main.Outline.Top.AbsoluteSize.Y / Config.UIScale
-						+ (Main.Outline.Content.AbsoluteSize.Y / Config.UIScale)
-						+ 10
-				)
-				ChevronIconFrame.ImageLabel.Rotation = 180
-			else
-				Tween(Main, 0.33, {
-					Size = UDim2.new(
-						Main.Size.X.Scale,
-						Main.Size.X.Offset,
-						0,
-						Main.Outline.Top.AbsoluteSize.Y / Config.UIScale
-							+ (Main.Outline.Content.AbsoluteSize.Y / Config.UIScale)
-							+ 10
-					),
-				}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-
-				Tween(
-					ChevronIconFrame.ImageLabel,
-					0.2,
-					{ Rotation = 180 },
-					Enum.EasingStyle.Quint,
-					Enum.EasingDirection.Out
-				):Play()
-			end
+		if destroyed or not Section.Expandable then
+			return
+		end
+		Section.Opened = true
+		local scale = GetUIScale()
+		local targetH = (Main.Outline.Top.AbsoluteSize.Y / scale)
+			+ (Main.Outline.Content.AbsoluteSize.Y / scale)
+			+ 10
+		if IsNotAnim or (Config.ArkxiUI and Config.ArkxiUI.ReducedMotion) then
+			Main.Size = UDim2.new(Main.Size.X.Scale, Main.Size.X.Offset, 0, targetH)
+			ChevronIconFrame.ImageLabel.Rotation = 180
+		else
+			Tween(Main, 0.28, {
+				Size = UDim2.new(Main.Size.X.Scale, Main.Size.X.Offset, 0, targetH),
+			}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			Tween(ChevronIconFrame.ImageLabel, 0.2, { Rotation = 180 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 		end
 	end
+
 	function Section:Close(IsNotAnim)
-		if Section.Expandable then
-			Section.Opened = false
-			if IsNotAnim then
-				Main.Size = UDim2.new(
-					Main.Size.X.Scale,
-					Main.Size.X.Offset,
-					0,
-					(Main.Outline.Top.AbsoluteSize.Y / Config.UIScale)
-				)
-				ChevronIconFrame.ImageLabel.Rotation = 0
-			else
-				Tween(Main, 0.26, {
-					Size = UDim2.new(
-						Main.Size.X.Scale,
-						Main.Size.X.Offset,
-						0,
-						(Main.Outline.Top.AbsoluteSize.Y / Config.UIScale)
-					),
-				}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-				Tween(
-					ChevronIconFrame.ImageLabel,
-					0.2,
-					{ Rotation = 0 },
-					Enum.EasingStyle.Quint,
-					Enum.EasingDirection.Out
-				):Play()
-			end
+		if destroyed or not Section.Expandable then
+			return
+		end
+		Section.Opened = false
+		local targetH = Main.Outline.Top.AbsoluteSize.Y / GetUIScale()
+		if IsNotAnim or (Config.ArkxiUI and Config.ArkxiUI.ReducedMotion) then
+			Main.Size = UDim2.new(Main.Size.X.Scale, Main.Size.X.Offset, 0, targetH)
+			ChevronIconFrame.ImageLabel.Rotation = 0
+		else
+			Tween(Main, 0.22, {
+				Size = UDim2.new(Main.Size.X.Scale, Main.Size.X.Offset, 0, targetH),
+			}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			Tween(ChevronIconFrame.ImageLabel, 0.18, { Rotation = 0 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 		end
 	end
 
@@ -342,6 +322,9 @@ function Element:New(Config)
 	end)
 
 	Creator.AddSignal(Main.Outline.Content.UIListLayout:GetPropertyChangedSignal("AbsoluteContentSize"), function()
+		if destroyed then
+			return
+		end
 		if Section.Opened then
 			Section:Open(true)
 		else
@@ -349,18 +332,16 @@ function Element:New(Config)
 		end
 	end)
 
-	task.defer(function()
-		if Section.Expandable then
-			-- New("UIPadding", {
-			--     PaddingTop = UDim.new(0,4),
-			--     PaddingLeft = UDim.new(0,Section.Padding),
-			--     PaddingRight = UDim.new(0,Section.Padding),
-			--     PaddingBottom = UDim.new(0,2),
+	Creator.AddSignal(Main.Destroying, function()
+		destroyed = true
+	end)
 
-			--     Parent = Main.Top,
-			-- })
-			Main.Size =
-				UDim2.new(Main.Size.X.Scale, Main.Size.X.Offset, 0, Main.Outline.Top.AbsoluteSize.Y / Config.UIScale)
+	task.defer(function()
+		if destroyed or not Main or not Main.Parent then
+			return
+		end
+		if Section.Expandable then
+			Main.Size = UDim2.new(Main.Size.X.Scale, Main.Size.X.Offset, 0, Main.Outline.Top.AbsoluteSize.Y / GetUIScale())
 			Main.AutomaticSize = "None"
 			Main.Outline.Top.Size = UDim2.new(1, 0, 0, (not DescFrame and Section.HeaderSize or 0))
 			Main.Outline.Top.AutomaticSize = (not Section.Expandable or DescFrame) and "Y" or "None"

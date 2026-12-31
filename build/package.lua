@@ -1,9 +1,9 @@
--- Generated from package.json
+-- Generated from package.json | build/bundle.py
 
 return [[
 {
   "name": "arkxiui",
-  "version": "1.0.0",
+  "version": "2.1.0-Arkxi",
   "main": "./ArkxiUI.lua",
   "repository": "https://github.com/OwingOP/ArkxiUI",
   "discord": "https://discord.gg/sMCHwCjEnp",

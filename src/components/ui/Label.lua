@@ -2,13 +2,12 @@ local Label = {}
 
 local Creator = require("../../modules/Creator")
 local New = Creator.New
-local Tween = Creator.Tween
 
 function Label.New(Text, Icon, Parent, IsPlaceholder, Radius, RemoveGlass)
-	local Radius = Radius or 10
+	local CornerRadius = Radius or 10
 	local IconLabelFrame
-	local IconData = Creator.Icon(Icon)
-	if Icon and Icon ~= "" and IconData then
+	local IconData = (Icon and Icon ~= "") and Creator.Icon(Icon) or nil
+	if IconData then
 		IconLabelFrame = New("ImageLabel", {
 			Image = IconData[1],
 			ImageRectSize = (IconData[2] and IconData[2].ImageRectSize) or Vector2.new(0, 0),
@@ -30,44 +29,45 @@ function Label.New(Text, Icon, Parent, IsPlaceholder, Radius, RemoveGlass)
 		ThemeTag = {
 			TextColor3 = IsPlaceholder and "Placeholder" or "Text",
 		},
-		Text = Text,
+		Text = Text or "",
 	})
 
 	local LabelFrame = New("TextButton", {
-		Size = UDim2.new(1, 0, 0, 42),
+		Size = UDim2.new(1, 0, 0, 44),
 		Parent = Parent,
 		BackgroundTransparency = 1,
 		Text = "",
+		AutoButtonColor = false,
 	}, {
 		New("Frame", {
 			Size = UDim2.new(1, 0, 1, 0),
 			BackgroundTransparency = 1,
+			Name = "Frame",
 		}, {
-			Creator.NewRoundFrame(Radius, "Squircle", {
+			Creator.NewRoundFrame(CornerRadius, "Squircle", {
 				ThemeTag = {
-					ImageColor3 = "Placeholder",
+					ImageColor3 = "Button",
 				},
 				Size = UDim2.new(1, 0, 1, 0),
-				ImageTransparency = 0.85,
+				ImageTransparency = 0.25,
 			}),
-			not RemoveGlass and Creator.NewRoundFrame(Radius, "SquircleGlass", {
+			not RemoveGlass and Creator.NewRoundFrame(CornerRadius, "SquircleOutline", {
 				ThemeTag = {
 					ImageColor3 = "Outline",
 				},
-				Size = UDim2.new(1, 1, 1, 1),
-				ImageTransparency = 0.9,
+				Size = UDim2.new(1, 0, 1, 0),
+				ImageTransparency = 0.25,
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				Position = UDim2.new(0.5, 0, 0.5, 0),
+				Name = "Outline",
 			}) or nil,
-			Creator.NewRoundFrame(Radius, "Squircle", {
+			Creator.NewRoundFrame(CornerRadius, "Squircle", {
 				Size = UDim2.new(1, 0, 1, 0),
 				Name = "Frame",
 				ThemeTag = {
 					ImageColor3 = "LabelBackground",
 					ImageTransparency = "LabelBackgroundTransparency",
 				},
-				-- ImageColor3 = Color3.new(1,1,1),
-				-- ImageTransparency = .95
 			}, {
 				New("UIPadding", {
 					PaddingLeft = UDim.new(0, 12),

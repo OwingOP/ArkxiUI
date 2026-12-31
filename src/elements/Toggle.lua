@@ -86,8 +86,8 @@ function Element:New(Config)
 		error("Unknown Toggle Type: " .. tostring(Toggle.Type))
 	end
 
-	ToggleFrame.AnchorPoint = Vector2.new(1, Config.Window.NewElements and 0 or 0.5)
-	ToggleFrame.Position = UDim2.new(1, 0, Config.Window.NewElements and 0 or 0.5, 0)
+	ToggleFrame.AnchorPoint = Vector2.new(1, 0.5)
+	ToggleFrame.Position = UDim2.new(1, 0, 0.5, 0)
 
 	function Toggle:Set(v, isCallback, isAnim)
 		if CanCallback then
@@ -105,7 +105,8 @@ function Element:New(Config)
 		if Toggle.Type == "Toggle" then
 			Creator.AddSignal(ToggleFrame.ToggleFrame.Hitbox.InputBegan, function(Input)
 				if
-					not Config.Window.IsToggleDragging
+					CanCallback
+					and not Config.Window.IsToggleDragging
 					and (
 						Input.UserInputType == Enum.UserInputType.MouseButton1
 						or Input.UserInputType == Enum.UserInputType.Touch
@@ -120,19 +121,18 @@ function Element:New(Config)
 				end
 			end)
 		end
-		-- Creator.AddSignal(Toggle.ToggleFrame.UIElements.Main.InputEnded, function(input)
-		--     if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-		--         ToggleFunc:Animate(input, true, Toggle)
-		--     end
-		-- end)
 	else
 		if Toggle.Type == "Toggle" then
 			Creator.AddSignal(ToggleFrame.ToggleFrame.Hitbox.MouseButton1Click, function()
-				Toggle:Set(not Toggle.Value, nil, Config.Window.NewElements)
+				if CanCallback then
+					Toggle:Set(not Toggle.Value, nil, Config.Window.NewElements)
+				end
 			end)
 		elseif Toggle.Type == "Checkbox" then
 			Creator.AddSignal(ToggleFrame.MouseButton1Click, function()
-				Toggle:Set(not Toggle.Value, nil, Config.Window.NewElements)
+				if CanCallback then
+					Toggle:Set(not Toggle.Value, nil, Config.Window.NewElements)
+				end
 			end)
 		end
 	end

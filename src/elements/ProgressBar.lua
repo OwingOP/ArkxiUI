@@ -219,8 +219,8 @@ function Element:New(Config)
 		return NumericValue
 	end
 
-	function ProgressBar:Set(Value)
-		return Update(Value, false)
+	function ProgressBar:Set(Value, Instant)
+		return Update(Value, Instant == true)
 	end
 
 	function ProgressBar:Get()

@@ -26,14 +26,10 @@ function Element:New(Config)
 		Title = Button.Title,
 		Desc = Button.Desc,
 		Parent = Config.Parent,
-		-- Image = Config.Image,
-		-- ImageSize = Config.ImageSize,
-		-- Thumbnail = Config.Thumbnail,
-		-- ThumbnailSize = Config.ThumbnailSize,
 		Window = Config.Window,
 		Color = Button.Color,
 		Justify = Button.Justify,
-		TextOffset = 20,
+		TextOffset = 28,
 		Hover = true,
 		Scalable = true,
 		Tab = Config.Tab,
@@ -44,19 +40,13 @@ function Element:New(Config)
 		Tags = Config.Tags,
 	})
 
-	-- Button.UIElements.ButtonIcon = New("ImageLabel",{
-	--     Image = Creator.Icon("mouse-pointer-click")[1],
-	--     ImageRectOffset = Creator.Icon("mouse-pointer-click")[2].ImageRectPosition,
-	--     ImageRectSize = Creator.Icon("mouse-pointer-click")[2].ImageRectSize,
-	--     BackgroundTransparency = 1,
-	--     Parent = Button.ButtonFrame.UIElements.Main,
-	--     Size = UDim2.new(0,20,0,20),
-	--     AnchorPoint = Vector2.new(1,0.5),
-	--     Position = UDim2.new(1,0,0.5,0),
-	--     ThemeTag = {
-	--         ImageColor3 = "Text"
-	--     }
-	-- })
+	if Button.ButtonFrame.UIElements and Button.ButtonFrame.UIElements.Main then
+		New("UISizeConstraint", {
+			MinSize = Vector2.new(0, 44),
+			Parent = Button.ButtonFrame.UIElements.Main,
+		})
+	end
+
 	Button.UIElements.ButtonIcon = Creator.Image(
 		Button.Icon,
 		Button.Icon,
@@ -67,18 +57,38 @@ function Element:New(Config)
 		Button.IconThemed
 	)
 
-	if Button.IconColor then
-		Button.UIElements.ButtonIcon.ImageLabel.ImageColor3 = Button.IconColor
+	if Button.UIElements.ButtonIcon then
+		if Button.IconColor and Button.UIElements.ButtonIcon:FindFirstChild("ImageLabel") then
+			Button.UIElements.ButtonIcon.ImageLabel.ImageColor3 = Button.IconColor
+		end
+
+		Button.UIElements.ButtonIcon.Size = UDim2.new(0, 20, 0, 20)
+		local isBetween = Button.Justify == "Between"
+		local isLeft = Button.IconAlign == "Left"
+
+		if isBetween then
+			Button.UIElements.ButtonIcon.Parent = Button.ButtonFrame.UIElements.Main
+			if isLeft then
+				Button.UIElements.ButtonIcon.AnchorPoint = Vector2.new(0, 0.5)
+				Button.UIElements.ButtonIcon.Position = UDim2.new(0, 0, 0.5, 0)
+				local container = Button.ButtonFrame.UIElements.Container
+				if container then
+					container.Position = UDim2.new(container.Position.X.Scale, container.Position.X.Offset + 28, container.Position.Y.Scale, container.Position.Y.Offset)
+				end
+			else
+				Button.UIElements.ButtonIcon.AnchorPoint = Vector2.new(1, 0.5)
+				Button.UIElements.ButtonIcon.Position = UDim2.new(1, 0, 0.5, 0)
+			end
+		else
+			Button.UIElements.ButtonIcon.Parent = Button.ButtonFrame.UIElements.Container.TitleFrame
+			Button.UIElements.ButtonIcon.LayoutOrder = isLeft and -99999 or 99999
+			Button.UIElements.ButtonIcon.AnchorPoint = Vector2.new(0.5, 0.5)
+		end
+
+		if Button.UIElements.ButtonIcon:FindFirstChild("ImageLabel") then
+			Button.ButtonFrame:Colorize(Button.UIElements.ButtonIcon.ImageLabel, "ImageColor3")
+		end
 	end
-
-	Button.UIElements.ButtonIcon.Size = UDim2.new(0, 20, 0, 20)
-	Button.UIElements.ButtonIcon.Parent = Button.Justify == "Between" and Button.ButtonFrame.UIElements.Main
-		or Button.ButtonFrame.UIElements.Container.TitleFrame
-	Button.UIElements.ButtonIcon.LayoutOrder = Button.IconAlign == "Left" and -99999 or 99999
-	Button.UIElements.ButtonIcon.AnchorPoint = Vector2.new(1, 0.5)
-	Button.UIElements.ButtonIcon.Position = UDim2.new(1, 0, 0.5, 0)
-
-	Button.ButtonFrame:Colorize(Button.UIElements.ButtonIcon.ImageLabel, "ImageColor3")
 
 	function Button:Lock()
 		Button.Locked = true
@@ -102,6 +112,7 @@ function Element:New(Config)
 			end)
 		end
 	end)
+
 	return Button.__type, Button
 end
 

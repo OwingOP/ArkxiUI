@@ -2,12 +2,13 @@ local Creator = require("../modules/Creator")
 local New = Creator.New
 local Tween = Creator.Tween
 
+local CreateButton = require("./ui/Button").New
+
 local NotificationModule = {
 	Size = UDim2.new(0, 300, 1, -100 - 56),
 	SizeLower = UDim2.new(0, 300, 1, -56),
-	UICorner = 18,
+	UICorner = 16,
 	UIPadding = 14,
-	--ButtonPadding = 9,
 	Holder = nil,
 	NotificationIndex = 0,
 	Notifications = {},
@@ -24,15 +25,11 @@ function NotificationModule.Init(Parent)
 	end
 
 	NotModule.Frame = New("Frame", {
-		Position = UDim2.new(1, -116 / 4, 0, 56),
+		Position = UDim2.new(1, -18, 0, 56),
 		AnchorPoint = Vector2.new(1, 0),
 		Size = NotificationModule.Size,
 		Parent = Parent,
 		BackgroundTransparency = 1,
-		--[[ScrollingDirection = "Y",
-        ScrollBarThickness = 0,
-        CanvasSize = UDim2.new(0,0,0,0),
-        AutomaticCanvasSize = "Y",--]]
 	}, {
 		New("UIListLayout", {
 			HorizontalAlignment = "Center",
@@ -41,9 +38,23 @@ function NotificationModule.Init(Parent)
 			Padding = UDim.new(0, 8),
 		}),
 		New("UIPadding", {
-			PaddingBottom = UDim.new(0, 116 / 4),
+			PaddingBottom = UDim.new(0, 20),
 		}),
 	})
+
+	local function clampWidth()
+		local cam = workspace.CurrentCamera
+		local vpW = (cam and cam.ViewportSize and cam.ViewportSize.X) or 1280
+		local w = math.clamp(vpW - 36, 220, 320)
+		local hOffset = NotModule.Lower and -56 or -156
+		NotModule.Frame.Size = UDim2.new(0, w, 1, hOffset)
+	end
+
+	clampWidth()
+	if Parent and Parent:IsA("GuiBase2d") then
+		Creator.AddSignal(Parent:GetPropertyChangedSignal("AbsoluteSize"), clampWidth)
+	end
+
 	return NotModule
 end
 
@@ -54,105 +65,91 @@ function NotificationModule.New(Config)
 		Icon = Config.Icon or nil,
 		IconThemed = Config.IconThemed,
 		Background = Config.Background,
-		BackgroundImageTransparency = Config.BackgroundImageTransparency,
+		BackgroundImageTransparency = Config.BackgroundImageTransparency or 0,
 		Duration = Config.Duration or 5,
 		Buttons = Config.Buttons or {},
 		CanClose = Config.CanClose ~= false,
 		UIElements = {},
 		Closed = false,
 	}
-	--[[if Notification.CanClose == nil then
-        Notification.CanClose = true
-    end--]]
-	NotificationModule.NotificationIndex = NotificationModule.NotificationIndex + 1
-	NotificationModule.Notifications[NotificationModule.NotificationIndex] = Notification
 
-	-- local UIStroke = New("UIStroke", {
-	--     ThemeTag = {
-	--         Color = "Text"
-	--     },
-	--     Transparency = 1, -- - .9
-	--     Thickness = .6,
-	-- })
+	NotificationModule.NotificationIndex = NotificationModule.NotificationIndex + 1
+	local myIndex = NotificationModule.NotificationIndex
+	NotificationModule.Notifications[myIndex] = Notification
 
 	local Icon
-
 	if Notification.Icon then
-		-- if Creator.Icon(Notification.Icon) and Creator.Icon(Notification.Icon)[2] then
-		--     Icon = New("ImageLabel", {
-		--         Size = UDim2.new(0,26,0,26),
-		--         Position = UDim2.new(0,NotificationModule.UIPadding,0,NotificationModule.UIPadding),
-		--         BackgroundTransparency = 1,
-		--         Image = Creator.Icon(Notification.Icon)[1],
-		--         ImageRectSize = Creator.Icon(Notification.Icon)[2].ImageRectSize,
-		--         ImageRectOffset = Creator.Icon(Notification.Icon)[2].ImageRectPosition,
-		--         ThemeTag = {
-		--             ImageColor3 = "Text"
-		--         }
-		--     })
-		-- elseif string.find(Notification.Icon, "rbxassetid") then
-		--     Icon = New("ImageLabel", {
-		--         Size = UDim2.new(0,26,0,26),
-		--         BackgroundTransparency = 1,
-		--         Position = UDim2.new(0,NotificationModule.UIPadding,0,NotificationModule.UIPadding),
-		--         Image = Notification.Icon
-		--     })
-		-- end
-
 		Icon = Creator.Image(
 			Notification.Icon,
 			Notification.Title .. ":" .. Notification.Icon,
 			0,
 			(type(Config.Window) == "table" and Config.Window.Folder) or "Temp",
 			"Notification",
-			Notification.IconThemed
+			Notification.IconThemed ~= false,
+			Notification.IconThemed ~= false,
+			"Icon"
 		)
-		Icon.Size = UDim2.new(0, 26, 0, 26)
-		Icon.Position = UDim2.new(0, NotificationModule.UIPadding, 0, NotificationModule.UIPadding)
-		-- Icon.LayoutOrder = -1
+		Icon.Size = UDim2.new(0, 22, 0, 22)
+		Icon.Position = UDim2.new(0, NotificationModule.UIPadding, 0, NotificationModule.UIPadding + 1)
 	end
 
 	local CloseButton
 	if Notification.CanClose then
 		local CloseIconData = Creator.Icon("x")
 		CloseButton = New("ImageButton", {
-			Image = CloseIconData and CloseIconData[1],
+			Image = CloseIconData and CloseIconData[1] or "",
 			ImageRectSize = CloseIconData and CloseIconData[2] and CloseIconData[2].ImageRectSize,
 			ImageRectOffset = CloseIconData and CloseIconData[2] and CloseIconData[2].ImageRectPosition,
 			BackgroundTransparency = 1,
 			Size = UDim2.new(0, 16, 0, 16),
-			Position = UDim2.new(1, -NotificationModule.UIPadding, 0, NotificationModule.UIPadding),
+			Position = UDim2.new(1, -NotificationModule.UIPadding, 0, NotificationModule.UIPadding + 2),
 			AnchorPoint = Vector2.new(1, 0),
 			ThemeTag = {
-				ImageColor3 = "Text",
+				ImageColor3 = "Icon",
 			},
-			ImageTransparency = 0.4,
+			ImageTransparency = 0.35,
+			ZIndex = 6,
 		}, {
 			New("TextButton", {
-				Size = UDim2.new(1, 8, 1, 8),
+				Size = UDim2.new(0, 44, 0, 44),
 				BackgroundTransparency = 1,
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				Position = UDim2.new(0.5, 0, 0.5, 0),
 				Text = "",
+				ZIndex = 7,
 			}),
 		})
 	end
 
-	local Duration = Creator.NewRoundFrame(NotificationModule.UICorner, "Squircle", {
-		Size = UDim2.new(0, 0, 1, 0),
+	local DurationBar = New("Frame", {
+		Size = UDim2.new(1, 0, 1, 0),
+		BorderSizePixel = 0,
 		ThemeTag = {
-			ImageTransparency = "NotificationDurationTransparency",
-			ImageColor3 = "NotificationDuration",
+			BackgroundTransparency = "NotificationDurationTransparency",
+			BackgroundColor3 = "NotificationDuration",
 		},
-		--Visible = false,
+	})
+
+	local DurationTrack = New("Frame", {
+		Size = UDim2.new(1, -NotificationModule.UIPadding * 2, 0, 2),
+		Position = UDim2.new(0.5, 0, 1, -1),
+		AnchorPoint = Vector2.new(0.5, 1),
+		BackgroundTransparency = 1,
+		ClipsDescendants = true,
+		Name = "DurationFrame",
+		ZIndex = 5,
+	}, {
+		New("UICorner", { CornerRadius = UDim.new(1, 0) }),
+		DurationBar,
 	})
 
 	local TextContainer = New("Frame", {
-		Size = UDim2.new(1, Notification.Icon and -28 - NotificationModule.UIPadding or 0, 1, 0),
+		Size = UDim2.new(1, Notification.Icon and (-22 - NotificationModule.UIPadding) or 0, 0, 0),
 		Position = UDim2.new(1, 0, 0, 0),
 		AnchorPoint = Vector2.new(1, 0),
 		BackgroundTransparency = 1,
 		AutomaticSize = "Y",
+		ZIndex = 4,
 	}, {
 		New("UIPadding", {
 			PaddingTop = UDim.new(0, NotificationModule.UIPadding),
@@ -162,12 +159,12 @@ function NotificationModule.New(Config)
 		}),
 		New("TextLabel", {
 			AutomaticSize = "Y",
-			Size = UDim2.new(1, -30 - NotificationModule.UIPadding, 0, 0),
+			Size = UDim2.new(1, -28, 0, 0),
 			TextWrapped = true,
 			TextXAlignment = "Left",
 			RichText = true,
 			BackgroundTransparency = 1,
-			TextSize = 18,
+			TextSize = 15,
 			ThemeTag = {
 				TextColor3 = "NotificationTitle",
 				TextTransparency = "NotificationTitleTransparency",
@@ -176,7 +173,7 @@ function NotificationModule.New(Config)
 			FontFace = Font.new(Creator.Font, Enum.FontWeight.SemiBold),
 		}),
 		New("UIListLayout", {
-			Padding = UDim.new(0, NotificationModule.UIPadding / 3),
+			Padding = UDim.new(0, 5),
 		}),
 	})
 
@@ -188,28 +185,72 @@ function NotificationModule.New(Config)
 			TextXAlignment = "Left",
 			RichText = true,
 			BackgroundTransparency = 1,
-			--TextTransparency = .4,
-			TextSize = 15,
+			TextSize = 13.5,
 			ThemeTag = {
 				TextColor3 = "NotificationContent",
 				TextTransparency = "NotificationContentTransparency",
 			},
 			Text = Notification.Content,
-			FontFace = Font.new(Creator.Font, Enum.FontWeight.Medium),
+			FontFace = Font.new(Creator.Font, Enum.FontWeight.Regular),
 			Parent = TextContainer,
+		})
+	end
+
+	if #Notification.Buttons > 0 then
+		local ButtonsRow = New("Frame", {
+			Size = UDim2.new(1, 0, 0, 44),
+			BackgroundTransparency = 1,
+			LayoutOrder = 10,
+			Parent = TextContainer,
+		}, {
+			New("UIListLayout", {
+				FillDirection = "Horizontal",
+				Padding = UDim.new(0, 8),
+				VerticalAlignment = "Center",
+				HorizontalAlignment = "Left",
+			}),
+		})
+
+		for _, b in ipairs(Notification.Buttons) do
+			local cb = b.Callback
+			local btn = CreateButton(b.Title or "OK", b.Icon, function()
+				if cb then
+					Creator.SafeCallback(cb)
+				end
+				Notification:Close()
+			end, b.Variant or "Secondary", ButtonsRow, nil, false, 8)
+			if btn then
+				btn.Size = UDim2.new(0, 0, 0, 44)
+				btn.AutomaticSize = "X"
+			end
+		end
+	end
+
+	local BgImage = nil
+	if Notification.Background and Notification.Background ~= "" then
+		BgImage = New("ImageLabel", {
+			Name = "Background",
+			Image = Notification.Background,
+			BackgroundTransparency = 1,
+			Size = UDim2.new(1, 0, 1, 0),
+			ScaleType = "Crop",
+			ImageTransparency = Notification.BackgroundImageTransparency,
+		}, {
+			New("UICorner", {
+				CornerRadius = UDim.new(0, NotificationModule.UICorner),
+			}),
 		})
 	end
 
 	local Main = Creator.NewRoundFrame(NotificationModule.UICorner, "Squircle", {
 		Size = UDim2.new(1, 0, 0, 0),
-		Position = UDim2.new(2, 0, 1, 0),
+		Position = UDim2.new(1.3, 0, 1, 0),
 		AnchorPoint = Vector2.new(0, 1),
 		AutomaticSize = "Y",
-		ImageTransparency = 0.05,
+		ImageTransparency = 0.06,
 		ThemeTag = {
 			ImageColor3 = "Notification",
 		},
-		--ZIndex = 20
 	}, {
 		Creator.NewRoundFrame(NotificationModule.UICorner, "Squircle", {
 			Size = UDim2.new(1, 0, 1, 0),
@@ -218,43 +259,16 @@ function NotificationModule.New(Config)
 				ImageTransparency = "Notification2Transparency",
 			},
 		}),
-		New("Frame", {
+		Creator.NewRoundFrame(NotificationModule.UICorner, "SquircleOutline", {
 			Size = UDim2.new(1, 0, 1, 0),
-			BackgroundTransparency = 1,
-			Name = "DurationFrame",
-		}, {
-			--[[Creator.NewRoundFrame(NotificationModule.UICorner, "SquircleOutline", {
-				Size = UDim2.new(1, 0, 1, 0),
-				ImageTransparency = 0.8,
-				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = UDim2.new(0.5, 0, 0.5, 0),
-			}),]]
-			New("Frame", {
-				Size = UDim2.new(1, 0, 1, 0), -- 0,0,1,0
-				BackgroundTransparency = 1,
-				ClipsDescendants = true,
-			}, {
-				Duration,
-			}),
-
-			-- New("UICorner", {
-			--     CornerRadius = UDim.new(0,NotificationModule.UICorner),
-			-- })
+			ImageTransparency = 0.82,
+			ThemeTag = {
+				ImageColor3 = "Outline",
+			},
+			ZIndex = 5,
 		}),
-		New("ImageLabel", {
-			Name = "Background",
-			Image = Notification.Background,
-			BackgroundTransparency = 1,
-			Size = UDim2.new(1, 0, 1, 0),
-			ScaleType = "Crop",
-			ImageTransparency = Notification.BackgroundImageTransparency,
-			--ZIndex = 19,
-		}, {
-			New("UICorner", {
-				CornerRadius = UDim.new(0, NotificationModule.UICorner),
-			}),
-		}),
-
+		DurationTrack,
+		BgImage,
 		TextContainer,
 		Icon,
 		CloseButton,
@@ -269,42 +283,64 @@ function NotificationModule.New(Config)
 	})
 
 	function Notification:Close()
-		if not Notification.Closed then
-			Notification.Closed = true
-			Tween(
-				MainContainer,
-				0.45,
-				{ Size = UDim2.new(1, 0, 0, -8) },
-				Enum.EasingStyle.Quint,
-				Enum.EasingDirection.Out
-			):Play()
-			Tween(Main, 0.55, { Position = UDim2.new(2, 0, 1, 0) }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-			task.wait(0.45)
-			MainContainer:Destroy()
+		if Notification.Closed then
+			return
 		end
+		Notification.Closed = true
+		NotificationModule.Notifications[myIndex] = nil
+
+		Tween(
+			MainContainer,
+			0.35,
+			{ Size = UDim2.new(1, 0, 0, -8) },
+			Enum.EasingStyle.Quint,
+			Enum.EasingDirection.Out
+		):Play()
+		Tween(
+			Main,
+			0.4,
+			{ Position = UDim2.new(1.3, 0, 1, 0) },
+			Enum.EasingStyle.Quint,
+			Enum.EasingDirection.Out
+		):Play()
+
+		task.delay(0.42, function()
+			if MainContainer then
+				MainContainer:Destroy()
+			end
+		end)
 	end
 
 	task.spawn(function()
 		task.wait()
+		if Notification.Closed then
+			return
+		end
+		local liveScale = (typeof(Creator.UIScale) == "number" and Creator.UIScale > 0) and Creator.UIScale or 1
+		local targetH = Main.AbsoluteSize.Y
+		if MainContainer.Parent and MainContainer.Parent:IsA("GuiObject") and MainContainer.Parent:FindFirstChildOfClass("UIScale") then
+			targetH = targetH / liveScale
+		end
 		Tween(
 			MainContainer,
-			0.45,
-			{ Size = UDim2.new(1, 0, 0, Main.AbsoluteSize.Y) },
+			0.35,
+			{ Size = UDim2.new(1, 0, 0, targetH) },
 			Enum.EasingStyle.Quint,
 			Enum.EasingDirection.Out
 		):Play()
-		Tween(Main, 0.45, { Position = UDim2.new(0, 0, 1, 0) }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-		if Notification.Duration then
-			Duration.Size = UDim2.new(0, Main.DurationFrame.AbsoluteSize.X, 1, 0)
+		Tween(Main, 0.35, { Position = UDim2.new(0, 0, 1, 0) }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+
+		if Notification.Duration and Notification.Duration > 0 then
 			Tween(
-				Main.DurationFrame.Frame,
+				DurationBar,
 				Notification.Duration,
 				{ Size = UDim2.new(0, 0, 1, 0) },
 				Enum.EasingStyle.Linear,
 				Enum.EasingDirection.InOut
 			):Play()
-			task.wait(Notification.Duration)
-			Notification:Close()
+			task.delay(Notification.Duration, function()
+				Notification:Close()
+			end)
 		end
 	end)
 
@@ -314,7 +350,6 @@ function NotificationModule.New(Config)
 		end)
 	end
 
-	--Tween():Play()
 	return Notification
 end
 

@@ -1,24 +1,50 @@
--- ArkxiUI Apple Dynamic Island Open Pill
+-- ArkxiUI Adaptive Floating OpenPill (Monochrome AMOLED)
+local cloneref = (cloneref or clonereference or function(instance)
+	return instance
+end)
+
+local GuiService = cloneref(game:GetService("GuiService"))
+
 local OpenButton = {}
 
 local Creator = require("../../modules/Creator")
 local New = Creator.New
 local Tween = Creator.Tween
 
+local function GetSafeTopY()
+	local ok, inset = pcall(function()
+		return GuiService:GetGuiInset()
+	end)
+	local topInset = (ok and typeof(inset) == "Vector2" and inset.Y) or 0
+	return math.max(topInset + 28, 36)
+end
+
 function OpenButton.New(Window)
 	local OpenButtonMain = {
 		Button = nil,
+		Compact = false,
+		OnlyIcon = false,
+		Destroyed = false,
 	}
+
+	local Conns = {}
+	local function track(sig, fn)
+		local c = Creator.AddSignal(sig, fn)
+		table.insert(Conns, c)
+		return c
+	end
 
 	local Icon
 	local Title = New("TextLabel", {
-		Text = Window.Title or "arkxi",
+		Text = Window.Title or "ArkxiUI",
 		TextSize = 14,
-		TextColor3 = Color3.fromHex("#f8f8fa"),
 		FontFace = Font.new(Creator.Font, Enum.FontWeight.SemiBold),
 		BackgroundTransparency = 1,
 		AutomaticSize = "XY",
 		LayoutOrder = 2,
+		ThemeTag = {
+			TextColor3 = "WindowTopbarTitle",
+		},
 	})
 
 	local dotChildren = {}
@@ -27,14 +53,16 @@ function OpenButton.New(Window)
 			table.insert(dotChildren, New("Frame", {
 				Size = UDim2.fromOffset(3, 3),
 				Position = UDim2.new(0.5, col == 0 and -4 or 1, 0.5, (row - 1) * 5 - 1),
-				BackgroundColor3 = Color3.fromHex("#9ba6bc"),
-				BackgroundTransparency = 0.25,
+				BackgroundTransparency = 0.55,
 				BorderSizePixel = 0,
+				ThemeTag = {
+					BackgroundColor3 = "Icon",
+				},
 			}, { New("UICorner", { CornerRadius = UDim.new(1, 0) }) }))
 		end
 	end
 	local Drag = New("Frame", {
-		Size = UDim2.new(0, 24, 0, 32),
+		Size = UDim2.new(0, 24, 0, 44),
 		BackgroundTransparency = 1,
 		Name = "Drag",
 		LayoutOrder = 0,
@@ -42,14 +70,16 @@ function OpenButton.New(Window)
 
 	local Divider = New("Frame", {
 		Size = UDim2.new(0, 1, 0, 16),
-		BackgroundColor3 = Color3.new(1, 1, 1),
-		BackgroundTransparency = 0.88,
+		BackgroundTransparency = 0.84,
 		LayoutOrder = 1,
+		ThemeTag = {
+			BackgroundColor3 = "Outline",
+		},
 	})
 
 	local Container = New("Frame", {
-		Size = UDim2.new(0, 0, 0, 0),
-		Position = UDim2.new(0.5, 0, 0, 26),
+		Size = UDim2.new(0, 44, 0, 44),
+		Position = UDim2.new(0.5, 0, 0, GetSafeTopY()),
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Parent = Window.Parent,
 		BackgroundTransparency = 1,
@@ -59,26 +89,60 @@ function OpenButton.New(Window)
 
 	local UIScale = New("UIScale", { Scale = 1 })
 
+	local PillButton = New("TextButton", {
+		AutomaticSize = "X",
+		Active = true,
+		AutoButtonColor = false,
+		Text = "",
+		BackgroundTransparency = 1,
+		Size = UDim2.new(0, 44, 0, 44),
+		LayoutOrder = 2,
+		ThemeTag = {
+			BackgroundColor3 = "Text",
+		},
+	}, {
+		New("UICorner", { CornerRadius = UDim.new(1, 0) }),
+		New("UIListLayout", {
+			Padding = UDim.new(0, 8),
+			FillDirection = "Horizontal",
+			VerticalAlignment = "Center",
+			HorizontalAlignment = "Center",
+		}),
+		Title,
+		New("UIPadding", {
+			PaddingLeft = UDim.new(0, 10),
+			PaddingRight = UDim.new(0, 14),
+		}),
+	})
+
 	local Button = New("Frame", {
-		Size = UDim2.new(0, 0, 0, 38),
+		Size = UDim2.new(0, 0, 0, 44),
 		AutomaticSize = "X",
 		Parent = Container,
 		Active = false,
-		BackgroundTransparency = 0.14,
+		BackgroundTransparency = 0.12,
 		ZIndex = 99,
-		BackgroundColor3 = Color3.fromHex("#0c0c10"),
+		ThemeTag = {
+			BackgroundColor3 = "WindowBackground",
+		},
 	}, {
 		UIScale,
 		New("UICorner", { CornerRadius = UDim.new(1, 0) }),
 		New("UIStroke", {
 			Thickness = 1,
 			ApplyStrokeMode = "Border",
-			Color = Color3.new(1, 1, 1),
-			Transparency = 0.80,
+			Transparency = 0.72,
+			ThemeTag = {
+				Color = "Outline",
+			},
 		}, {
 			New("UIGradient", {
-				Rotation = 90,
-				Color = ColorSequence.new(Color3.fromHex("#5aa9ff"), Color3.fromHex("#2c3546")),
+				Rotation = 135,
+				Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.15),
+					NumberSequenceKeypoint.new(0.5, 0.65),
+					NumberSequenceKeypoint.new(1, 0.25),
+				}),
 			}),
 		}),
 		Drag,
@@ -88,45 +152,45 @@ function OpenButton.New(Window)
 			FillDirection = "Horizontal",
 			VerticalAlignment = "Center",
 		}),
-		New("TextButton", {
-			AutomaticSize = "XY",
-			Active = true,
-			BackgroundTransparency = 1,
-			Size = UDim2.new(0, 0, 0, 32),
-			BackgroundColor3 = Color3.new(1, 1, 1),
-			LayoutOrder = 2,
-		}, {
-			New("UICorner", { CornerRadius = UDim.new(1, 0) }),
-			New("UIListLayout", {
-				Padding = UDim.new(0, 7),
-				FillDirection = "Horizontal",
-				VerticalAlignment = "Center",
-			}),
-			Title,
-			New("UIPadding", {
-				PaddingLeft = UDim.new(0, 8),
-				PaddingRight = UDim.new(0, 12),
-			}),
-		}),
+		PillButton,
 		New("UIPadding", {
-			PaddingLeft = UDim.new(0, 6),
-			PaddingRight = UDim.new(0, 4),
+			PaddingLeft = UDim.new(0, 8),
+			PaddingRight = UDim.new(0, 6),
 		}),
 	})
 
 	OpenButtonMain.Button = Button
+	OpenButtonMain.Container = Container
+
+	local function applyCompactVisuals()
+		local hideTitle = OpenButtonMain.OnlyIcon or OpenButtonMain.Compact
+		Title.Visible = not hideTitle
+		local pad = PillButton:FindFirstChildOfClass("UIPadding")
+		if pad then
+			pad.PaddingLeft = UDim.new(0, hideTitle and 10 or 10)
+			pad.PaddingRight = UDim.new(0, hideTitle and 10 or 14)
+		end
+	end
+
+	function OpenButtonMain:SetCompact(compact)
+		OpenButtonMain.Compact = (compact == true)
+		Tween(UIScale, 0.16, { Scale = OpenButtonMain.Compact and 0.94 or 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		applyCompactVisuals()
+	end
 
 	function OpenButtonMain:SetIcon(newIcon)
-		if Icon then Icon:Destroy() Icon = nil end
+		if Icon then
+			Icon:Destroy()
+			Icon = nil
+		end
 		if newIcon then
-			Icon = Creator.Image(newIcon, Window.Title, 0, Window.Folder, "OpenButton", false, false)
-			Icon.Size = UDim2.new(0, 18, 0, 18)
+			Icon = Creator.Image(newIcon, Window.Title or "ArkxiUI", 0, Window.Folder, "OpenButton", true, false, "WindowTopbarIcon")
+			Icon.Size = UDim2.new(0, 20, 0, 20)
 			Icon.LayoutOrder = 0
 			if Icon:FindFirstChild("ImageLabel") then
-				Icon.ImageLabel.ImageColor3 = Color3.fromRGB(255, 255, 255)
 				Icon.ImageLabel.ScaleType = Enum.ScaleType.Fit
 			end
-			Icon.Parent = OpenButtonMain.Button.TextButton
+			Icon.Parent = PillButton
 		end
 	end
 
@@ -134,57 +198,134 @@ function OpenButton.New(Window)
 		OpenButtonMain:SetIcon(Window.Icon)
 	end
 
-	Creator.AddSignal(Button:GetPropertyChangedSignal("AbsoluteSize"), function()
-		Container.Size = UDim2.new(0, Button.AbsoluteSize.X, 0, Button.AbsoluteSize.Y)
-	end)
-	Creator.AddSignal(Button.TextButton.MouseEnter, function()
-		Tween(Button.TextButton, 0.12, { BackgroundTransparency = 0.92 }):Play()
-	end)
-	Creator.AddSignal(Button.TextButton.MouseLeave, function()
-		Tween(Button.TextButton, 0.12, { BackgroundTransparency = 1 }):Play()
+	local function clampToViewport()
+		local parent = Container.Parent
+		if not parent or not parent:IsA("GuiBase2d") then
+			return
+		end
+		local vp = parent.AbsoluteSize
+		if vp.X <= 0 or vp.Y <= 0 then
+			return
+		end
+		local halfW = math.max(Container.AbsoluteSize.X, 44) * 0.5
+		local halfH = math.max(Container.AbsoluteSize.Y, 44) * 0.5
+		local topMin = GetSafeTopY() - 28 + halfH
+		local absX = Container.Position.X.Scale * vp.X + Container.Position.X.Offset
+		local absY = Container.Position.Y.Scale * vp.Y + Container.Position.Y.Offset
+		local clampedX = math.clamp(absX, halfW + 8, math.max(halfW + 8, vp.X - halfW - 8))
+		local clampedY = math.clamp(absY, topMin + 8, math.max(topMin + 8, vp.Y - halfH - 8))
+		if clampedX ~= absX or clampedY ~= absY then
+			Container.Position = UDim2.new(0, clampedX, 0, clampedY)
+		end
+	end
+
+	track(Button:GetPropertyChangedSignal("AbsoluteSize"), function()
+		Container.Size = UDim2.new(0, math.max(Button.AbsoluteSize.X, 44), 0, math.max(Button.AbsoluteSize.Y, 44))
 	end)
 
-	local DragModule = Creator.Drag(Container)
+	track(PillButton.MouseEnter, function()
+		Tween(PillButton, 0.12, { BackgroundTransparency = 0.92 }):Play()
+		if OpenButtonMain.Compact and not OpenButtonMain.OnlyIcon then
+			Title.Visible = true
+		end
+	end)
+	track(PillButton.MouseLeave, function()
+		Tween(PillButton, 0.12, { BackgroundTransparency = 1 }):Play()
+		if OpenButtonMain.Compact then
+			Title.Visible = false
+		end
+	end)
+
+	local DragModule = Creator.Drag(Container, { Drag, Container })
 
 	function OpenButtonMain:Visible(v)
-		Container.Visible = v
+		if OpenButtonMain.Destroyed then
+			return
+		end
+		Container.Visible = (v == true)
+		if v then
+			clampToViewport()
+		end
 	end
+
 	function OpenButtonMain:SetScale(scale)
-		UIScale.Scale = scale
+		if typeof(scale) == "number" then
+			UIScale.Scale = math.clamp(scale, 0.5, 2)
+		end
 	end
+
 	function OpenButtonMain:Edit(cfg)
 		cfg = cfg or {}
-		if cfg.Enabled == false then Window.IsOpenButtonEnabled = false end
-		if cfg.OnlyMobile ~= false then
-			Window.IsPC = Window.IsPC
-		else
-			Window.IsPC = false
+		if cfg.Enabled ~= nil then
+			Window.IsOpenButtonEnabled = (cfg.Enabled ~= false)
 		end
-		if cfg.Draggable == false and Drag and Divider then
-			Drag.Visible = false
-			Divider.Visible = false
-			if DragModule then DragModule:Set(false) end
+		if cfg.OnlyMobile ~= nil then
+			OpenButtonMain.OnlyMobile = (cfg.OnlyMobile == true)
 		end
-		if cfg.Position and Container then Container.Position = cfg.Position end
-		if cfg.OnlyIcon == true and Title then
-			Title.Visible = false
-			Button.TextButton.UIPadding.PaddingLeft = UDim.new(0, 6)
-			Button.TextButton.UIPadding.PaddingRight = UDim.new(0, 6)
-		elseif cfg.OnlyIcon == false and Title then
-			Title.Visible = true
+		if cfg.Draggable ~= nil then
+			local canDrag = (cfg.Draggable ~= false)
+			Drag.Visible = canDrag
+			Divider.Visible = canDrag
+			if DragModule and DragModule.Set then
+				DragModule:Set(canDrag)
+			end
+		end
+		if cfg.Position and Container then
+			Container.Position = cfg.Position
+		end
+		if cfg.OnlyIcon ~= nil then
+			OpenButtonMain.OnlyIcon = (cfg.OnlyIcon == true)
+			applyCompactVisuals()
+		end
+		if cfg.Compact ~= nil then
+			OpenButtonMain:SetCompact(cfg.Compact)
 		end
 		if Title and cfg.Title then
 			Title.Text = cfg.Title
-			Creator:ChangeTranslationKey(Title, cfg.Title)
+			if Creator.ChangeTranslationKey then
+				Creator:ChangeTranslationKey(Title, cfg.Title)
+			end
 		end
-		if cfg.Icon then OpenButtonMain:SetIcon(cfg.Icon) end
-		if cfg.Scale then OpenButtonMain:SetScale(cfg.Scale) end
-		-- Keep true Apple Dynamic Island pill geometry + subtle monochrome glass hairline
+		if cfg.Icon ~= nil then
+			OpenButtonMain:SetIcon(cfg.Icon)
+		end
+		if cfg.Scale then
+			OpenButtonMain:SetScale(cfg.Scale)
+		end
+		-- Maintain monochrome pill geometry + hairline border
 		Button.UICorner.CornerRadius = UDim.new(1, 0)
-		Button.TextButton.UICorner.CornerRadius = UDim.new(1, 0)
+		PillButton.UICorner.CornerRadius = UDim.new(1, 0)
 		Button.UIStroke.Thickness = 1
-		Button.UIStroke.Transparency = 0.80
-		Button.UIStroke.UIGradient.Color = ColorSequence.new(Color3.fromHex("#5aa9ff"), Color3.fromHex("#2c3546"))
+		Button.UIStroke.Transparency = 0.72
+		return OpenButtonMain
+	end
+
+	function OpenButtonMain:Destroy()
+		if OpenButtonMain.Destroyed then
+			return
+		end
+		OpenButtonMain.Destroyed = true
+		if DragModule and DragModule.Destroy then
+			pcall(function()
+				DragModule:Destroy()
+			end)
+		end
+		for i = #Conns, 1, -1 do
+			local c = Conns[i]
+			Conns[i] = nil
+			if c then
+				pcall(function()
+					c:Disconnect()
+				end)
+			end
+		end
+		if Container then
+			Container:Destroy()
+		end
+	end
+
+	if Window.Parent and Window.Parent:IsA("GuiBase2d") then
+		track(Window.Parent:GetPropertyChangedSignal("AbsoluteSize"), clampToViewport)
 	end
 
 	return OpenButtonMain

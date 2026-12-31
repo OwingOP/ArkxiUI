@@ -3,7 +3,6 @@ local cloneref = (cloneref or clonereference or function(instance)
 end)
 
 local UserInputService = cloneref(game:GetService("UserInputService"))
-local RunService = cloneref(game:GetService("RunService"))
 
 local Creator = require("../modules/Creator")
 local New = Creator.New
@@ -11,7 +10,12 @@ local Tween = Creator.Tween
 
 local Element = {}
 
-local IsSliderHolding = false
+local function ComputeRatio(val, minVal, maxVal)
+	if maxVal == minVal then
+		return val >= maxVal and 1 or 0
+	end
+	return math.clamp((val - minVal) / (maxVal - minVal), 0, 1)
+end
 
 function Element:New(Config)
 	local Slider = {
@@ -24,17 +28,18 @@ function Element:New(Config)
 		Icons = Config.Icons or nil,
 		IsTooltip = Config.IsTooltip or false,
 		IsTextbox = Config.IsTextbox,
-		Step = Config.Step or 1,
+		Step = (Config.Step and Config.Step > 0) and Config.Step or 1,
 		Callback = Config.Callback or function() end,
 		UIElements = {},
 		IsFocusing = false,
 
-		Width = Config.Width or 130,
-		TextBoxWidth = Config.Window.NewElements and 40 or 30,
-		ThumbSize = 13,
-		IconSize = 26,
+		Width = Config.Width or 136,
+		TextBoxWidth = Config.Window.NewElements and 44 or 36,
+		ThumbSize = 14,
+		IconSize = 22,
 	}
-	if Slider.Icons == {} then
+
+	if typeof(Slider.Icons) == "table" and next(Slider.Icons) == nil then
 		Slider.Icons = {
 			From = "sfsymbols:sunMinFill",
 			To = "sfsymbols:sunMaxFill",
@@ -46,34 +51,41 @@ function Element:New(Config)
 		Slider.IsTextbox = Slider.IsTextbox ~= false
 	end
 
-	local isTouch
+	local MinVal = Slider.Value.Min or 0
+	local MaxVal = Slider.Value.Max or 100
+	if MinVal > MaxVal then
+		MinVal, MaxVal = MaxVal, MinVal
+	end
+	Slider.Value.Min = MinVal
+	Slider.Value.Max = MaxVal
+
+	local isDragging = false
+	local destroyed = false
 	local moveconnection
 	local releaseconnection
-	local Value = Slider.Value.Default or Slider.Value.Min or 0
-
+	local activeInput
+	local Value = math.clamp(Slider.Value.Default or MinVal, MinVal, MaxVal)
 	local LastValue = Value
-	local delta = (Value - (Slider.Value.Min or 0)) / ((Slider.Value.Max or 100) - (Slider.Value.Min or 0))
-
+	local delta = ComputeRatio(Value, MinVal, MaxVal)
 	local CanCallback = true
 	local IsFloat = Slider.Step % 1 ~= 0
 
 	local function FormatValue(val)
 		if IsFloat then
-			return tonumber(string.format("%.2f", val))
+			return tonumber(string.format("%.2f", val)) or val
 		end
 		return math.floor(val + 0.5)
 	end
 
 	local function CalculateValue(rawValue)
-		if IsFloat then
-			return math.floor(rawValue / Slider.Step + 0.5) * Slider.Step
-		else
-			return math.floor(rawValue / Slider.Step + 0.5) * Slider.Step
-		end
+		local minV = Slider.Value.Min or 0
+		local maxV = Slider.Value.Max or 100
+		local snapped = math.floor(rawValue / Slider.Step + 0.5) * Slider.Step
+		return math.clamp(snapped, minV, maxV)
 	end
 
 	local IconFrom, IconTo
-	local TotalSliderWidth = 32
+	local TotalSliderWidth = 28
 	if Slider.Icons then
 		if Slider.Icons.From then
 			IconFrom = Creator.Image(
@@ -104,6 +116,7 @@ function Element:New(Config)
 			TotalSliderWidth = TotalSliderWidth + Slider.IconSize - 2
 		end
 	end
+
 	Slider.SliderFrame = require("../components/window/Element")({
 		Title = Slider.Title,
 		Desc = Slider.Desc,
@@ -118,8 +131,21 @@ function Element:New(Config)
 		Tags = Config.Tags,
 	})
 
+	local TouchHitbox = New("Frame", {
+		Size = UDim2.new(1, 16, 0, 44),
+		Position = UDim2.new(0.5, 0, 0.5, 0),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		BackgroundTransparency = 1,
+		Active = true,
+		Name = "TouchHitbox",
+		ZIndex = 5,
+	})
+
+	local ThumbRestW = Config.Window.NewElements and (Slider.ThumbSize * 2) or (Slider.ThumbSize + 2)
+	local ThumbRestH = Config.Window.NewElements and (Slider.ThumbSize + 4) or (Slider.ThumbSize + 2)
+
 	Slider.UIElements.SliderIcon = Creator.NewRoundFrame(99, "Squircle", {
-		ImageTransparency = 0.95,
+		ImageTransparency = 0.88,
 		Size = UDim2.new(1, not Slider.IsTextbox and -TotalSliderWidth or (-Slider.TextBoxWidth - 8), 0, 4),
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.new(0.5, 0, 0.5, 0),
@@ -128,21 +154,17 @@ function Element:New(Config)
 			ImageColor3 = "Text",
 		},
 	}, {
+		TouchHitbox,
 		Creator.NewRoundFrame(99, "Squircle", {
 			Name = "Frame",
 			Size = UDim2.new(delta, 0, 1, 0),
-			ImageTransparency = 0.1,
+			ImageTransparency = 0.05,
 			ThemeTag = {
 				ImageColor3 = "Slider",
 			},
 		}, {
 			Creator.NewRoundFrame(99, "Squircle", {
-				Size = UDim2.new(
-					0,
-					Config.Window.NewElements and (Slider.ThumbSize * 2) or (Slider.ThumbSize + 2),
-					0,
-					Config.Window.NewElements and (Slider.ThumbSize + 4) or (Slider.ThumbSize + 2)
-				),
+				Size = UDim2.new(0, ThumbRestW, 0, ThumbRestH),
 				Position = UDim2.new(1, 0, 0.5, 0),
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				ThemeTag = {
@@ -150,20 +172,34 @@ function Element:New(Config)
 				},
 				Name = "Thumb",
 			}, {
-				Creator.NewRoundFrame(999, "SquircleGlass", {
+				Creator.NewRoundFrame(999, "SquircleOutline", {
 					Size = UDim2.new(1, 0, 1, 0),
 					ImageColor3 = Color3.new(1, 1, 1),
 					Name = "Highlight",
-					ImageTransparency = 0.5,
+					ImageTransparency = 0.65,
 				}),
 			}),
 		}),
 	})
 
+	local ValueTextBox = New("TextBox", {
+		Size = UDim2.new(0, Slider.TextBoxWidth, 0, 32),
+		TextXAlignment = "Right",
+		Text = tostring(FormatValue(Value)),
+		ThemeTag = {
+			TextColor3 = "Text",
+		},
+		TextTransparency = 0.25,
+		TextSize = 13.5,
+		FontFace = Font.new(Creator.Font, Enum.FontWeight.Medium),
+		BackgroundTransparency = 1,
+		LayoutOrder = -1,
+		Visible = Slider.IsTextbox,
+	})
+
 	Slider.UIElements.SliderContainer = New("Frame", {
-		Size = UDim2.new(Slider.Title == nil and 1 or 0, Slider.Title == nil and 0 or Slider.Width, 0, 0),
-		AutomaticSize = "Y",
-		Position = UDim2.new(1, Slider.IsTextbox and (Config.Window.NewElements and -12 - 4 or 0) or 0, 0.5, 0),
+		Size = UDim2.new(Slider.Title == nil and 1 or 0, Slider.Title == nil and 0 or Slider.Width, 0, 44),
+		Position = UDim2.new(1, Slider.IsTextbox and (Config.Window.NewElements and -12 or 0) or 0, 0.5, 0),
 		AnchorPoint = Vector2.new(1, 0.5),
 		BackgroundTransparency = 1,
 		Parent = Slider.SliderFrame.UIElements.Main,
@@ -179,27 +215,13 @@ function Element:New(Config)
 		IconFrom,
 		Slider.UIElements.SliderIcon,
 		IconTo,
-		New("TextBox", {
-			Size = UDim2.new(0, Slider.TextBoxWidth, 0, 0),
-			TextXAlignment = "Left",
-			Text = FormatValue(Value),
-			ThemeTag = {
-				TextColor3 = "Text",
-			},
-			TextTransparency = 0.4,
-			AutomaticSize = "Y",
-			TextSize = 15,
-			FontFace = Font.new(Creator.Font, Enum.FontWeight.Medium),
-			BackgroundTransparency = 1,
-			LayoutOrder = -1,
-			Visible = Slider.IsTextbox,
-		}),
+		ValueTextBox,
 	})
 
 	local Tooltip
 	if Slider.IsTooltip then
 		Tooltip = require("../components/ui/Tooltip").New(
-			Value,
+			tostring(FormatValue(Value)),
 			Slider.UIElements.SliderIcon.Frame.Thumb,
 			true,
 			"Secondary",
@@ -210,9 +232,66 @@ function Element:New(Config)
 		Tooltip.Container.Position = UDim2.new(0.5, 0, 0, -8)
 	end
 
+	local ScrollingFrameParent = Config.Tab and Config.Tab.UIElements and Config.Tab.UIElements.ContainerFrame
+	local CurInput = Config.ArkxiUI.GenerateGUID()
+
+	local function CleanupDrag()
+		if moveconnection then
+			moveconnection:Disconnect()
+			moveconnection = nil
+		end
+		if releaseconnection then
+			releaseconnection:Disconnect()
+			releaseconnection = nil
+		end
+		activeInput = nil
+		if isDragging then
+			isDragging = false
+			if ScrollingFrameParent and ScrollingFrameParent.Parent then
+				ScrollingFrameParent.ScrollingEnabled = true
+			end
+			if Config.ArkxiUI and Config.ArkxiUI.CurrentInput == CurInput then
+				Config.ArkxiUI.CurrentInput = nil
+			end
+			if not destroyed and Config.Window.NewElements then
+				Tween(Slider.UIElements.SliderIcon.Frame.Thumb, 0.18, {
+					ImageTransparency = 0,
+					Size = UDim2.new(0, ThumbRestW, 0, ThumbRestH),
+				}, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut):Play()
+			end
+			if Tooltip then
+				Tooltip:Close(false)
+			end
+		end
+	end
+
+	local function ApplyFromPositionX(posX)
+		local track = Slider.UIElements.SliderIcon
+		local width = math.max(track.AbsoluteSize.X, 1)
+		local minV = Slider.Value.Min or 0
+		local maxV = Slider.Value.Max or 100
+		local ratio = math.clamp((posX - track.AbsolutePosition.X) / width, 0, 1)
+		local nextVal = (maxV == minV) and minV or CalculateValue(minV + ratio * (maxV - minV))
+		nextVal = math.clamp(nextVal, minV, maxV)
+		local displayRatio = ComputeRatio(nextVal, minV, maxV)
+
+		if nextVal ~= LastValue then
+			local formatted = FormatValue(nextVal)
+			Tween(track.Frame, 0.05, { Size = UDim2.new(displayRatio, 0, 1, 0) }):Play()
+			ValueTextBox.Text = tostring(formatted)
+			if Tooltip then
+				Tooltip.TitleFrame.Text = tostring(formatted)
+			end
+			Slider.Value.Default = formatted
+			LastValue = nextVal
+			Creator.SafeCallback(Slider.Callback, formatted)
+		end
+	end
+
 	function Slider:Lock()
 		Slider.Locked = true
 		CanCallback = false
+		CleanupDrag()
 		return Slider.SliderFrame:Lock(Slider.LockedTitle)
 	end
 	function Slider:Unlock()
@@ -225,197 +304,154 @@ function Element:New(Config)
 		Slider:Lock()
 	end
 
-	--local ScrollingFrameParent = Slider.SliderFrame.Parent:IsA("ScrollingFrame") and Slider.SliderFrame.Parent or Slider.SliderFrame.Parent.Parent.Parent
-	local ScrollingFrameParent = Config.Tab.UIElements.ContainerFrame
-
-	function Slider:Set(Value, input)
-		if CanCallback then
+	function Slider:Set(newVal, input)
+		if destroyed or not CanCallback or Slider.IsFocusing then
+			return
+		end
+		if input then
 			if
-				not Slider.IsFocusing
-				and not IsSliderHolding
-				and (
-					not input
-					or (
-						input.UserInputType == Enum.UserInputType.MouseButton1
-						or input.UserInputType == Enum.UserInputType.Touch
-					)
-				)
+				input.UserInputType ~= Enum.UserInputType.MouseButton1
+				and input.UserInputType ~= Enum.UserInputType.Touch
 			then
-				if input then
-					isTouch = (input.UserInputType == Enum.UserInputType.Touch)
-					ScrollingFrameParent.ScrollingEnabled = false
-					IsSliderHolding = true
+				return
+			end
+			if isDragging then
+				return
+			end
+			CleanupDrag()
+			isDragging = true
+			activeInput = input
+			local isTouch = input.UserInputType == Enum.UserInputType.Touch
+			if ScrollingFrameParent then
+				ScrollingFrameParent.ScrollingEnabled = false
+			end
 
-					local inputPosition = isTouch and input.Position.X or UserInputService:GetMouseLocation().X
-					local delta = math.clamp(
-						(inputPosition - Slider.UIElements.SliderIcon.AbsolutePosition.X)
-							/ Slider.UIElements.SliderIcon.AbsoluteSize.X,
-						0,
-						1
-					)
-					Value = CalculateValue(Slider.Value.Min + delta * (Slider.Value.Max - Slider.Value.Min))
-					Value = math.clamp(Value, Slider.Value.Min or 0, Slider.Value.Max or 100)
+			ApplyFromPositionX(input.Position.X)
 
-					if Value ~= LastValue then
-						Tween(Slider.UIElements.SliderIcon.Frame, 0.05, { Size = UDim2.new(delta, 0, 1, 0) }):Play()
-						Slider.UIElements.SliderContainer.TextBox.Text = FormatValue(Value)
-						if Tooltip then
-							Tooltip.TitleFrame.Text = FormatValue(Value)
-						end
-						Slider.Value.Default = FormatValue(Value)
-						LastValue = Value
-						Creator.SafeCallback(Slider.Callback, FormatValue(Value))
+			if Config.Window.NewElements then
+				Tween(Slider.UIElements.SliderIcon.Frame.Thumb, 0.18, {
+					ImageTransparency = 0.25,
+					Size = UDim2.new(0, ThumbRestW + 6, 0, ThumbRestH + 6),
+				}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			end
+			if Tooltip then
+				Tooltip:Open()
+			end
+
+			moveconnection = UserInputService.InputChanged:Connect(function(moveInput)
+				if destroyed or not isDragging then
+					return
+				end
+				if isTouch then
+					if moveInput.UserInputType ~= Enum.UserInputType.Touch or moveInput ~= activeInput then
+						return
 					end
-
-					moveconnection = RunService.RenderStepped:Connect(function()
-						local inputPosition = isTouch and input.Position.X or UserInputService:GetMouseLocation().X
-						local delta = math.clamp(
-							(inputPosition - Slider.UIElements.SliderIcon.AbsolutePosition.X)
-								/ Slider.UIElements.SliderIcon.AbsoluteSize.X,
-							0,
-							1
-						)
-						Value = CalculateValue(Slider.Value.Min + delta * (Slider.Value.Max - Slider.Value.Min))
-
-						if Value ~= LastValue then
-							Tween(Slider.UIElements.SliderIcon.Frame, 0.05, { Size = UDim2.new(delta, 0, 1, 0) }):Play()
-							Slider.UIElements.SliderContainer.TextBox.Text = FormatValue(Value)
-							if Tooltip then
-								Tooltip.TitleFrame.Text = FormatValue(Value)
-							end
-							Slider.Value.Default = FormatValue(Value)
-							LastValue = Value
-							Creator.SafeCallback(Slider.Callback, FormatValue(Value))
-						end
-					end)
-
-					-- release slider
-					releaseconnection = UserInputService.InputEnded:Connect(function(endInput)
-						if
-							(
-								endInput.UserInputType == Enum.UserInputType.MouseButton1
-								or endInput.UserInputType == Enum.UserInputType.Touch
-							) and input == endInput
-						then
-							moveconnection:Disconnect()
-							releaseconnection:Disconnect()
-							IsSliderHolding = false
-							ScrollingFrameParent.ScrollingEnabled = true
-
-							Config.ArkxiUI.CurrentInput = nil
-
-							if Config.Window.NewElements then
-								Tween(Slider.UIElements.SliderIcon.Frame.Thumb, 0.2, {
-									ImageTransparency = 0,
-									Size = UDim2.new(
-										0,
-										Config.Window.NewElements and (Slider.ThumbSize * 2) or (Slider.ThumbSize + 2),
-										0,
-										Config.Window.NewElements and (Slider.ThumbSize + 4) or (Slider.ThumbSize + 2)
-									),
-								}, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut):Play()
-							end
-							if Tooltip then
-								Tooltip:Close(false)
-							end
-						end
-					end)
 				else
-					Value = math.clamp(Value, Slider.Value.Min or 0, Slider.Value.Max or 100)
-
-					local delta = math.clamp(
-						(Value - (Slider.Value.Min or 0)) / ((Slider.Value.Max or 100) - (Slider.Value.Min or 0)),
-						0,
-						1
-					)
-					Value = CalculateValue(Slider.Value.Min + delta * (Slider.Value.Max - Slider.Value.Min))
-
-					if Value ~= LastValue then
-						Tween(Slider.UIElements.SliderIcon.Frame, 0.05, { Size = UDim2.new(delta, 0, 1, 0) }):Play()
-						Slider.UIElements.SliderContainer.TextBox.Text = FormatValue(Value)
-						if Tooltip then
-							Tooltip.TitleFrame.Text = FormatValue(Value)
-						end
-						Slider.Value.Default = FormatValue(Value)
-						LastValue = Value
-						Creator.SafeCallback(Slider.Callback, FormatValue(Value))
+					if moveInput.UserInputType ~= Enum.UserInputType.MouseMovement then
+						return
 					end
 				end
+				ApplyFromPositionX(moveInput.Position.X)
+			end)
+
+			releaseconnection = UserInputService.InputEnded:Connect(function(endInput)
+				if isTouch then
+					if endInput.UserInputType ~= Enum.UserInputType.Touch or endInput ~= activeInput then
+						return
+					end
+				else
+					if endInput.UserInputType ~= Enum.UserInputType.MouseButton1 then
+						return
+					end
+				end
+				CleanupDrag()
+			end)
+		else
+			if isDragging then
+				return
+			end
+			local minV = Slider.Value.Min or 0
+			local maxV = Slider.Value.Max or 100
+			local clamped = math.clamp(tonumber(newVal) or minV, minV, maxV)
+			local nextVal = CalculateValue(clamped)
+			local displayRatio = ComputeRatio(nextVal, minV, maxV)
+
+			if nextVal ~= LastValue then
+				local formatted = FormatValue(nextVal)
+				Tween(Slider.UIElements.SliderIcon.Frame, 0.08, { Size = UDim2.new(displayRatio, 0, 1, 0) }):Play()
+				ValueTextBox.Text = tostring(formatted)
+				if Tooltip then
+					Tooltip.TitleFrame.Text = tostring(formatted)
+				end
+				Slider.Value.Default = formatted
+				LastValue = nextVal
+				Creator.SafeCallback(Slider.Callback, formatted)
 			end
 		end
 	end
 
 	function Slider:SetMax(newMax)
 		Slider.Value.Max = newMax
-
+		if Slider.Value.Min > newMax then
+			Slider.Value.Min = newMax
+		end
 		local currentValue = tonumber(Slider.Value.Default) or LastValue
 		if currentValue > newMax then
 			Slider:Set(newMax)
 		else
-			local newDelta =
-				math.clamp((currentValue - (Slider.Value.Min or 0)) / (newMax - (Slider.Value.Min or 0)), 0, 1)
+			local newDelta = ComputeRatio(currentValue, Slider.Value.Min or 0, newMax)
 			Tween(Slider.UIElements.SliderIcon.Frame, 0.1, { Size = UDim2.new(newDelta, 0, 1, 0) }):Play()
 		end
 	end
 
 	function Slider:SetMin(newMin)
 		Slider.Value.Min = newMin
-
+		if Slider.Value.Max < newMin then
+			Slider.Value.Max = newMin
+		end
 		local currentValue = tonumber(Slider.Value.Default) or LastValue
 		if currentValue < newMin then
 			Slider:Set(newMin)
 		else
-			local newDelta = math.clamp((currentValue - newMin) / ((Slider.Value.Max or 100) - newMin), 0, 1)
+			local newDelta = ComputeRatio(currentValue, newMin, Slider.Value.Max or 100)
 			Tween(Slider.UIElements.SliderIcon.Frame, 0.1, { Size = UDim2.new(newDelta, 0, 1, 0) }):Play()
 		end
 	end
 
-	Creator.AddSignal(Slider.UIElements.SliderContainer.TextBox.FocusLost, function(enterPressed)
-		local newValue = tonumber(Slider.UIElements.SliderContainer.TextBox.Text)
+	Creator.AddSignal(ValueTextBox.FocusLost, function()
+		local newValue = tonumber(ValueTextBox.Text)
 		if newValue then
 			Slider:Set(newValue)
 		else
-			Slider.UIElements.SliderContainer.TextBox.Text = FormatValue(LastValue)
+			ValueTextBox.Text = tostring(FormatValue(LastValue))
 			if Tooltip then
-				Tooltip.TitleFrame.Text = FormatValue(LastValue)
+				Tooltip.TitleFrame.Text = tostring(FormatValue(LastValue))
 			end
 		end
 	end)
 
-	local CurInput = Config.ArkxiUI.GenerateGUID()
-
-	Creator.AddSignal(Slider.UIElements.SliderContainer.InputBegan, function(input)
-		if Slider.Locked or IsSliderHolding then
+	local function OnPress(input)
+		if destroyed or Slider.Locked or isDragging then
 			return
 		end
 		if
 			input.UserInputType == Enum.UserInputType.MouseButton1
 			or input.UserInputType == Enum.UserInputType.Touch
 		then
-			if Config.ArkxiUI.CurrentInput and Config.ArkxiUI.CurrentInput ~= CurInput then
+			if Config.ArkxiUI and Config.ArkxiUI.CurrentInput and Config.ArkxiUI.CurrentInput ~= CurInput then
 				return
 			end
-			Config.ArkxiUI.CurrentInput = CurInput
-
+			if Config.ArkxiUI then
+				Config.ArkxiUI.CurrentInput = CurInput
+			end
 			Slider:Set(Value, input)
-
-			-- drag slider
-			if Config.Window.NewElements then
-				Tween(Slider.UIElements.SliderIcon.Frame.Thumb, 0.24, {
-					ImageTransparency = 0.85,
-					Size = UDim2.new(
-						0,
-						(Config.Window.NewElements and (Slider.ThumbSize * 2) or Slider.ThumbSize) + 8,
-						0,
-						Slider.ThumbSize + 8
-					),
-				}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-			end
-			if Tooltip then
-				Tooltip:Open()
-			end
-			--print("piskaa")
 		end
+	end
+
+	Creator.AddSignal(TouchHitbox.InputBegan, OnPress)
+	Creator.AddSignal(Slider.SliderFrame.UIElements.Main.Destroying, function()
+		destroyed = true
+		CleanupDrag()
 	end)
 
 	return Slider.__type, Slider

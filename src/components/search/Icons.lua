@@ -10,4 +10,11 @@ return { -- lucide
 	Code = "terminal",
 	Colorpicker = "palette",
 	ProgressBar = "chart-bar",
+	Image = "image",
+	Group = "layout-grid",
+	HStack = "columns-2",
+	VStack = "rows-2",
+	Viewport = "box",
+	Divider = "minus",
+	Space = "move-vertical",
 }

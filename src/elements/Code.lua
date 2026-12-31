@@ -1,7 +1,4 @@
 local Creator = require("../modules/Creator")
-local New = Creator.New
-
--- local Highlighter = require("../Highlighter")
 local CodeComponent = require("../components/ui/Code")
 
 local Element = {}
@@ -11,7 +8,7 @@ function Element:New(Config)
 		__type = "Code",
 		Title = Config.Title,
 		Code = Config.Code,
-		CodeSize = Config.CodeSize or 18,
+		CodeSize = Config.CodeSize or 14,
 		Height = Config.Height,
 		CodeTheme = Config.CodeTheme,
 		Locked = false,
@@ -23,25 +20,27 @@ function Element:New(Config)
 
 	local CanCallback = not Code.Locked
 
-	-- Code.CodeFrame = require("../Components/Element")({
-	--     Title = Code.Title,
-	--     Desc = Code.Code,
-	--     Parent = Config.Parent,
-	--     TextOffset = 40,
-	--     Hover = false,
-	-- })
-
-	-- Code.CodeFrame.UIElements.Main.Title.Desc:Destroy()
+	local function GetUIScale()
+		local s = (Config.Window and Config.Window.GetUIScale and Config.Window:GetUIScale())
+			or (Config.ArkxiUI and Config.ArkxiUI.UIScale)
+			or Config.UIScale
+			or 1
+		if type(s) ~= "number" or s <= 0 then
+			return 1
+		end
+		return s
+	end
 
 	local CodeElement = CodeComponent.New(Code, Config.Window, Config.Parent, function()
 		if CanCallback then
 			local NewTitle = Code.Title or "code"
 			local success, result = pcall(function()
-				if toclipboard then
-					toclipboard(Code.Code)
-				end
 				if setclipboard then
 					setclipboard(Code.Code)
+				elseif toclipboard then
+					toclipboard(Code.Code)
+				else
+					error("Clipboard API unavailable")
 				end
 
 				if Code.OnCopy then
@@ -51,13 +50,13 @@ function Element:New(Config)
 			if not success then
 				Config.ArkxiUI:Notify({
 					Title = "Error",
-					Content = "The " .. NewTitle .. " is not copied. Error: " .. result,
+					Content = "The " .. NewTitle .. " is not copied. Error: " .. tostring(result),
 					Icon = "x",
 					Duration = 5,
 				})
 			end
 		end
-	end, Config.ArkxiUI.UIScale)
+	end, GetUIScale)
 
 	function Code:SetCode(code)
 		CodeElement.Set(code)
@@ -69,12 +68,13 @@ function Element:New(Config)
 	end
 
 	function Code:Destroy()
-		CodeElement.Destroy()
-		Code = nil
+		if CodeElement and CodeElement.Destroy then
+			CodeElement.Destroy()
+		end
 	end
 
 	function Code.UpdateShape(Tab)
-		if Config.Window.NewElements then
+		if Config.Window.NewElements and Tab and Tab.Elements then
 			local newShape = Creator:GetElementPosition(
 				Tab.Elements,
 				Code.Index,
@@ -83,11 +83,11 @@ function Element:New(Config)
 
 			if newShape and CodeElement.CodeFrameModule then
 				CodeElement.CodeFrameModule:SetType(newShape)
-				--CodeElement.BackgroundFrameModule:SetType(newShape)
-				print(newShape)
-				CodeElement.TopbarFrameModule:SetType(
-					table.find({ "Squircle-BL-BR", "SquircleH-BL-BR" }, newShape) ~= nil and "Square" or newShape
-				)
+				if CodeElement.TopbarFrameModule then
+					CodeElement.TopbarFrameModule:SetType(
+						table.find({ "Squircle-BL-BR", "SquircleH-BL-BR" }, newShape) ~= nil and "Square" or newShape
+					)
+				end
 			end
 		end
 	end

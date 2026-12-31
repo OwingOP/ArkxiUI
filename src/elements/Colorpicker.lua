@@ -7,39 +7,111 @@ local cloneref = (cloneref or clonereference or function(instance)
 end)
 
 local UserInputService = cloneref(game:GetService("UserInputService"))
-local TouchInputService = cloneref(game:GetService("TouchInputService"))
-local RunService = cloneref(game:GetService("RunService"))
-local Players = cloneref(game:GetService("Players"))
-
-local RenderStepped = RunService.RenderStepped
-local LocalPlayer = Players.LocalPlayer
-local Mouse = LocalPlayer:GetMouse()
+local GuiService = cloneref(game:GetService("GuiService"))
 
 local CreateButton = require("../components/ui/Button").New
 local CreateInput = require("../components/ui/Input").New
 
 local Element = {
 	UICorner = 9,
-	--UIPadding = 8
 }
 
-local ActiveSlider = nil
+local function GetGuiInsetTop()
+	local top = 0
+	pcall(function()
+		local inset = GuiService:GetGuiInset()
+		if inset then
+			top = inset.Y or 0
+		end
+	end)
+	return top
+end
+
+local function ToGuiPosition(inputPos, screenGui)
+	local y = inputPos.Y
+	if screenGui and screenGui.IgnoreGuiInset then
+		y = y + GetGuiInsetTop()
+	end
+	return Vector2.new(inputPos.X, y)
+end
+
+local function ClampNumber(val, min, max)
+	return math.clamp(tonumber(val) or 0, min, max)
+end
+
+local function ToRGB(color)
+	return {
+		R = math.floor(color.R * 255 + 0.5),
+		G = math.floor(color.G * 255 + 0.5),
+		B = math.floor(color.B * 255 + 0.5),
+	}
+end
 
 function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 	local Colorpicker = {
 		__type = "Colorpicker",
 		Title = Config.Title,
 		Desc = Config.Desc,
-		Default = Config.Value or Config.Default,
+		Default = Config.Value or Config.Default or Color3.fromHex("#F5F5F7"),
 		Callback = Config.Callback,
 		Transparency = Config.Transparency,
-		UIElements = Config.UIElements,
-
+		UIElements = {},
 		TextPadding = 10,
 	}
 
+	local function GetUIScale()
+		local s = (Window and Window.GetUIScale and Window:GetUIScale())
+			or (ArkxiUI and ArkxiUI.UIScale)
+			or Config.UIScale
+			or 1
+		if type(s) ~= "number" or s <= 0 then
+			return 1
+		end
+		return s
+	end
+
 	local Connections = {}
+	local ActiveSlider = nil
+	local activeInput = nil
+	local cleanedUp = false
 	local IsTransparency = Colorpicker.Transparency ~= nil
+
+	local function ResolveAlpha(transparencyOverride)
+		local alpha = Colorpicker.Transparency
+		if alpha == nil then
+			alpha = transparencyOverride
+		end
+		if alpha == nil then
+			alpha = 0
+		end
+		return math.clamp(alpha, 0, 1)
+	end
+
+	local function CleanupConnections()
+		if cleanedUp then
+			return
+		end
+		cleanedUp = true
+		ActiveSlider = nil
+		activeInput = nil
+		Config.IsShowed = false
+		for i = #Connections, 1, -1 do
+			local conn = Connections[i]
+			Connections[i] = nil
+			if conn then
+				pcall(function()
+					conn:Disconnect()
+				end)
+			end
+		end
+	end
+
+	local function Track(conn)
+		if conn then
+			table.insert(Connections, conn)
+		end
+		return conn
+	end
 
 	function Colorpicker:SetHSVFromRGB(Color)
 		local H, S, V = Color3.toHSV(Color)
@@ -54,16 +126,13 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 	local ColorpickerFrame = ColorpickerModule.Create(nil, "Dialog", Window, ArkxiUI, Window.UIElements.Main.Main)
 
 	Colorpicker.ColorpickerFrame = ColorpickerFrame
-
 	ColorpickerFrame.UIElements.Main.Size = UDim2.new(1, 0, 0, 0)
-
-	--ColorpickerFrame:Close()
 
 	local Hue, Sat, Vib = Colorpicker.Hue, Colorpicker.Sat, Colorpicker.Vib
 
 	Colorpicker.UIElements.Title = New("TextLabel", {
-		Text = Colorpicker.Title,
-		TextSize = 20,
+		Text = Colorpicker.Title or "Colorpicker",
+		TextSize = 18,
 		FontFace = Font.new(Creator.Font, Enum.FontWeight.SemiBold),
 		TextXAlignment = "Left",
 		Size = UDim2.new(0, 0, 0, 0),
@@ -82,22 +151,12 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		}),
 	})
 
-	-- Colorpicker.UIElements.Title:GetPropertyChangedSignal("TextBounds"):Connect(function()
-	--     Colorpicker.UIElements.Title.Size = UDim2.new(1,0,0,Colorpicker.UIElements.Title.TextBounds.Y)
-	-- end)
-
-	local HueDragHolder = New("Frame", {
-		Size = UDim2.new(1, 0, 1, 0),
-		Position = UDim2.new(0, 0, 0, 0),
-		BackgroundTransparency = 1,
-	})
-
 	local SatCursor = New("Frame", {
 		Size = UDim2.new(0, 14, 0, 14),
 		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(0.5, 0, 0, 0),
-		Parent = HueDragHolder,
+		Position = UDim2.new(Sat, 0, 1 - Vib, 0),
 		BackgroundColor3 = Colorpicker.Default,
+		ZIndex = 3,
 	}, {
 		New("UIStroke", {
 			Thickness = 2,
@@ -111,12 +170,13 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		}),
 	})
 
-	Colorpicker.UIElements.SatVibMap = New("ImageLabel", {
-		Size = UDim2.fromOffset(160, 182 - 24),
+	local SatVibMap = New("ImageLabel", {
+		Size = UDim2.fromOffset(160, 158),
 		Position = UDim2.fromOffset(0, 40 + Colorpicker.TextPadding),
 		Image = "rbxassetid://4155801252",
 		BackgroundColor3 = Color3.fromHSV(Hue, 1, 1),
 		BackgroundTransparency = 0,
+		Active = true,
 		Parent = ColorpickerFrame.UIElements.Main,
 	}, {
 		New("UICorner", {
@@ -127,64 +187,45 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 				ImageColor3 = "Outline",
 			},
 			Size = UDim2.new(1, 0, 1, 0),
-			ImageTransparency = 0.85,
-			ZIndex = 99999,
-		}, {
-			New("UIGradient", {
-				Rotation = 45,
-				Color = ColorSequence.new({
-					ColorSequenceKeypoint.new(0.0, Color3.fromRGB(255, 255, 255)),
-					ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 255, 255)),
-					ColorSequenceKeypoint.new(1.0, Color3.fromRGB(255, 255, 255)),
-				}),
-				Transparency = NumberSequence.new({
-					NumberSequenceKeypoint.new(0.0, 0.1),
-					NumberSequenceKeypoint.new(0.5, 1),
-					NumberSequenceKeypoint.new(1.0, 0.1),
-				}),
-			}),
+			ImageTransparency = 0.25,
+			ZIndex = 2,
 		}),
-
 		SatCursor,
 	})
+	Colorpicker.UIElements.SatVibMap = SatVibMap
 
 	Colorpicker.UIElements.Inputs = New("Frame", {
 		AutomaticSize = "XY",
 		Size = UDim2.new(0, 0, 0, 0),
-		Position = UDim2.fromOffset(
-			IsTransparency and 160 + 10 + 10 + 10 + 10 + 10 + 10 + 20 or 160 + 10 + 10 + 10 + 20,
-			40 + Colorpicker.TextPadding
-		),
+		Position = UDim2.fromOffset(IsTransparency and 240 or 210, 40 + Colorpicker.TextPadding),
 		BackgroundTransparency = 1,
 		Parent = ColorpickerFrame.UIElements.Main,
 	}, {
 		New("UIListLayout", {
-			Padding = UDim.new(0, 4),
+			Padding = UDim.new(0, 6),
 			FillDirection = "Vertical",
 		}),
 	})
 
-	--	Colorpicker.UIElements.Inputs.UIListLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-	--         Colorpicker.UIElements.Inputs.Size = UDim2.new(0,Colorpicker.UIElements.Inputs.UIListLayout.AbsoluteContentSize.X,0,Colorpicker.UIElements.Inputs.UIListLayout.AbsoluteContentSize.Y)
-	--     end)
+	local initialAlpha = ResolveAlpha(Colorpicker.Transparency)
 
 	local OldColorFrame = New("Frame", {
 		BackgroundColor3 = Colorpicker.Default,
 		Size = UDim2.fromScale(1, 1),
-		BackgroundTransparency = Colorpicker.Transparency,
+		BackgroundTransparency = initialAlpha,
 	}, {
 		New("UICorner", {
 			CornerRadius = UDim.new(0, 8),
 		}),
 	})
 
-	local OldColorFrameChecker = New("ImageLabel", {
-		Image = "http://www.roblox.com/asset/?id=14204231522",
+	New("ImageLabel", {
+		Image = "rbxassetid://14204231522",
 		ImageTransparency = 0.45,
 		ScaleType = Enum.ScaleType.Tile,
 		TileSize = UDim2.fromOffset(40, 40),
 		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(75 + 10, 40 + 182 - 24 + 10 + Colorpicker.TextPadding),
+		Position = UDim2.fromOffset(85, 208 + Colorpicker.TextPadding),
 		Size = UDim2.fromOffset(75, 24),
 		Parent = ColorpickerFrame.UIElements.Main,
 	}, {
@@ -196,108 +237,64 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 				ImageColor3 = "Outline",
 			},
 			Size = UDim2.new(1, 0, 1, 0),
-			ImageTransparency = 0.85,
-			ZIndex = 99999,
-		}, {
-			New("UIGradient", {
-				Rotation = 60,
-				Color = ColorSequence.new({
-					ColorSequenceKeypoint.new(0.0, Color3.fromRGB(255, 255, 255)),
-					ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 255, 255)),
-					ColorSequenceKeypoint.new(1.0, Color3.fromRGB(255, 255, 255)),
-				}),
-				Transparency = NumberSequence.new({
-					NumberSequenceKeypoint.new(0.0, 0.1),
-					NumberSequenceKeypoint.new(0.5, 1),
-					NumberSequenceKeypoint.new(1.0, 0.1),
-				}),
-			}),
+			ImageTransparency = 0.25,
+			ZIndex = 2,
 		}),
-		--		New("UIStroke", {
-		--			Thickness = 1,
-		--			Transparency = 0.8,
-		--			ThemeTag = {
-		--			    Color = "Text"
-		--			}
-		--		}),
 		OldColorFrame,
 	})
 
 	local NewDisplayFrame = New("Frame", {
 		BackgroundColor3 = Colorpicker.Default,
 		Size = UDim2.fromScale(1, 1),
-		BackgroundTransparency = 0,
-		ZIndex = 9,
+		BackgroundTransparency = initialAlpha,
+		ZIndex = 2,
 	}, {
 		New("UICorner", {
 			CornerRadius = UDim.new(0, 8),
 		}),
 	})
 
-	local NewDisplayFrameChecker = New("ImageLabel", {
-		Image = "http://www.roblox.com/asset/?id=14204231522",
+	New("ImageLabel", {
+		Image = "rbxassetid://14204231522",
 		ImageTransparency = 0.45,
 		ScaleType = Enum.ScaleType.Tile,
 		TileSize = UDim2.fromOffset(40, 40),
 		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(0, 40 + 182 - 24 + 10 + Colorpicker.TextPadding),
+		Position = UDim2.fromOffset(0, 208 + Colorpicker.TextPadding),
 		Size = UDim2.fromOffset(75, 24),
 		Parent = ColorpickerFrame.UIElements.Main,
 	}, {
 		New("UICorner", {
 			CornerRadius = UDim.new(0, 8),
 		}),
-		--		New("UIStroke", {
-		--			Thickness = 1,
-		--			Transparency = 0.8,
-		--			ThemeTag = {
-		--			    Color = "Text"
-		--			}
-		--		}),
 		Creator.NewRoundFrame(8, "SquircleOutline", {
 			ThemeTag = {
 				ImageColor3 = "Outline",
 			},
 			Size = UDim2.new(1, 0, 1, 0),
-			ImageTransparency = 0.85,
-			ZIndex = 99999,
-		}, {
-			New("UIGradient", {
-				Rotation = 60,
-				Color = ColorSequence.new({
-					ColorSequenceKeypoint.new(0.0, Color3.fromRGB(255, 255, 255)),
-					ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 255, 255)),
-					ColorSequenceKeypoint.new(1.0, Color3.fromRGB(255, 255, 255)),
-				}),
-				Transparency = NumberSequence.new({
-					NumberSequenceKeypoint.new(0.0, 0.1),
-					NumberSequenceKeypoint.new(0.5, 1),
-					NumberSequenceKeypoint.new(1.0, 0.1),
-				}),
-			}),
+			ImageTransparency = 0.25,
+			ZIndex = 3,
 		}),
 		NewDisplayFrame,
 	})
 
 	local SequenceTable = {}
-
-	for Color = 0, 1, 0.1 do
-		table.insert(SequenceTable, ColorSequenceKeypoint.new(Color, Color3.fromHSV(Color, 1, 1)))
+	for i = 0, 10 do
+		local c = i / 10
+		table.insert(SequenceTable, ColorSequenceKeypoint.new(c, Color3.fromHSV(c, 1, 1)))
 	end
 
-	local HueSliderGradient = New("UIGradient", {
-		Color = ColorSequence.new(SequenceTable),
-		Rotation = 90,
+	local HueDragHolder = New("Frame", {
+		Size = UDim2.new(1, 0, 1, 0),
+		BackgroundTransparency = 1,
 	})
 
 	local HueDrag = New("Frame", {
 		Size = UDim2.new(0, 14, 0, 14),
 		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(0.5, 0, 0, 0),
+		Position = UDim2.new(0.5, 0, Hue, 0),
 		Parent = HueDragHolder,
-		--Image = "rbxassetid://18747052224",
-		--ScaleType = "Crop",
-		BackgroundColor3 = Colorpicker.Default,
+		BackgroundColor3 = Color3.fromHSV(Hue, 1, 1),
 	}, {
 		New("UIStroke", {
 			Thickness = 2,
@@ -311,16 +308,30 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		}),
 	})
 
+	local HueHitbox = New("Frame", {
+		Size = UDim2.new(0, 44, 1, 16),
+		Position = UDim2.new(0.5, 0, 0.5, 0),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		BackgroundTransparency = 1,
+		Active = true,
+		ZIndex = 5,
+		Name = "HueHitbox",
+	})
+
 	local HueSlider = New("Frame", {
-		Size = UDim2.fromOffset(6, 182 + 10),
-		Position = UDim2.fromOffset(160 + 10 + 10, 40 + Colorpicker.TextPadding),
+		Size = UDim2.fromOffset(6, 192),
+		Position = UDim2.fromOffset(180, 40 + Colorpicker.TextPadding),
 		Parent = ColorpickerFrame.UIElements.Main,
 	}, {
 		New("UICorner", {
 			CornerRadius = UDim.new(1, 0),
 		}),
-		HueSliderGradient,
+		New("UIGradient", {
+			Color = ColorSequence.new(SequenceTable),
+			Rotation = 90,
+		}),
 		HueDragHolder,
+		HueHitbox,
 	})
 
 	local function CreateNewInput(Title, Value)
@@ -328,9 +339,9 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 
 		New("TextLabel", {
 			BackgroundTransparency = 1,
-			TextTransparency = 0.4,
-			TextSize = 17,
-			FontFace = Font.new(Creator.Font, Enum.FontWeight.Regular),
+			TextTransparency = 0.3,
+			TextSize = 12,
+			FontFace = Font.new(Creator.Font, Enum.FontWeight.Medium),
 			AutomaticSize = "XY",
 			ThemeTag = {
 				TextColor3 = "Placeholder",
@@ -341,95 +352,62 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 			Text = Title,
 		})
 
-		New("UIScale", {
-			Parent = InputFrame,
-			Scale = 0.85,
-		})
-
-		InputFrame.Frame.Frame.TextBox.Text = Value
-		InputFrame.Size = UDim2.new(0, 30 * 5, 0, 42)
+		InputFrame.Frame.Frame.TextBox.Text = tostring(Value)
+		InputFrame.Size = UDim2.new(0, 148, 0, 44)
 
 		return InputFrame
 	end
 
-	local function ToRGB(color)
-		return {
-			R = math.floor(color.R * 255),
-			G = math.floor(color.G * 255),
-			B = math.floor(color.B * 255),
-		}
-	end
-
+	local initRGB = ToRGB(Colorpicker.Default)
 	local HexInput = CreateNewInput("Hex", "#" .. Colorpicker.Default:ToHex())
-
-	local RedInput = CreateNewInput("Red", ToRGB(Colorpicker.Default)["R"])
-	local GreenInput = CreateNewInput("Green", ToRGB(Colorpicker.Default)["G"])
-	local BlueInput = CreateNewInput("Blue", ToRGB(Colorpicker.Default)["B"])
+	local RedInput = CreateNewInput("R", initRGB.R)
+	local GreenInput = CreateNewInput("G", initRGB.G)
+	local BlueInput = CreateNewInput("B", initRGB.B)
 	local AlphaInput
 	if IsTransparency then
-		AlphaInput = CreateNewInput("Alpha", ((1 - Colorpicker.Transparency) * 100) .. "%")
+		AlphaInput = CreateNewInput("A", math.floor((1 - initialAlpha) * 100 + 0.5) .. "%")
 	end
 
 	local ButtonsContent = New("Frame", {
-		Size = UDim2.new(0, 0, 0, 40),
+		Size = UDim2.new(0, 0, 0, 44),
 		AutomaticSize = "Y",
-		Position = UDim2.new(0, 0, 0, 40 + 8 + 182 + 24 + Colorpicker.TextPadding),
+		Position = UDim2.new(0, 0, 0, 260 + Colorpicker.TextPadding),
 		BackgroundTransparency = 1,
 		Parent = ColorpickerFrame.UIElements.Main,
 		LayoutOrder = 4,
 	}, {
 		New("UIListLayout", {
-			Padding = UDim.new(0, 6),
+			Padding = UDim.new(0, 8),
 			FillDirection = "Horizontal",
 			HorizontalAlignment = "Right",
 		}),
-		-- New("UIPadding", {
-		--         PaddingTop = UDim.new(0, Colorpicker.TextPadding/2),
-		--         PaddingLeft = UDim.new(0, Colorpicker.TextPadding/2),
-		--         PaddingRight = UDim.new(0, Colorpicker.TextPadding/2),
-		--         PaddingBottom = UDim.new(0, Colorpicker.TextPadding/2),
-		--     })
 	})
 
-	Creator.AddSignal(ColorpickerFrame.UIElements.Main:GetPropertyChangedSignal("AbsoluteSize"), function()
-		Colorpicker.UIElements.Title.Size = UDim2.new(
-			0,
-			ColorpickerFrame.UIElements.Main.AbsoluteSize.X / Config.UIScale - (ColorpickerFrame.UIPadding * 2),
-			0,
-			0
-		)
-		ButtonsContent.Size = UDim2.new(
-			0,
-			ColorpickerFrame.UIElements.Main.AbsoluteSize.X / Config.UIScale - ColorpickerFrame.UIPadding * 2,
-			0,
-			40
-		)
-	end)
+	Track(Creator.AddSignal(ColorpickerFrame.UIElements.Main:GetPropertyChangedSignal("AbsoluteSize"), function()
+		local scale = GetUIScale()
+		local innerW = math.max(ColorpickerFrame.UIElements.Main.AbsoluteSize.X / scale - (ColorpickerFrame.UIPadding * 2), 180)
+		Colorpicker.UIElements.Title.Size = UDim2.new(0, innerW, 0, 0)
+		ButtonsContent.Size = UDim2.new(0, innerW, 0, 44)
+	end))
 
 	local Buttons = {
 		{
 			Title = "Cancel",
 			Variant = "Secondary",
 			Callback = function()
-				Config.IsShowed = false
-				for _, Conn in next, Connections do
-					Conn:Disconnect()
-				end
-				Connections = {}
+				CleanupConnections()
 			end,
 		},
 		{
 			Title = "Apply",
-			--Icon = "chevron-right",
 			Variant = "Primary",
 			Callback = function()
-				Config.IsShowed = false
-				for _, Conn in next, Connections do
-					Conn:Disconnect()
+				local chosenColor = Color3.fromHSV(Colorpicker.Hue, Colorpicker.Sat, Colorpicker.Vib)
+				local chosenAlpha = IsTransparency and ResolveAlpha() or nil
+				CleanupConnections()
+				if OnApply then
+					OnApply(chosenColor, chosenAlpha)
 				end
-				Connections = {}
-
-				OnApply(Color3.fromHSV(Colorpicker.Hue, Colorpicker.Sat, Colorpicker.Vib), Colorpicker.Transparency)
 			end,
 		},
 	}
@@ -444,25 +422,22 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 			ColorpickerFrame,
 			true
 		)
-		ButtonFrame.Size = UDim2.new(0.5, -3, 0, 40)
+		ButtonFrame.Size = UDim2.new(0.5, -4, 0, 44)
 		ButtonFrame.AutomaticSize = "None"
 	end
 
-	local TransparencySlider, TransparencyDrag, TransparencyColor
+	local TransparencySlider, TransparencyDrag, TransparencyColor, TransparencyHitbox
 	if IsTransparency then
 		local TransparencyDragHolder = New("Frame", {
 			Size = UDim2.new(1, 0, 1, 0),
-			Position = UDim2.fromOffset(0, 0),
 			BackgroundTransparency = 1,
 		})
 
 		TransparencyDrag = New("ImageLabel", {
 			Size = UDim2.new(0, 14, 0, 14),
 			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.new(0.5, 0, 0, 0),
-			ThemeTag = {
-				BackgroundColor3 = "Text",
-			},
+			Position = UDim2.new(0.5, 0, 1 - initialAlpha, 0),
+			BackgroundColor3 = Colorpicker.Default,
 			Parent = TransparencyDragHolder,
 		}, {
 			New("UIStroke", {
@@ -479,6 +454,7 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 
 		TransparencyColor = New("Frame", {
 			Size = UDim2.fromScale(1, 1),
+			BackgroundColor3 = Colorpicker.Default,
 		}, {
 			New("UIGradient", {
 				Transparency = NumberSequence.new({
@@ -488,13 +464,23 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 				Rotation = 270,
 			}),
 			New("UICorner", {
-				CornerRadius = UDim.new(0, 6),
+				CornerRadius = UDim.new(1, 0),
 			}),
 		})
 
+		TransparencyHitbox = New("Frame", {
+			Size = UDim2.new(0, 44, 1, 16),
+			Position = UDim2.new(0.5, 0, 0.5, 0),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			BackgroundTransparency = 1,
+			Active = true,
+			ZIndex = 5,
+			Name = "TransparencyHitbox",
+		})
+
 		TransparencySlider = New("Frame", {
-			Size = UDim2.fromOffset(6, 182 + 10),
-			Position = UDim2.fromOffset(160 + 10 + 10 + 10 + 10 + 10, 40 + Colorpicker.TextPadding),
+			Size = UDim2.fromOffset(6, 192),
+			Position = UDim2.fromOffset(212, 40 + Colorpicker.TextPadding),
 			Parent = ColorpickerFrame.UIElements.Main,
 			BackgroundTransparency = 1,
 		}, {
@@ -515,259 +501,223 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 			}),
 			TransparencyColor,
 			TransparencyDragHolder,
+			TransparencyHitbox,
 		})
 	end
 
 	function Colorpicker:Round(Number, Factor)
 		if Factor == 0 then
-			return math.floor(Number)
+			return math.floor(Number + 0.5)
 		end
-		Number = tostring(Number)
-		return Number:find("%.") and tonumber(Number:sub(1, Number:find("%.") + Factor)) or Number
+		local s = tostring(Number)
+		local dot = s:find("%.")
+		return dot and tonumber(s:sub(1, dot + Factor)) or Number
 	end
 
 	function Colorpicker:Update(color, transparency)
 		if color then
 			Hue, Sat, Vib = Color3.toHSV(color)
+			Colorpicker.Hue, Colorpicker.Sat, Colorpicker.Vib = Hue, Sat, Vib
 		else
 			Hue, Sat, Vib = Colorpicker.Hue, Colorpicker.Sat, Colorpicker.Vib
 		end
 
-		Colorpicker.UIElements.SatVibMap.BackgroundColor3 = Color3.fromHSV(Hue, 1, 1)
+		local currentColor = Color3.fromHSV(Hue, Sat, Vib)
+		local rgb = ToRGB(currentColor)
+
+		SatVibMap.BackgroundColor3 = Color3.fromHSV(Hue, 1, 1)
 		SatCursor.Position = UDim2.new(Sat, 0, 1 - Vib, 0)
-		SatCursor.BackgroundColor3 = Color3.fromHSV(Hue, Sat, Vib)
-		NewDisplayFrame.BackgroundColor3 = Color3.fromHSV(Hue, Sat, Vib)
+		SatCursor.BackgroundColor3 = currentColor
+		NewDisplayFrame.BackgroundColor3 = currentColor
 		HueDrag.BackgroundColor3 = Color3.fromHSV(Hue, 1, 1)
 		HueDrag.Position = UDim2.new(0.5, 0, Hue, 0)
 
-		HexInput.Frame.Frame.TextBox.Text = "#" .. Color3.fromHSV(Hue, Sat, Vib):ToHex()
-		RedInput.Frame.Frame.TextBox.Text = ToRGB(Color3.fromHSV(Hue, Sat, Vib))["R"]
-		GreenInput.Frame.Frame.TextBox.Text = ToRGB(Color3.fromHSV(Hue, Sat, Vib))["G"]
-		BlueInput.Frame.Frame.TextBox.Text = ToRGB(Color3.fromHSV(Hue, Sat, Vib))["B"]
+		HexInput.Frame.Frame.TextBox.Text = "#" .. currentColor:ToHex()
+		RedInput.Frame.Frame.TextBox.Text = tostring(rgb.R)
+		GreenInput.Frame.Frame.TextBox.Text = tostring(rgb.G)
+		BlueInput.Frame.Frame.TextBox.Text = tostring(rgb.B)
 
-		if transparency or IsTransparency then
-			NewDisplayFrame.BackgroundTransparency = Colorpicker.Transparency or transparency
-			TransparencyColor.BackgroundColor3 = Color3.fromHSV(Hue, Sat, Vib)
-			TransparencyDrag.BackgroundColor3 = Color3.fromHSV(Hue, Sat, Vib)
-			TransparencyDrag.BackgroundTransparency = Colorpicker.Transparency or transparency
-			TransparencyDrag.Position = UDim2.new(0.5, 0, 1 - Colorpicker.Transparency or transparency, 0)
-			AlphaInput.Frame.Frame.TextBox.Text = Colorpicker:Round(
-				(1 - Colorpicker.Transparency or transparency) * 100,
-				0
-			) .. "%"
+		if (transparency ~= nil or IsTransparency) and TransparencyColor and TransparencyDrag and AlphaInput then
+			local alpha = ResolveAlpha(transparency)
+			NewDisplayFrame.BackgroundTransparency = alpha
+			TransparencyColor.BackgroundColor3 = currentColor
+			TransparencyDrag.BackgroundColor3 = currentColor
+			TransparencyDrag.BackgroundTransparency = alpha
+			TransparencyDrag.Position = UDim2.new(0.5, 0, 1 - alpha, 0)
+			AlphaInput.Frame.Frame.TextBox.Text = tostring(Colorpicker:Round((1 - alpha) * 100, 0)) .. "%"
 		end
 	end
 
 	Colorpicker:Update(Colorpicker.Default, Colorpicker.Transparency)
 
 	local function GetRGB()
-		local Value = Color3.fromHSV(Colorpicker.Hue, Colorpicker.Sat, Colorpicker.Vib)
-		return { R = math.floor(Value.r * 255), G = math.floor(Value.g * 255), B = math.floor(Value.b * 255) }
+		local val = Color3.fromHSV(Colorpicker.Hue, Colorpicker.Sat, Colorpicker.Vib)
+		return ToRGB(val)
 	end
 
-	-- oh no!
-
-	local function clamp(val, min, max)
-		return math.clamp(tonumber(val) or 0, min, max)
-	end
-
-	table.insert(
-		Connections,
-		Creator.AddSignal(HexInput.Frame.Frame.TextBox.FocusLost, function(Enter)
-			if Enter then
-				local hex = HexInput.Frame.Frame.TextBox.Text:gsub("#", "")
-				local Success, Result = pcall(Color3.fromHex, hex)
-				if Success and typeof(Result) == "Color3" then
-					Colorpicker.Hue, Colorpicker.Sat, Colorpicker.Vib = Color3.toHSV(Result)
-					Colorpicker:Update()
-					Colorpicker.Default = Result
-				end
+	Track(Creator.AddSignal(HexInput.Frame.Frame.TextBox.FocusLost, function(Enter)
+		if Enter then
+			local hex = HexInput.Frame.Frame.TextBox.Text:gsub("#", "")
+			local Success, Result = pcall(Color3.fromHex, hex)
+			if Success and typeof(Result) == "Color3" then
+				Colorpicker:SetHSVFromRGB(Result)
+				Colorpicker:Update()
 			end
-		end)
-	)
+		end
+	end))
 
 	local function updateColorFromInput(inputBox, component)
-		Creator.AddSignal(inputBox.Frame.Frame.TextBox.FocusLost, function(Enter)
+		Track(Creator.AddSignal(inputBox.Frame.Frame.TextBox.FocusLost, function(Enter)
 			if Enter then
 				local textBox = inputBox.Frame.Frame.TextBox
 				local current = GetRGB()
-				local clamped = clamp(textBox.Text, 0, 255)
+				local clamped = math.floor(ClampNumber(textBox.Text, 0, 255) + 0.5)
 				textBox.Text = tostring(clamped)
 
 				current[component] = clamped
 				local Result = Color3.fromRGB(current.R, current.G, current.B)
-				Colorpicker.Hue, Colorpicker.Sat, Colorpicker.Vib = Color3.toHSV(Result)
+				Colorpicker:SetHSVFromRGB(Result)
 				Colorpicker:Update()
 			end
-		end)
+		end))
 	end
 
 	updateColorFromInput(RedInput, "R")
 	updateColorFromInput(GreenInput, "G")
 	updateColorFromInput(BlueInput, "B")
 
-	if IsTransparency then
-		Creator.AddSignal(AlphaInput.Frame.Frame.TextBox.FocusLost, function(Enter)
+	if IsTransparency and AlphaInput then
+		Track(Creator.AddSignal(AlphaInput.Frame.Frame.TextBox.FocusLost, function(Enter)
 			if Enter then
 				local textBox = AlphaInput.Frame.Frame.TextBox
-				local clamped = clamp(textBox.Text, 0, 100)
-				textBox.Text = tostring(clamped)
-
-				Colorpicker.Transparency = 1 - clamped * 0.01
+				local raw = tostring(textBox.Text):gsub("%%", "")
+				local clamped = ClampNumber(raw, 0, 100)
+				Colorpicker.Transparency = 1 - (clamped * 0.01)
 				Colorpicker:Update(nil, Colorpicker.Transparency)
 			end
-		end)
+		end))
 	end
 
-	-- fu
-
-	local function UpdateSatVib(SatVibMap, Colorpicker)
+	local function UpdateSatVib(pos)
 		local MinX = SatVibMap.AbsolutePosition.X
-		local MaxX = MinX + SatVibMap.AbsoluteSize.X
+		local Width = math.max(SatVibMap.AbsoluteSize.X, 1)
 		local MinY = SatVibMap.AbsolutePosition.Y
-		local MaxY = MinY + SatVibMap.AbsoluteSize.Y
+		local Height = math.max(SatVibMap.AbsoluteSize.Y, 1)
 
-		local MouseX = math.clamp(Mouse.X, MinX, MaxX)
-		local MouseY = math.clamp(Mouse.Y, MinY, MaxY)
+		local clampedX = math.clamp(pos.X, MinX, MinX + Width)
+		local clampedY = math.clamp(pos.Y, MinY, MinY + Height)
 
-		Colorpicker.Sat = (MouseX - MinX) / (MaxX - MinX)
-		Colorpicker.Vib = 1 - ((MouseY - MinY) / (MaxY - MinY))
-
+		Colorpicker.Sat = (clampedX - MinX) / Width
+		Colorpicker.Vib = 1 - ((clampedY - MinY) / Height)
 		Colorpicker:Update()
 	end
 
-	local function UpdateHue(HueSlider, Colorpicker)
+	local function UpdateHue(pos)
 		local MinY = HueSlider.AbsolutePosition.Y
-		local MaxY = MinY + HueSlider.AbsoluteSize.Y
+		local Height = math.max(HueSlider.AbsoluteSize.Y, 1)
+		local clampedY = math.clamp(pos.Y, MinY, MinY + Height)
 
-		local MouseY = math.clamp(Mouse.Y, MinY, MaxY)
-
-		Colorpicker.Hue = (MouseY - MinY) / (MaxY - MinY)
-
+		Colorpicker.Hue = (clampedY - MinY) / Height
 		Colorpicker:Update()
 	end
 
-	local function UpdateTransparency(TransparencySlider, Colorpicker)
+	local function UpdateTransparency(pos)
+		if not TransparencySlider then
+			return
+		end
 		local MinY = TransparencySlider.AbsolutePosition.Y
-		local MaxY = MinY + TransparencySlider.AbsoluteSize.Y
+		local Height = math.max(TransparencySlider.AbsoluteSize.Y, 1)
+		local clampedY = math.clamp(pos.Y, MinY, MinY + Height)
 
-		local MouseY = math.clamp(Mouse.Y, MinY, MaxY)
-
-		Colorpicker.Transparency = 1 - ((MouseY - MinY) / (MaxY - MinY))
-
+		Colorpicker.Transparency = 1 - ((clampedY - MinY) / Height)
 		Colorpicker:Update()
 	end
 
 	local CurInput = ArkxiUI.GenerateGUID()
 
-	table.insert(
-		Connections,
-		UserInputService.InputChanged:Connect(function(input)
-			if
-				input.UserInputType ~= Enum.UserInputType.MouseMovement
-				and input.UserInputType ~= Enum.UserInputType.Touch
-			then
-				return
-			end
-
-			if ActiveSlider == "SatVib" then
-				UpdateSatVib(Colorpicker.UIElements.SatVibMap, Colorpicker)
-			elseif ActiveSlider == "Hue" then
-				UpdateHue(HueSlider, Colorpicker)
-			elseif ActiveSlider == "Transparency" then
-				UpdateTransparency(TransparencySlider, Colorpicker)
-			end
-		end)
-	)
-
-	table.insert(
-		Connections,
-		Colorpicker.UIElements.SatVibMap.InputBegan:Connect(function(input)
-			if
-				input.UserInputType ~= Enum.UserInputType.MouseButton1
-				and input.UserInputType ~= Enum.UserInputType.Touch
-			then
-				return
-			end
-
-			if ArkxiUI.CurrentInput and ArkxiUI.CurrentInput ~= CurInput then
-				return
-			end
-			ArkxiUI.CurrentInput = CurInput
-
-			if ActiveSlider and ActiveSlider ~= "SatVib" then
-				return
-			end
-
-			ActiveSlider = "SatVib"
-
-			UpdateSatVib(Colorpicker.UIElements.SatVibMap, Colorpicker)
-		end)
-	)
-
-	table.insert(
-		Connections,
-		HueSlider.InputBegan:Connect(function(input)
-			if
-				input.UserInputType ~= Enum.UserInputType.MouseButton1
-				and input.UserInputType ~= Enum.UserInputType.Touch
-			then
-				return
-			end
-
-			if ArkxiUI.CurrentInput and ArkxiUI.CurrentInput ~= CurInput then
-				return
-			end
-			ArkxiUI.CurrentInput = CurInput
-
-			if ActiveSlider and ActiveSlider ~= "Hue" then
-				return
-			end
-
-			ActiveSlider = "Hue"
-
-			UpdateHue(HueSlider, Colorpicker)
-		end)
-	)
-
-	if TransparencySlider then
-		table.insert(
-			Connections,
-			TransparencySlider.InputBegan:Connect(function(input)
-				if
-					input.UserInputType ~= Enum.UserInputType.MouseButton1
-					and input.UserInputType ~= Enum.UserInputType.Touch
-				then
-					return
-				end
-
-				if ArkxiUI.CurrentInput and ArkxiUI.CurrentInput ~= CurInput then
-					return
-				end
-				ArkxiUI.CurrentInput = CurInput
-
-				if ActiveSlider and ActiveSlider ~= "Transparency" then
-					return
-				end
-
-				ActiveSlider = "Transparency"
-
-				UpdateTransparency(TransparencySlider, Colorpicker)
-			end)
-		)
+	local function BeginSliderDrag(sliderName, input, updater)
+		if
+			input.UserInputType ~= Enum.UserInputType.MouseButton1
+			and input.UserInputType ~= Enum.UserInputType.Touch
+		then
+			return
+		end
+		if ArkxiUI.CurrentInput and ArkxiUI.CurrentInput ~= CurInput then
+			return
+		end
+		if ActiveSlider and ActiveSlider ~= sliderName then
+			return
+		end
+		ArkxiUI.CurrentInput = CurInput
+		ActiveSlider = sliderName
+		activeInput = input
+		updater(ToGuiPosition(input.Position, ArkxiUI.ScreenGui))
 	end
 
-	table.insert(
-		Connections,
-		UserInputService.InputEnded:Connect(function(input)
-			ActiveSlider = nil
-
-			if ArkxiUI.CurrentInput and ArkxiUI.CurrentInput ~= CurInput then
+	Track(Creator.AddSignal(UserInputService.InputChanged, function(input)
+		if not ActiveSlider then
+			return
+		end
+		local isTouchDrag = activeInput and activeInput.UserInputType == Enum.UserInputType.Touch
+		if isTouchDrag then
+			if input.UserInputType ~= Enum.UserInputType.Touch or input ~= activeInput then
 				return
 			end
+		else
+			if input.UserInputType ~= Enum.UserInputType.MouseMovement then
+				return
+			end
+		end
+
+		local guiPos = ToGuiPosition(input.Position, ArkxiUI.ScreenGui)
+		if ActiveSlider == "SatVib" then
+			UpdateSatVib(guiPos)
+		elseif ActiveSlider == "Hue" then
+			UpdateHue(guiPos)
+		elseif ActiveSlider == "Transparency" then
+			UpdateTransparency(guiPos)
+		end
+	end))
+
+	Track(Creator.AddSignal(SatVibMap.InputBegan, function(input)
+		BeginSliderDrag("SatVib", input, UpdateSatVib)
+	end))
+
+	Track(Creator.AddSignal(HueHitbox.InputBegan, function(input)
+		BeginSliderDrag("Hue", input, UpdateHue)
+	end))
+
+	if TransparencyHitbox then
+		Track(Creator.AddSignal(TransparencyHitbox.InputBegan, function(input)
+			BeginSliderDrag("Transparency", input, UpdateTransparency)
+		end))
+	end
+
+	Track(Creator.AddSignal(UserInputService.InputEnded, function(input)
+		if not ActiveSlider then
+			return
+		end
+		local isTouchDrag = activeInput and activeInput.UserInputType == Enum.UserInputType.Touch
+		local matched = isTouchDrag
+			and (input.UserInputType == Enum.UserInputType.Touch and input == activeInput)
+			or (not isTouchDrag and input.UserInputType == Enum.UserInputType.MouseButton1)
+		if not matched then
+			return
+		end
+		ActiveSlider = nil
+		activeInput = nil
+		if ArkxiUI.CurrentInput == CurInput then
 			ArkxiUI.CurrentInput = nil
-		end)
-	)
+		end
+	end))
+
+	Track(Creator.AddSignal(ColorpickerFrame.UIElements.Main.Destroying, function()
+		CleanupConnections()
+	end))
+
+	if ColorpickerFrame.OnClose then
+		ColorpickerFrame:OnClose(CleanupConnections)
+	end
 
 	return Colorpicker
 end
@@ -779,25 +729,21 @@ function Element:New(Config)
 		Desc = Config.Desc or nil,
 		Locked = Config.Locked or false,
 		LockedTitle = Config.LockedTitle,
-		Default = Config.Default or Color3.new(1, 1, 1),
+		Default = Config.Default or Color3.fromHex("#F5F5F7"),
 		Callback = Config.Callback or function() end,
-		--Window = Config.Window,
 		UIScale = Config.UIScale,
 		Transparency = Config.Transparency,
 		UIElements = {},
-
 		IsShowed = false,
 	}
 
 	local CanCallback = true
 
-	--if Config.Window.NewElements then Element.UICorner = 14 end
-
 	Colorpicker.ColorpickerFrame = require("../components/window/Element")({
 		Title = Colorpicker.Title,
 		Desc = Colorpicker.Desc,
 		Parent = Config.Parent,
-		TextOffset = 40,
+		TextOffset = 48,
 		Hover = false,
 		Tab = Config.Tab,
 		Index = Config.Index,
@@ -807,24 +753,38 @@ function Element:New(Config)
 		Tags = Config.Tags,
 	})
 
-	Colorpicker.UIElements.Colorpicker = Creator.NewRoundFrame(Element.UICorner, "Squircle", {
-		ImageTransparency = 0,
-		Active = true,
+	local Swatch = Creator.NewRoundFrame(Element.UICorner, "Squircle", {
+		ImageTransparency = Colorpicker.Transparency or 0,
+		Active = false,
 		ImageColor3 = Colorpicker.Default,
 		Parent = Colorpicker.ColorpickerFrame.UIElements.Main,
 		Size = UDim2.new(0, 26, 0, 26),
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, 0, 0, 0),
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, 0, 0.5, 0),
 		ZIndex = 2,
 	}, {
-		Creator.NewRoundFrame(Element.UICorner, "SquircleGlass", {
+		Creator.NewRoundFrame(Element.UICorner, "SquircleOutline", {
 			Size = UDim2.new(1, 0, 1, 0),
 			ThemeTag = {
 				ImageColor3 = "Outline",
 			},
-			ImageTransparency = 0.55,
+			ImageTransparency = 0.2,
 		}),
-	}, true)
+	})
+
+	local SwatchHitbox = New("TextButton", {
+		Size = UDim2.new(0, 44, 0, 44),
+		Position = UDim2.new(0.5, 0, 0.5, 0),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		BackgroundTransparency = 1,
+		Text = "",
+		AutoButtonColor = false,
+		ZIndex = 4,
+		Name = "SwatchHitbox",
+		Parent = Swatch,
+	})
+
+	Colorpicker.UIElements.Colorpicker = Swatch
 
 	function Colorpicker:Lock()
 		Colorpicker.Locked = true
@@ -842,11 +802,15 @@ function Element:New(Config)
 	end
 
 	function Colorpicker:Update(Color, Transparency)
-		Colorpicker.UIElements.Colorpicker.ImageTransparency = Transparency or 0
-		Colorpicker.UIElements.Colorpicker.ImageColor3 = Color
-		Colorpicker.Default = Color
-		if Transparency then
+		if Color then
+			Colorpicker.Default = Color
+			Swatch.ImageColor3 = Color
+		end
+		if Transparency ~= nil then
 			Colorpicker.Transparency = Transparency
+			Swatch.ImageTransparency = Transparency
+		else
+			Swatch.ImageTransparency = Colorpicker.Transparency or 0
 		end
 	end
 
@@ -854,17 +818,14 @@ function Element:New(Config)
 		return Colorpicker:Update(c, t)
 	end
 
-	Creator.AddSignal(Colorpicker.UIElements.Colorpicker.MouseButton1Click, function()
+	Creator.AddSignal(SwatchHitbox.MouseButton1Click, function()
 		if CanCallback and not Colorpicker.IsShowed then
 			Colorpicker.IsShowed = true
 
 			Element:Colorpicker(Colorpicker, Config.Window, Config.ArkxiUI, function(color, transparency)
 				Colorpicker:Update(color, transparency)
-				Colorpicker.Default = color
-				Colorpicker.Transparency = transparency
 				Creator.SafeCallback(Colorpicker.Callback, color, transparency)
-			end).ColorpickerFrame
-				:Open()
+			end).ColorpickerFrame:Open()
 		end
 	end)
 

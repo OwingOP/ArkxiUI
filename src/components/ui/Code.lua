@@ -6,21 +6,64 @@ local Tween = Creator.Tween
 
 local Highlighter = require("../../modules/Highlighter")
 
-function Code.New(Code, Window, Parent, Callback, UIScale)
+local MonochromeCodeTheme = {
+	numbers = Color3.fromHex("#E4E4E7"),
+	boolean = Color3.fromHex("#F5F5F7"),
+	operator = Color3.fromHex("#A1A1AA"),
+	lua = Color3.fromHex("#FFFFFF"),
+	rbx = Color3.fromHex("#D4D4D8"),
+	str = Color3.fromHex("#C4C4CC"),
+	comment = Color3.fromHex("#8A8A93"),
+	null = Color3.fromHex("#A1A1AA"),
+	call = Color3.fromHex("#F5F5F7"),
+	self_call = Color3.fromHex("#E4E4E7"),
+	local_property = Color3.fromHex("#D4D4D8"),
+}
+
+local function BuildCodeTheme(customTheme)
+	local merged = {}
+	for k, v in next, MonochromeCodeTheme do
+		merged[k] = v
+	end
+	if typeof(customTheme) == "table" then
+		for k, v in next, customTheme do
+			merged[k] = v
+		end
+	end
+	return merged
+end
+
+function Code.New(CodeCfg, Window, Parent, Callback, UIScale)
+	local destroyed = false
+	local copyResetSeq = 0
+
+	local function GetUIScale()
+		local s = (Window and Window.GetUIScale and Window:GetUIScale())
+			or (type(UIScale) == "function" and UIScale())
+			or (type(UIScale) == "number" and UIScale)
+			or 1
+		if type(s) ~= "number" or s <= 0 then
+			return 1
+		end
+		return s
+	end
+
 	local CodeModule = {
 		Radius = Window.ElementConfig.UICorner,
-		Padding = Window.NewElements and Window.ElementConfig.UIPadding + 4 or Window.ElementConfig.UIPadding,
-
+		Padding = Window.NewElements and (Window.ElementConfig.UIPadding + 4) or Window.ElementConfig.UIPadding,
 		CodeFrame = nil,
 	}
 
 	local TextLabel = New("TextLabel", {
 		Text = "",
-		TextColor3 = Color3.fromHex("#CDD6F4"),
+		ThemeTag = {
+			TextColor3 = "Text",
+		},
+		TextColor3 = Color3.fromHex("#F5F5F7"),
 		TextTransparency = 0,
-		TextSize = Code.CodeSize,
+		TextSize = CodeCfg.CodeSize or 14,
 		TextWrapped = false,
-		LineHeight = 1.15,
+		LineHeight = 1.2,
 		RichText = true,
 		TextXAlignment = "Left",
 		Size = UDim2.new(0, 0, 0, 0),
@@ -34,55 +77,58 @@ function Code.New(Code, Window, Parent, Callback, UIScale)
 			PaddingBottom = UDim.new(0, CodeModule.Padding + 3),
 		}),
 	})
-	TextLabel.Font = "Code"
+	TextLabel.Font = Enum.Font.Code
 
 	local ScrollingFrame = New("ScrollingFrame", {
 		Size = UDim2.new(1, 0, 0, 0),
 		BackgroundTransparency = 1,
-		AutomaticCanvasSize = Code.Height ~= nil and "XY" or "X",
-		ScrollingDirection = Code.Height ~= nil and "XY" or "X",
+		AutomaticCanvasSize = CodeCfg.Height ~= nil and "XY" or "X",
+		ScrollingDirection = CodeCfg.Height ~= nil and "XY" or "X",
 		ElasticBehavior = "Never",
 		CanvasSize = UDim2.new(0, 0, 0, 0),
-		ScrollBarThickness = 0,
+		ScrollBarThickness = 2,
+		ScrollBarImageColor3 = Color3.fromHex("#8A8A93"),
+		ScrollBarImageTransparency = 0.65,
 	}, {
 		TextLabel,
 	})
 
 	local CopyIconData = Creator.Icon("copy")
-	local CopyButton = Code.CanCopied
+	local CopyButton = CodeCfg.CanCopied
 			and New("TextButton", {
 				BackgroundTransparency = 1,
-				Size = UDim2.new(0, 35, 0, 35),
-				Position = UDim2.new(1, -CodeModule.Padding / 2, 0, CodeModule.Padding / 2),
+				Text = "",
+				AutoButtonColor = false,
+				Size = UDim2.new(0, 44, 0, 44),
+				Position = UDim2.new(1, -math.max(CodeModule.Padding / 4, 2), 0, math.max(CodeModule.Padding / 4, 2)),
 				AnchorPoint = Vector2.new(1, 0),
 				Visible = Callback and true or false,
+				ZIndex = 4,
 			}, {
-				Creator.NewRoundFrame(CodeModule.Radius - 4, "Squircle", {
-					-- ThemeTag = {
-					--     ImageColor3 = "Text",
-					-- },
-					ImageColor3 = Color3.fromHex("#ffffff"),
-					ImageTransparency = 1, -- .95
-					Size = UDim2.new(1, 0, 1, 0),
+				Creator.NewRoundFrame(math.max(CodeModule.Radius - 4, 6), "Squircle", {
+					ThemeTag = {
+						ImageColor3 = "Text",
+					},
+					ImageTransparency = 0.94,
+					Size = UDim2.new(0, 32, 0, 32),
 					AnchorPoint = Vector2.new(0.5, 0.5),
 					Position = UDim2.new(0.5, 0, 0.5, 0),
 					Name = "Button",
 				}, {
 					New("UIScale", {
-						Scale = 1, -- .9
+						Scale = 1,
 					}),
 					New("ImageLabel", {
-						Image = CopyIconData and CopyIconData[1],
-						ImageRectSize = CopyIconData and CopyIconData[2] and CopyIconData[2].ImageRectSize,
-						ImageRectOffset = CopyIconData and CopyIconData[2] and CopyIconData[2].ImageRectPosition,
+						Image = CopyIconData and CopyIconData[1] or "",
+						ImageRectSize = (CopyIconData and CopyIconData[2] and CopyIconData[2].ImageRectSize) or Vector2.new(0, 0),
+						ImageRectOffset = (CopyIconData and CopyIconData[2] and CopyIconData[2].ImageRectPosition) or Vector2.new(0, 0),
 						BackgroundTransparency = 1,
 						AnchorPoint = Vector2.new(0.5, 0.5),
 						Position = UDim2.new(0.5, 0, 0.5, 0),
-						Size = UDim2.new(0, 12, 0, 12),
-						-- ThemeTag = {
-						--     ImageColor3 = "Icon",
-						-- },
-						ImageColor3 = Color3.fromHex("#ffffff"),
+						Size = UDim2.new(0, 14, 0, 14),
+						ThemeTag = {
+							ImageColor3 = "Icon",
+						},
 						ImageTransparency = 0.1,
 					}),
 				}),
@@ -91,53 +137,39 @@ function Code.New(Code, Window, Parent, Callback, UIScale)
 
 	local OutlineFrame, OutlineFrameModule = Creator.NewRoundFrame(CodeModule.Radius, "SquircleOutline", {
 		Size = UDim2.new(1, 0, 1, 0),
-		-- ThemeTag = {
-		--     ImageColor3 = "Text"
-		-- },
-		ImageColor3 = Color3.fromHex("#ffffff"),
-		ImageTransparency = 0.955,
-		Visible = false,
+		ThemeTag = {
+			ImageColor3 = "Outline",
+		},
+		ImageTransparency = 0.25,
+		Visible = true,
 	})
 
+	local TopbarHeight = math.max(24 + (CodeModule.Padding * 2), 44)
 	local TopbarFrame, TopbarFrameModule = Creator.NewRoundFrame(CodeModule.Radius, "Squircle-TL-TR", {
-		-- ThemeTag = {
-		--     ImageColor3 = "Text"
-		-- },
-		ImageColor3 = Color3.fromHex("#ffffff"),
+		ThemeTag = {
+			ImageColor3 = "Text",
+		},
 		ImageTransparency = 0.96,
-		Size = UDim2.new(1, 0, 0, 20 + (CodeModule.Padding * 2)),
-		Visible = Code.Title and true or false,
+		Size = UDim2.new(1, 0, 0, TopbarHeight),
+		Visible = CodeCfg.Title and true or false,
 	}, {
-		--[[New("ImageLabel", {
-					Size = UDim2.new(0, 18, 0, 18),
-					BackgroundTransparency = 1,
-					Image = "rbxassetid://132464694294269", -- luau logo
-					-- ThemeTag = {
-					--     ImageColor3 = "Icon",
-					-- },
-					ImageColor3 = Color3.fromHex("#ffffff"),
-					ImageTransparency = 0.2,
-				}),]]
 		New("TextLabel", {
-			Text = Code.Title,
-			-- ThemeTag = {
-			--     TextColor3 = "Icon",
-			-- },
-			TextColor3 = Color3.fromHex("#ffffff"),
-			TextTransparency = 0.2,
-			TextSize = 18,
+			Text = CodeCfg.Title or "",
+			ThemeTag = {
+				TextColor3 = "Text",
+			},
+			TextTransparency = 0.15,
+			TextSize = 15,
 			AutomaticSize = "Y",
 			FontFace = Font.new(Creator.Font, Enum.FontWeight.Medium),
 			TextXAlignment = "Left",
 			BackgroundTransparency = 1,
 			TextTruncate = "AtEnd",
-			Size = UDim2.new(1, CopyButton and -20 - (CodeModule.Padding * 2), 0, 0),
+			Size = UDim2.new(1, CopyButton and -44 or 0, 0, 0),
 		}),
 		New("UIPadding", {
-			--PaddingTop = UDim.new(0,CodeModule.Padding),
 			PaddingLeft = UDim.new(0, CodeModule.Padding + 3),
 			PaddingRight = UDim.new(0, CodeModule.Padding + 3),
-			--PaddingBottom = UDim.new(0,CodeModule.Padding),
 		}),
 		New("UIListLayout", {
 			Padding = UDim.new(0, CodeModule.Padding),
@@ -147,22 +179,22 @@ function Code.New(Code, Window, Parent, Callback, UIScale)
 	})
 
 	local CodeFrame, CodeFrameModule = Creator.NewRoundFrame(CodeModule.Radius, "Squircle", {
-		-- ThemeTag = {
-		--     ImageColor3 = "Text"
-		-- },
-		ImageColor3 = Color3.fromHex("#212121"),
-		ImageTransparency = 0.035,
-		Size = Code.Height ~= nil
-				and UDim2.new(1, 0, Code.Height.Scale, Code.Height.Offset == 0 and -20 * 2 or Code.Height.Offset)
+		ThemeTag = {
+			ImageColor3 = "ElementBackground",
+		},
+		ImageColor3 = Color3.fromHex("#161618"),
+		ImageTransparency = 0.04,
+		Size = CodeCfg.Height ~= nil
+				and UDim2.new(1, 0, CodeCfg.Height.Scale, CodeCfg.Height.Offset == 0 and -40 or CodeCfg.Height.Offset)
 			or UDim2.new(1, 0, 0, 20 + (CodeModule.Padding * 2)),
-		AutomaticSize = Code.Height ~= nil and "None" or "Y",
+		AutomaticSize = CodeCfg.Height ~= nil and "None" or "Y",
 		Parent = Parent,
 	}, {
 		OutlineFrame,
 		New("Frame", {
 			BackgroundTransparency = 1,
-			Size = UDim2.new(1, 0, Code.Height ~= nil and 1 or 0, 0),
-			AutomaticSize = Code.Height ~= nil and "None" or "Y",
+			Size = UDim2.new(1, 0, CodeCfg.Height ~= nil and 1 or 0, 0),
+			AutomaticSize = CodeCfg.Height ~= nil and "None" or "Y",
 		}, {
 			TopbarFrame,
 			ScrollingFrame,
@@ -181,59 +213,87 @@ function Code.New(Code, Window, Parent, Callback, UIScale)
 	CodeModule.TopbarFrame = TopbarFrame
 	CodeModule.TopbarFrameModule = TopbarFrameModule
 
-	Creator.AddSignal(TextLabel:GetPropertyChangedSignal("TextBounds"), function()
-		if Code.Height ~= nil then
-			ScrollingFrame.Size = UDim2.new(1, 0, 1, Code.Title ~= nil and -(20 + (CodeModule.Padding * 2)) or nil)
-		else
-			ScrollingFrame.Size =
-				UDim2.new(1, 0, 0, (TextLabel.TextBounds.Y / (UIScale or 1)) + ((CodeModule.Padding + 3) * 2))
+	local function UpdateHeight()
+		if destroyed then
+			return
 		end
+		if CodeCfg.Height ~= nil then
+			ScrollingFrame.Size = UDim2.new(1, 0, 1, CodeCfg.Title ~= nil and -TopbarHeight or 0)
+		else
+			ScrollingFrame.Size = UDim2.new(
+				1,
+				0,
+				0,
+				(TextLabel.TextBounds.Y / GetUIScale()) + ((CodeModule.Padding + 3) * 2)
+			)
+		end
+	end
+
+	Creator.AddSignal(TextLabel:GetPropertyChangedSignal("TextBounds"), UpdateHeight)
+	Creator.AddSignal(CodeFrame.Destroying, function()
+		destroyed = true
 	end)
 
 	function CodeModule.Set(code)
-		TextLabel.Text = Highlighter.run(code, Code.CodeTheme)
+		if destroyed then
+			return
+		end
+		TextLabel.Text = Highlighter.run(tostring(code or ""), BuildCodeTheme(CodeCfg.CodeTheme))
 	end
 
 	function CodeModule.Destroy()
-		CodeFrame:Destroy()
-		CodeModule = nil
+		if destroyed then
+			return
+		end
+		destroyed = true
+		if CodeFrame then
+			CodeFrame:Destroy()
+		end
 	end
 
-	CodeModule.Set(Code.Code)
+	CodeModule.Set(CodeCfg.Code)
 
 	if CopyButton then
-		Creator.AddSignal(CopyButton.InputBegan, function(Input: InputObject)
+		Creator.AddSignal(CopyButton.InputBegan, function(Input)
 			if
 				Input.UserInputType == Enum.UserInputType.MouseButton1
 				or Input.UserInputType == Enum.UserInputType.Touch
 			then
-				Tween(CopyButton.Button, 0.05, { ImageTransparency = 0.95 }):Play()
-				Tween(CopyButton.Button.UIScale, 0.05, { Scale = 0.9 }):Play()
+				Tween(CopyButton.Button, 0.06, { ImageTransparency = 0.84 }):Play()
+				Tween(CopyButton.Button.UIScale, 0.06, { Scale = 0.92 }):Play()
 			end
 		end)
 		Creator.AddSignal(CopyButton.InputEnded, function()
-			Tween(CopyButton.Button, 0.08, { ImageTransparency = 1 }):Play()
+			Tween(CopyButton.Button, 0.08, { ImageTransparency = 0.94 }):Play()
 			Tween(CopyButton.Button.UIScale, 0.08, { Scale = 1 }):Play()
 		end)
 		Creator.AddSignal(CopyButton.MouseButton1Click, function()
-			if Callback then
-				Callback()
-				local CheckIcon = Creator.Icon("check")
-				if CheckIcon then
-					CopyButton.Button.ImageLabel.Image = CheckIcon[1]
-					CopyButton.Button.ImageLabel.ImageRectSize = CheckIcon[2].ImageRectSize
-					CopyButton.Button.ImageLabel.ImageRectOffset = CheckIcon[2].ImageRectPosition
-				end
-
-				task.delay(1, function()
-					local CopyIcon = Creator.Icon("copy")
-					if CopyIcon then
-						CopyButton.Button.ImageLabel.Image = CopyIcon[1]
-						CopyButton.Button.ImageLabel.ImageRectSize = CopyIcon[2].ImageRectSize
-						CopyButton.Button.ImageLabel.ImageRectOffset = CopyIcon[2].ImageRectPosition
-					end
-				end)
+			if destroyed or not Callback then
+				return
 			end
+			Callback()
+			copyResetSeq = copyResetSeq + 1
+			local mySeq = copyResetSeq
+			local CheckIcon = Creator.Icon("check")
+			if CheckIcon and CopyButton.Button and CopyButton.Button:FindFirstChild("ImageLabel") then
+				CopyButton.Button.ImageLabel.Image = CheckIcon[1]
+				CopyButton.Button.ImageLabel.ImageRectSize = (CheckIcon[2] and CheckIcon[2].ImageRectSize) or Vector2.new(0, 0)
+				CopyButton.Button.ImageLabel.ImageRectOffset = (CheckIcon[2] and CheckIcon[2].ImageRectPosition) or Vector2.new(0, 0)
+			end
+
+			task.delay(1, function()
+				if destroyed or copyResetSeq ~= mySeq or not CopyButton or not CopyButton.Parent then
+					return
+				end
+				local btn = CopyButton:FindFirstChild("Button")
+				local img = btn and btn:FindFirstChild("ImageLabel")
+				local CopyIcon = Creator.Icon("copy")
+				if img and CopyIcon then
+					img.Image = CopyIcon[1]
+					img.ImageRectSize = (CopyIcon[2] and CopyIcon[2].ImageRectSize) or Vector2.new(0, 0)
+					img.ImageRectOffset = (CopyIcon[2] and CopyIcon[2].ImageRectPosition) or Vector2.new(0, 0)
+				end
+			end)
 		end)
 	end
 

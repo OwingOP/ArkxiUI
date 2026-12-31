@@ -12,7 +12,7 @@ local ArkxiUI = {
 	UIScale = 1,
 
 	ConfigManager = nil,
-	Version = "0.0.0",
+	Version = "2.1.0-Arkxi",
 
 	Services = require("./utils/services/Init"),
 
@@ -44,7 +44,7 @@ end
 
 local CurInput = ArkxiUI.GenerateGUID()
 
-UserInputService.InputBegan:Connect(function(Input, GameProcessed)
+ArkxiUI.Creator.AddSignal(UserInputService.InputBegan, function(Input, GameProcessed)
 	--[[if GameProcessed then
 		return
 	end]]
@@ -59,12 +59,10 @@ UserInputService.InputBegan:Connect(function(Input, GameProcessed)
 			end
 
 			ArkxiUI.CurrentInput = CurInput
-			--print(CurInput)
-			--ArkxiUI.InputStartedOnUI = false
 		end
 	end)
 end)
-UserInputService.InputEnded:Connect(function(Input, GameProcessed)
+ArkxiUI.Creator.AddSignal(UserInputService.InputEnded, function(Input, GameProcessed)
 	if Input.UserInputType == Enum.UserInputType.MouseButton1 or Input.UserInputType == Enum.UserInputType.Touch then
 		if ArkxiUI.CurrentInput and ArkxiUI.CurrentInput ~= CurInput then
 			return
@@ -107,18 +105,12 @@ ArkxiUI.ScreenGui = New("ScreenGui", {
 	Parent = GUIParent,
 	IgnoreGuiInset = true,
 	ScreenInsets = "None",
-	DisplayOrder = -99999,
+	DisplayOrder = 10,
 }, {
 
 	New("Folder", {
 		Name = "Window",
 	}),
-	-- New("Folder", {
-	--     Name = "Notifications"
-	-- }),
-	-- New("Folder", {
-	--     Name = "Dropdowns"
-	-- }),
 	New("Folder", {
 		Name = "KeySystem",
 	}),
@@ -130,24 +122,42 @@ ArkxiUI.ScreenGui = New("ScreenGui", {
 	}),
 })
 
-ArkxiUI.NotificationGui = New("ScreenGui", {
-	Name = "ArkxiUI/Notifications",
-	Parent = GUIParent,
-	IgnoreGuiInset = true,
-})
 ArkxiUI.DropdownGui = New("ScreenGui", {
 	Name = "ArkxiUI/Dropdowns",
 	Parent = GUIParent,
 	IgnoreGuiInset = true,
+	ScreenInsets = "None",
+	DisplayOrder = 20,
+})
+ArkxiUI.NotificationGui = New("ScreenGui", {
+	Name = "ArkxiUI/Notifications",
+	Parent = GUIParent,
+	IgnoreGuiInset = true,
+	ScreenInsets = "None",
+	DisplayOrder = 30,
+})
+ArkxiUI.OverlayGui = New("ScreenGui", {
+	Name = "ArkxiUI/Overlays",
+	Parent = GUIParent,
+	IgnoreGuiInset = true,
+	ScreenInsets = "None",
+	DisplayOrder = 40,
+}, {
+	New("Folder", {
+		Name = "Popups",
+	}),
 })
 ArkxiUI.TooltipGui = New("ScreenGui", {
 	Name = "ArkxiUI/Tooltips",
 	Parent = GUIParent,
 	IgnoreGuiInset = true,
+	ScreenInsets = "None",
+	DisplayOrder = 50,
 })
 ProtectGui(ArkxiUI.ScreenGui)
-ProtectGui(ArkxiUI.NotificationGui)
 ProtectGui(ArkxiUI.DropdownGui)
+ProtectGui(ArkxiUI.NotificationGui)
+ProtectGui(ArkxiUI.OverlayGui)
 ProtectGui(ArkxiUI.TooltipGui)
 
 Creator.Init(ArkxiUI)
@@ -156,17 +166,20 @@ function ArkxiUI:SetParent(parent)
 	if ArkxiUI.ScreenGui then
 		ArkxiUI.ScreenGui.Parent = parent
 	end
+	if ArkxiUI.DropdownGui then
+		ArkxiUI.DropdownGui.Parent = parent
+	end
 	if ArkxiUI.NotificationGui then
 		ArkxiUI.NotificationGui.Parent = parent
 	end
-	if ArkxiUI.DropdownGui then
-		ArkxiUI.DropdownGui.Parent = parent
+	if ArkxiUI.OverlayGui then
+		ArkxiUI.OverlayGui.Parent = parent
 	end
 	if ArkxiUI.TooltipGui then
 		ArkxiUI.TooltipGui.Parent = parent
 	end
 end
-math.clamp(ArkxiUI.TransparencyValue, 0, 1)
+ArkxiUI.TransparencyValue = math.clamp(tonumber(ArkxiUI.TransparencyValue) or 0.15, 0, 1)
 
 local Holder = ArkxiUI.NotificationModule.Init(ArkxiUI.NotificationGui)
 
@@ -212,13 +225,13 @@ function ArkxiUI:GetThemes()
 	return ArkxiUI.Themes
 end
 function ArkxiUI:GetCurrentTheme()
-	return ArkxiUI.Theme.Name
+	return ArkxiUI.Theme and ArkxiUI.Theme.Name or nil
 end
 function ArkxiUI:GetTransparency()
 	return ArkxiUI.Transparent or false
 end
 function ArkxiUI:GetWindowSize()
-	return ArkxiUI.Window.UIElements.Main.Size
+	return ArkxiUI.Window and ArkxiUI.Window.UIElements and ArkxiUI.Window.UIElements.Main and ArkxiUI.Window.UIElements.Main.Size or nil
 end
 function ArkxiUI:Localization(LocalizationConfig)
 	return ArkxiUI.LocalizationModule:New(LocalizationConfig, Creator)
@@ -292,7 +305,8 @@ end
 
 function ArkxiUI:Popup(PopupConfig)
 	PopupConfig.ArkxiUI = ArkxiUI
-	return require("./components/popup/Init").new(PopupConfig, ArkxiUI.ScreenGui.Popups)
+	local popupParent = (ArkxiUI.OverlayGui and ArkxiUI.OverlayGui:FindFirstChild("Popups")) or ArkxiUI.ScreenGui.Popups
+	return require("./components/popup/Init").new(PopupConfig, popupParent)
 end
 
 ArkxiUI.Themes = require("./themes/Init")(ArkxiUI, Creator)
@@ -327,10 +341,12 @@ function ArkxiUI:CreateWindow(Config)
 
 	local CanLoadWindow = true
 
-	local Theme = ArkxiUI.Themes[Config.Theme or "Arkxi-Theme"]
+	local Theme = ArkxiUI.Themes[Config.Theme or "Arkxi-Theme"] or ArkxiUI.Themes["Arkxi-Theme"]
 
-	--ArkxiUI.Theme = Theme
-	Creator.SetTheme(Theme)
+	if Theme then
+		ArkxiUI.Theme = Theme
+		Creator.SetTheme(Theme)
+	end
 
 	local hwid = gethwid or function()
 		return Players.LocalPlayer.UserId

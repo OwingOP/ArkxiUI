@@ -3,6 +3,14 @@ local Creator
 local DynamicShapeModule = {
 	New = nil,
 	Init = nil,
+	Radii = {
+		Window  = 24,
+		Panel   = 18,
+		Card    = 12,
+		Control = 9,
+		Mini    = 6,
+		Pill    = 999,
+	},
 	Shapes = {
 		Circle = {
 			Image = "rbxassetid://111665032676235",
@@ -150,12 +158,14 @@ function DynamicShapeModule:New(Radius, Type, Properties, Children, IsButton, Is
 		return Wrapper
 	end
 
-	function Wrapper:SetType(NewType)
+	function Wrapper:SetType(NewType, SkipRadius)
 		Wrapper.Type = NewType
 		local Shape = GetShape(NewType)
 		ImageLabel.Image = Shape.Image
 		ImageLabel.SliceCenter = Shape.Rect
-		Wrapper:SetRadius(Wrapper.Radius)
+		if not SkipRadius then
+			Wrapper:SetRadius(Wrapper.Radius)
+		end
 		return Wrapper
 	end
 
@@ -167,10 +177,14 @@ function DynamicShapeModule:New(Radius, Type, Properties, Children, IsButton, Is
 		return Wrapper.Type
 	end
 
+	Wrapper:SetType(Type, true)
 	Wrapper:SetRadius(Radius)
-	Wrapper:SetType(Type)
 
-	Creator.AddSignal(ImageLabel:GetPropertyChangedSignal("AbsoluteSize"), function()
+	local sizeConn
+	sizeConn = Creator.AddSignal(ImageLabel:GetPropertyChangedSignal("AbsoluteSize"), function()
+		if not ImageLabel or not ImageLabel.Parent then
+			return
+		end
 		local Shape = GetShape(Wrapper.Type)
 		if Shape.AutoChange == false then
 			return
@@ -180,8 +194,12 @@ function DynamicShapeModule:New(Radius, Type, Properties, Children, IsButton, Is
 			local Glass = string.find(Wrapper.Type, "Glass") and "Glass" or nil
 			local Outline = string.find(Wrapper.Type, "Outline") and "Outline" or nil
 
-			local X = math.round(ImageLabel.AbsoluteSize.X / Creator.UIScale)
-			local Y = math.round(ImageLabel.AbsoluteSize.Y / Creator.UIScale)
+			local liveScale = math.max((Creator and Creator.UIScale) or 1, 0.05)
+			local X = math.round(ImageLabel.AbsoluteSize.X / liveScale)
+			local Y = math.round(ImageLabel.AbsoluteSize.Y / liveScale)
+			if X <= 0 or Y <= 0 then
+				return
+			end
 
 			local effectiveRadius = Wrapper.Radius ~= 0 and Wrapper.Radius or math.min(X, Y) / 2
 			local SquircleRatio = DynamicShapeModule.Shapes.Squircle.Radius / 1024
@@ -214,6 +232,28 @@ function DynamicShapeModule:New(Radius, Type, Properties, Children, IsButton, Is
 			end
 		end
 	end)
+
+	if ImageLabel.Destroying then
+		local destroyConn
+		destroyConn = Creator.AddSignal(ImageLabel.Destroying, function()
+			if sizeConn then
+				if Creator.RemoveSignal then
+					Creator.RemoveSignal(sizeConn)
+				else
+					pcall(function() sizeConn:Disconnect() end)
+				end
+				sizeConn = nil
+			end
+			if destroyConn then
+				if Creator.RemoveSignal then
+					Creator.RemoveSignal(destroyConn)
+				else
+					pcall(function() destroyConn:Disconnect() end)
+				end
+				destroyConn = nil
+			end
+		end)
+	end
 
 	return ImageLabel, Wrapper
 end
