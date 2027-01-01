@@ -91,9 +91,10 @@ function Element:New(Config)
 
 	function Toggle:Set(v, isCallback, isAnim)
 		if CanCallback then
-			ToggleFunc:Set(v, isCallback, isAnim or false)
-			Toggled = v
-			Toggle.Value = v
+			local nextVal = v == true
+			Toggled = nextVal
+			Toggle.Value = nextVal
+			ToggleFunc:Set(nextVal, isCallback, isAnim or false)
 		end
 	end
 
@@ -113,7 +114,8 @@ function Element:New(Config)
 					)
 				then
 					if Config.ArkxiUI.CurrentInput and Config.ArkxiUI.CurrentInput ~= CurInput then
-						return
+						-- Prevent permanently stuck CurrentInput from locking all toggles
+						Config.ArkxiUI.CurrentInput = nil
 					end
 
 					Config.ArkxiUI.CurrentInput = CurInput

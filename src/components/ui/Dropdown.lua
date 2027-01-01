@@ -44,6 +44,7 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 	local DropdownModule = {}
 	local destroyed = false
 	local openSeq = 0
+	local openedAt = 0
 
 	if not Dropdown.Callback then
 		Type = "Menu"
@@ -701,6 +702,7 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		end
 		openSeq = openSeq + 1
 		local mySeq = openSeq
+		openedAt = os.clock()
 		Dropdown.Opened = true
 		Dropdown.UIElements.Menu.ImageColor3 = GetThemeColor("DropdownBackground", "#141417")
 		Dropdown.UIElements.Menu.Visible = true
@@ -783,6 +785,9 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		if destroyed or not Dropdown.Opened then
 			return
 		end
+		if os.clock() - openedAt < 0.12 then
+			return
+		end
 		if
 			Input.UserInputType ~= Enum.UserInputType.MouseButton1
 			and Input.UserInputType ~= Enum.UserInputType.Touch
@@ -798,21 +803,21 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		end
 
 		local px = Input.Position.X
-		local menuPy = GetScreenY(Input.Position.Y, dropdownGui)
-		local btnPy = GetScreenY(Input.Position.Y, buttonGui)
+		local rawPy = Input.Position.Y
+		local menuPy = GetScreenY(rawPy, dropdownGui)
+		local btnPy = GetScreenY(rawPy, buttonGui)
 
 		local btnPos, btnSize = triggerButton.AbsolutePosition, triggerButton.AbsoluteSize
 		local menuPos, menuSize = menuCanvas.AbsolutePosition, menuCanvas.AbsoluteSize
 
-		local isClickOnDropdown = px >= btnPos.X
-			and px <= btnPos.X + btnSize.X
-			and btnPy >= btnPos.Y
-			and btnPy <= btnPos.Y + btnSize.Y
+		local function hitRect(pos, sz, y1, y2)
+			local inX = px >= pos.X and px <= pos.X + sz.X
+			local inY = (y1 >= pos.Y and y1 <= pos.Y + sz.Y) or (y2 >= pos.Y and y2 <= pos.Y + sz.Y)
+			return inX and inY
+		end
 
-		local isClickOnMenu = px >= menuPos.X
-			and px <= menuPos.X + menuSize.X
-			and menuPy >= menuPos.Y
-			and menuPy <= menuPos.Y + menuSize.Y
+		local isClickOnDropdown = hitRect(btnPos, btnSize, rawPy, btnPy)
+		local isClickOnMenu = hitRect(menuPos, menuSize, rawPy, menuPy)
 
 		if Config.Window.CanDropdown ~= false and not isClickOnDropdown and not isClickOnMenu then
 			DropdownModule:Close()

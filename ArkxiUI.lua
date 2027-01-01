@@ -1605,11 +1605,27 @@ function Creator.New(Name, Properties, Children)
 	return Object
 end
 
+local TweenInfoCache = {}
 function Creator.Tween(Object, Time, Properties, ...)
-	if ArkxiUI and ArkxiUI.ReducedMotion then
+	if not Object or not Properties then
+		return { Play = function() end, Cancel = function() end, Completed = { Connect = function() return { Disconnect = function() end } end } }
+	end
+	if ArkxiUI and (ArkxiUI.ReducedMotion or ArkxiUI.ReducedMotionEnabled) then
 		Time = 0
 	end
-	local tw = TweenService:Create(Object, TweenInfo.new(Time, ...), Properties)
+	local info
+	if select("#", ...) <= 2 then
+		local style, dir = ...
+		local key = tostring(Time) .. ":" .. tostring(style or "Q") .. ":" .. tostring(dir or "O")
+		info = TweenInfoCache[key]
+		if not info then
+			info = TweenInfo.new(Time, ...)
+			TweenInfoCache[key] = info
+		end
+	else
+		info = TweenInfo.new(Time, ...)
+	end
+	local tw = TweenService:Create(Object, info, Properties)
 	if Object and type(Properties) == "table" then
 		local map = ActiveTweens[Object]
 		if not map then
@@ -1728,7 +1744,7 @@ function Creator.SetDraggable(can)
 	Creator.CanDraggable = can
 end
 
-function Creator.Drag(mainFrame, dragFrames, ondrag)
+function Creator.Drag(mainFrame, dragFrames, ondrag, dragFadeOpts)
 	local CurInput = ArkxiUI.GenerateGUID()
 
 	local currentDragFrame = nil
@@ -1737,6 +1753,97 @@ function Creator.Drag(mainFrame, dragFrames, ondrag)
 	local activeInput = nil
 	local dragConns = {}
 	local destroyed = false
+	local dragSnapshot = nil
+	local fadeRestoreGen = 0
+
+	local function applyDragFade(active)
+		if not dragFadeOpts or dragFadeOpts.Enabled == false or not mainFrame then
+			return
+		end
+		if ArkxiUI and (ArkxiUI.ReducedMotion or ArkxiUI.ReducedMotionEnabled) then
+			return
+		end
+		local fadeDur = active and (dragFadeOpts.Duration or 0.16) or (dragFadeOpts.RestoreDuration or 0.22)
+		if active then
+			fadeRestoreGen = fadeRestoreGen + 1
+			if dragSnapshot then
+				for _, entry in ipairs(dragSnapshot) do
+					if entry.obj and entry.obj.Parent then
+						Tween(entry.obj, fadeDur, { [entry.prop] = entry.target }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+					end
+				end
+				return
+			end
+			dragSnapshot = {}
+			local bgTarget = dragFadeOpts.BackgroundAlpha or 0.54
+			local contentTarget = dragFadeOpts.ContentAlpha or 0.42
+			local targets = { mainFrame }
+			local okDesc, desc = pcall(function() return mainFrame:GetDescendants() end)
+			if okDesc and type(desc) == "table" then
+				for _, d in ipairs(desc) do
+					targets[#targets + 1] = d
+				end
+			end
+			for _, obj in ipairs(targets) do
+				local skip = false
+				pcall(function()
+					if obj:GetAttribute("NoDragFade") == true then skip = true end
+				end)
+				if not skip then
+					if obj:IsA("UIStroke") then
+						local orig = obj.Transparency
+						if orig < 0.99 then
+							local tgt = math.max(orig, bgTarget)
+							dragSnapshot[#dragSnapshot + 1] = { obj = obj, prop = "Transparency", orig = orig, target = tgt }
+							Tween(obj, fadeDur, { Transparency = tgt }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+						end
+					elseif obj:IsA("ImageLabel") or obj:IsA("ImageButton") then
+						local orig = obj.ImageTransparency
+						if orig < 0.99 then
+							local tgt = math.max(orig, contentTarget)
+							dragSnapshot[#dragSnapshot + 1] = { obj = obj, prop = "ImageTransparency", orig = orig, target = tgt }
+							Tween(obj, fadeDur, { ImageTransparency = tgt }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+						end
+					elseif obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox") then
+						local orig = obj.TextTransparency
+						if orig < 0.99 then
+							local tgt = math.max(orig, contentTarget)
+							dragSnapshot[#dragSnapshot + 1] = { obj = obj, prop = "TextTransparency", orig = orig, target = tgt }
+							Tween(obj, fadeDur, { TextTransparency = tgt }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+						end
+					elseif obj:IsA("Frame") or obj:IsA("ScrollingFrame") then
+						local orig = obj.BackgroundTransparency
+						if orig < 0.99 then
+							local tgt = math.max(orig, bgTarget)
+							dragSnapshot[#dragSnapshot + 1] = { obj = obj, prop = "BackgroundTransparency", orig = orig, target = tgt }
+							Tween(obj, fadeDur, { BackgroundTransparency = tgt }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+						end
+					end
+				end
+			end
+		else
+			if not dragSnapshot then
+				return
+			end
+			fadeRestoreGen = fadeRestoreGen + 1
+			local myGen = fadeRestoreGen
+			local snap = dragSnapshot
+			for _, entry in ipairs(snap) do
+				if entry.obj and entry.obj.Parent then
+					Tween(entry.obj, fadeDur, { [entry.prop] = entry.orig }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+				end
+			end
+			if destroyed then
+				dragSnapshot = nil
+			else
+				task.delay(fadeDur + 0.03, function()
+					if fadeRestoreGen == myGen then
+						dragSnapshot = nil
+					end
+				end)
+			end
+		end
+	end
 
 	local DragModule = {
 		CanDraggable = true,
@@ -1824,6 +1931,7 @@ function Creator.Drag(mainFrame, dragFrames, ondrag)
 					currentDragFrame = dragFrame
 					dragStart = input.Position
 					startPos = mainFrame.Position
+					applyDragFade(true)
 
 					if ondrag and typeof(ondrag) == "function" then
 						ondrag(true, currentDragFrame)
@@ -1868,6 +1976,7 @@ function Creator.Drag(mainFrame, dragFrames, ondrag)
 			dragging = false
 			activeInput = nil
 			currentDragFrame = nil
+			applyDragFade(false)
 
 			if ondrag and typeof(ondrag) == "function" then
 				ondrag(false, nil)
@@ -1890,6 +1999,7 @@ function Creator.Drag(mainFrame, dragFrames, ondrag)
 		dragging = false
 		activeInput = nil
 		currentDragFrame = nil
+		applyDragFade(false)
 		for i = #dragConns, 1, -1 do
 			local c = dragConns[i]
 			dragConns[i] = nil
@@ -8665,7 +8775,7 @@ function Toggle.New(Value, Icon, IconSize, Parent, Callback, NewElement, Config)
 			local deltaX = math.abs(inputChanged.Position.X - startMouseX) / scale
 			local deltaY = math.abs(inputChanged.Position.Y - startMouseY) / scale
 
-			if not hasDragged and deltaY > 12 and deltaY > deltaX then
+			if not hasDragged and deltaY > 20 and deltaY > deltaX * 1.4 then
 				isScrolling = true
 				return
 			end
@@ -8704,7 +8814,7 @@ function Toggle.New(Value, Icon, IconSize, Parent, Callback, NewElement, Config)
 				ThumbBar.UIScale.Scale = 1
 			end
 
-			if isScrolling then
+			if isScrolling and not hasDragged then
 				ApplyVisualState(OwnerToggle.Value == true, false)
 				return
 			end
@@ -9057,9 +9167,10 @@ function Element:New(Config)
 
 	function Toggle:Set(v, isCallback, isAnim)
 		if CanCallback then
-			ToggleFunc:Set(v, isCallback, isAnim or false)
-			Toggled = v
-			Toggle.Value = v
+			local nextVal = v == true
+			Toggled = nextVal
+			Toggle.Value = nextVal
+			ToggleFunc:Set(nextVal, isCallback, isAnim or false)
 		end
 	end
 
@@ -9079,7 +9190,8 @@ function Element:New(Config)
 					)
 				then
 					if Config.ArkxiUI.CurrentInput and Config.ArkxiUI.CurrentInput ~= CurInput then
-						return
+						-- Prevent permanently stuck CurrentInput from locking all toggles
+						Config.ArkxiUI.CurrentInput = nil
 					end
 
 					Config.ArkxiUI.CurrentInput = CurInput
@@ -9692,6 +9804,12 @@ function ScrollWheel.New(_, Config)
 	local dragging = false
 	local dragConn, endConn, inertiaConn
 	local destroyed = false
+	local ScrollingFrameParent = Config.Tab and Config.Tab.UIElements and Config.Tab.UIElements.ContainerFrame
+	local function restoreTabScroll()
+		if ScrollingFrameParent and ScrollingFrameParent.Parent then
+			ScrollingFrameParent.ScrollingEnabled = true
+		end
+	end
 
 	local function buildItems()
 		for _, lbl in ipairs(Items) do
@@ -9819,6 +9937,9 @@ function ScrollWheel.New(_, Config)
 		end
 		stopInertia()
 		dragging = true
+		if ScrollingFrameParent and ScrollingFrameParent.Parent then
+			ScrollingFrameParent.ScrollingEnabled = false
+		end
 		local lastY = inp.Position.Y
 		local maxScroll = math.max(0, (#Values - 1) * RowH)
 		local rawScroll = scrollPos
@@ -9856,6 +9977,7 @@ function ScrollWheel.New(_, Config)
 				return
 			end
 			dragging = false
+			restoreTabScroll()
 			if dragConn then dragConn:Disconnect(); dragConn = nil end
 			if endConn then endConn:Disconnect(); endConn = nil end
 			startMomentum()
@@ -9891,6 +10013,7 @@ function ScrollWheel.New(_, Config)
 
 	Creator.AddSignal(WheelBox.Destroying, function()
 		destroyed = true
+		restoreTabScroll()
 		stopInertia()
 		if dragConn then dragConn:Disconnect(); dragConn = nil end
 		if endConn then endConn:Disconnect(); endConn = nil end
@@ -10792,6 +10915,7 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 	local DropdownModule = {}
 	local destroyed = false
 	local openSeq = 0
+	local openedAt = 0
 
 	if not Dropdown.Callback then
 		Type = "Menu"
@@ -11449,6 +11573,7 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		end
 		openSeq = openSeq + 1
 		local mySeq = openSeq
+		openedAt = os.clock()
 		Dropdown.Opened = true
 		Dropdown.UIElements.Menu.ImageColor3 = GetThemeColor("DropdownBackground", "#141417")
 		Dropdown.UIElements.Menu.Visible = true
@@ -11531,6 +11656,9 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		if destroyed or not Dropdown.Opened then
 			return
 		end
+		if os.clock() - openedAt < 0.12 then
+			return
+		end
 		if
 			Input.UserInputType ~= Enum.UserInputType.MouseButton1
 			and Input.UserInputType ~= Enum.UserInputType.Touch
@@ -11546,21 +11674,21 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		end
 
 		local px = Input.Position.X
-		local menuPy = GetScreenY(Input.Position.Y, dropdownGui)
-		local btnPy = GetScreenY(Input.Position.Y, buttonGui)
+		local rawPy = Input.Position.Y
+		local menuPy = GetScreenY(rawPy, dropdownGui)
+		local btnPy = GetScreenY(rawPy, buttonGui)
 
 		local btnPos, btnSize = triggerButton.AbsolutePosition, triggerButton.AbsoluteSize
 		local menuPos, menuSize = menuCanvas.AbsolutePosition, menuCanvas.AbsoluteSize
 
-		local isClickOnDropdown = px >= btnPos.X
-			and px <= btnPos.X + btnSize.X
-			and btnPy >= btnPos.Y
-			and btnPy <= btnPos.Y + btnSize.Y
+		local function hitRect(pos, sz, y1, y2)
+			local inX = px >= pos.X and px <= pos.X + sz.X
+			local inY = (y1 >= pos.Y and y1 <= pos.Y + sz.Y) or (y2 >= pos.Y and y2 <= pos.Y + sz.Y)
+			return inX and inY
+		end
 
-		local isClickOnMenu = px >= menuPos.X
-			and px <= menuPos.X + menuSize.X
-			and menuPy >= menuPos.Y
-			and menuPy <= menuPos.Y + menuSize.Y
+		local isClickOnDropdown = hitRect(btnPos, btnSize, rawPy, btnPy)
+		local isClickOnMenu = hitRect(menuPos, menuSize, rawPy, menuPy)
 
 		if Config.Window.CanDropdown ~= false and not isClickOnDropdown and not isClickOnMenu then
 			DropdownModule:Close()
@@ -13072,6 +13200,13 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 	end
 
 	local CurInput = ArkxiUI.GenerateGUID()
+	local ScrollingFrameParent = Config.Tab and Config.Tab.UIElements and Config.Tab.UIElements.ContainerFrame
+
+	local function RestoreTabScroll()
+		if ScrollingFrameParent and ScrollingFrameParent.Parent then
+			ScrollingFrameParent.ScrollingEnabled = true
+		end
+	end
 
 	local function BeginSliderDrag(sliderName, input, updater)
 		if
@@ -13089,6 +13224,9 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		ArkxiUI.CurrentInput = CurInput
 		ActiveSlider = sliderName
 		activeInput = input
+		if ScrollingFrameParent and ScrollingFrameParent.Parent then
+			ScrollingFrameParent.ScrollingEnabled = false
+		end
 		updater(ToGuiPosition(input.Position, ArkxiUI.ScreenGui))
 	end
 
@@ -13144,12 +13282,14 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		end
 		ActiveSlider = nil
 		activeInput = nil
+		RestoreTabScroll()
 		if ArkxiUI.CurrentInput == CurInput then
 			ArkxiUI.CurrentInput = nil
 		end
 	end))
 
 	Track(Creator.AddSignal(ColorpickerFrame.UIElements.Main.Destroying, function()
+		RestoreTabScroll()
 		CleanupConnections()
 	end))
 
@@ -14575,6 +14715,7 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 		TabCount = 0,
 		ToolTipParent = ToolTipParent,
 		TabHighlight = TabHighlight,
+		_tabGen = 0,
 		OnChangeFunc = function() end,
 	}
 
@@ -15186,59 +15327,60 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 		if not targetTab or targetTab.Locked then
 			return
 		end
+		TabModule._tabGen = (TabModule._tabGen or 0) + 1
+		local myGen = TabModule._tabGen
 		TabModule.SelectedTab = TabIndex
 
-		local dur = getDur(0.15)
+		local dur = getDur(0.18)
 		for _, TabObject in next, TabModule.Tabs do
 			if not TabObject.Locked then
+				local isTarget = (TabObject == targetTab)
 				Tween(TabObject.UIElements.Main, dur, {
-					ImageTransparency = 1,
-				}):Play()
+					ImageTransparency = isTarget and (Creator.GetThemeProperty("TabBackgroundActiveTransparency", Creator.Theme) or 0) or 1,
+				}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 				if TabObject.Border then
 					Creator.SetThemeTag(TabObject.UIElements.Main.Outline, {
-						ImageTransparency = "TabBorderTransparency",
+						ImageTransparency = isTarget and "TabBorderTransparencyActive" or "TabBorderTransparency",
 					}, dur)
 				end
 				Creator.SetThemeTag(TabObject.UIElements.Main.Frame.TextLabel, {
-					TextTransparency = "TabTextTransparency",
+					TextTransparency = isTarget and "TabTextTransparencyActive" or "TabTextTransparency",
 				}, dur)
 				if TabObject.UIElements.Icon and not TabObject.IconColor then
 					local iconImg = TabObject.UIElements.Icon:FindFirstChild("ImageLabel")
 					if iconImg then
 						Creator.SetThemeTag(iconImg, {
-							ImageTransparency = "TabIconTransparency",
+							ImageTransparency = isTarget and "TabIconTransparencyActive" or "TabIconTransparency",
 						}, dur)
 					end
 				end
-				TabObject.Selected = false
+				TabObject.Selected = isTarget
 			end
 		end
 
-		Creator.SetThemeTag(targetTab.UIElements.Main, {
-			ImageColor3 = "TabBackgroundActive",
-			ImageTransparency = "TabBackgroundActiveTransparency",
-		}, dur)
-		if targetTab.Border then
-			Creator.SetThemeTag(targetTab.UIElements.Main.Outline, {
-				ImageTransparency = "TabBorderTransparencyActive",
-			}, dur)
-		end
-		Creator.SetThemeTag(targetTab.UIElements.Main.Frame.TextLabel, {
-			TextTransparency = "TabTextTransparencyActive",
-		}, dur)
-		if targetTab.UIElements.Icon and not targetTab.IconColor then
-			local iconImg = targetTab.UIElements.Icon:FindFirstChild("ImageLabel")
-			if iconImg then
-				Creator.SetThemeTag(iconImg, {
-					ImageTransparency = "TabIconTransparencyActive",
-				}, dur)
+		if TabModule.TabHighlight and targetTab.UIElements.Main then
+			local bar = TabModule.TabHighlight
+			local mainPos = targetTab.UIElements.Main.AbsolutePosition
+			if mainPos then
+				local parentPos = bar.Parent and bar.Parent.AbsolutePosition
+				local targetY = mainPos.Y - (parentPos and parentPos.Y or 0)
+				local curX = bar.Position and bar.Position.X
+				local nextPos = UDim2.new(curX and curX.Scale or 0, curX and curX.Offset or 0, 0, targetY)
+				if dur <= 0 or Motion.IsReduced() then
+					bar.Position = nextPos
+					bar.Visible = true
+				else
+					bar.Visible = true
+					Motion.Spring(bar, "Position", nextPos, "Tab")
+				end
 			end
 		end
-		targetTab.Selected = true
 
-		for _, ContainerObject in next, TabModule.Containers do
-			ContainerObject.AnchorPoint = Vector2.new(0, 0.03)
-			ContainerObject.Visible = false
+		for idx, ContainerObject in next, TabModule.Containers do
+			if idx ~= TabIndex then
+				ContainerObject.AnchorPoint = Vector2.new(0, 0.03)
+				ContainerObject.Visible = false
+			end
 		end
 		local activeContainer = TabModule.Containers[TabIndex]
 		if activeContainer then
@@ -15248,15 +15390,23 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 			local scroller = targetTab.UIElements and targetTab.UIElements.ContainerFrame
 			if scroller and (topScrim or botScrim) then
 				local yPos = (scroller.CanvasPosition and scroller.CanvasPosition.Y) or 0
-				if topScrim then topScrim.BackgroundTransparency = yPos > 4 and 0.12 or 1 end
+				if topScrim then topScrim.BackgroundTransparency = yPos > 4 and 0.14 or 1 end
 				local maxY = math.max(0, (scroller.AbsoluteCanvasSize and scroller.AbsoluteCanvasSize.Y or 0) - (scroller.AbsoluteSize and scroller.AbsoluteSize.Y or 0))
-				if botScrim then botScrim.BackgroundTransparency = (maxY > 4 and yPos < maxY - 4) and 0.18 or 1 end
+				if botScrim then botScrim.BackgroundTransparency = (maxY > 4 and yPos < maxY - 4) and 0.20 or 1 end
 			end
 			if dur <= 0 or Motion.IsReduced() then
 				activeContainer.AnchorPoint = Vector2.new(0, 0)
 			else
 				activeContainer.AnchorPoint = Vector2.new(0, 0.028)
-				Motion.Spring(activeContainer, "AnchorPoint", Vector2.new(0, 0), "Tab")
+				Motion.Spring(activeContainer, "AnchorPoint", Vector2.new(0, 0), {
+					response = 0.26,
+					damping = 0.85,
+					onComplete = function()
+						if TabModule._tabGen == myGen and activeContainer and activeContainer.Parent then
+							activeContainer.AnchorPoint = Vector2.new(0, 0)
+						end
+					end,
+				})
 			end
 		end
 
@@ -17180,6 +17330,35 @@ return function(Config)
 					ThemeTag = not isMac and { Color = "WindowTopbarButtonIcon" } or nil,
 				}),
 			})
+		elseif iconName == "search" then
+			return New("Frame", {
+				Size = UDim2.new(0, 14, 0, 14),
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.new(0.5, 0, 0.5, 0),
+				BackgroundTransparency = 1,
+				Name = "FallbackGlyph",
+			}, {
+				New("Frame", {
+					Size = UDim2.new(0, 9, 0, 9),
+					Position = UDim2.new(0, 1, 0, 1),
+					BackgroundTransparency = 1,
+				}, {
+					New("UICorner", { CornerRadius = UDim.new(1, 0) }),
+					New("UIStroke", {
+						Thickness = 1.6,
+						Color = color3,
+						ThemeTag = not isMac and { Color = "WindowTopbarButtonIcon" } or nil,
+					}),
+				}),
+				New("Frame", {
+					Size = UDim2.new(0, 5, 0, 1.6),
+					Position = UDim2.new(0, 8, 0, 10),
+					Rotation = 45,
+					BorderSizePixel = 0,
+					BackgroundColor3 = color3,
+					ThemeTag = not isMac and { BackgroundColor3 = "WindowTopbarButtonIcon" } or nil,
+				}, { New("UICorner", { CornerRadius = UDim.new(1, 0) }) }),
+			})
 		end
 		return nil
 	end
@@ -17345,6 +17524,12 @@ return function(Config)
 
 	-- local Dragged = false
 
+	pcall(function()
+		BottomDragFrame:SetAttribute("NoDragFade", true)
+		if BottomDragFrame.Frame then BottomDragFrame.Frame:SetAttribute("NoDragFade", true) end
+		ResizeHandle:SetAttribute("NoDragFade", true)
+	end)
+
 	local WindowDragModule = Creator.Drag(
 		Window.UIElements.Main,
 		{ Window.UIElements.Main.Main.Topbar, BottomDragFrame.Frame },
@@ -17358,7 +17543,8 @@ return function(Config)
 				Window.Position = Window.UIElements.Main.Position
 				Window.Dragging = dragging
 			end
-		end
+		end,
+		{ Enabled = true, BackgroundAlpha = 0.56, ContentAlpha = 0.44, Duration = 0.16, RestoreDuration = 0.22 }
 	)
 
 	if not IsVideoBG and Window.Background and typeof(Window.Background) == "table" then
@@ -17545,6 +17731,12 @@ return function(Config)
 		end
 	end)
 
+	Window:CreateTopbarButton("Search", "search", function()
+		if Window.OpenCommandPalette then
+			Window:OpenCommandPalette()
+		end
+	end, (Window.Topbar.ButtonsType == "Default" and 996 or 997), true, Color3.fromHex("#A1A1AA"))
+
 	Window:CreateTopbarButton("Minimize", "minus", function()
 		if Window.Close then
 			Window:Close()
@@ -17633,12 +17825,14 @@ return function(Config)
 			end
 			Window.Closed = false
 
-			local dur = (Config.ArkxiUI and (Config.ArkxiUI.ReducedMotion or Config.ArkxiUI.ReducedMotionEnabled)) and 0 or 0.45
-			Window.UIElements.Main.Size = UDim2.new(Window.Size.X.Scale, Window.Size.X.Offset, 0, 100)
-
-			Tween(Window.UIElements.Main, dur, {
-				Size = Window.Size,
-			}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			local dur = (Config.ArkxiUI and (Config.ArkxiUI.ReducedMotion or Config.ArkxiUI.ReducedMotionEnabled)) and 0 or 0.26
+			local winScale = Window.UIElements.Main:FindFirstChildOfClass("UIScale")
+			if not winScale then
+				winScale = New("UIScale", { Parent = Window.UIElements.Main, Scale = 1 })
+			end
+			Window.UIElements.Main.Size = Window.Size
+			winScale.Scale = dur == 0 and 1 or 0.94
+			Tween(winScale, dur, { Scale = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 
 			if Window.UIElements.BackgroundGradient then
 				Tween(Window.UIElements.BackgroundGradient, 0.2, {
@@ -17731,10 +17925,15 @@ return function(Config)
 		Window.CanDropdown = false
 		Window.Closed = true
 
-		local dur = (Config.ArkxiUI and (Config.ArkxiUI.ReducedMotion or Config.ArkxiUI.ReducedMotionEnabled)) and 0 or 0.35
-		Tween(Window.UIElements.Main, dur, {
-			Size = UDim2.new(Window.Size.X.Scale, Window.Size.X.Offset, 0, 0),
-		}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		local dur = (Config.ArkxiUI and (Config.ArkxiUI.ReducedMotion or Config.ArkxiUI.ReducedMotionEnabled)) and 0 or 0.20
+		local winScale = Window.UIElements.Main:FindFirstChildOfClass("UIScale")
+		if winScale then
+			Tween(winScale, dur, { Scale = 0.94 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		else
+			Tween(Window.UIElements.Main, dur, {
+				Size = UDim2.new(Window.Size.X.Scale, Window.Size.X.Offset, 0, 0),
+			}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		end
 		if Window.UIElements.BackgroundGradient then
 			Tween(Window.UIElements.BackgroundGradient, 0.18, {
 				ImageTransparency = 1,
@@ -17911,6 +18110,9 @@ return function(Config)
 			Creator.UIScale = clamped
 		end
 		Tween(Config.ArkxiUI.UIScaleObj, 0.2, { Scale = clamped }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		if Config.ArkxiUI.DropdownScaleObj then
+			Config.ArkxiUI.DropdownScaleObj.Scale = clamped
+		end
 		return Window
 	end
 
@@ -18023,6 +18225,7 @@ return function(Config)
 		TabConfig.Parent = Window.UIElements.SideBar.Frame
 		return TabModule.New(TabConfig, Config.ArkxiUI.UIScale)
 	end
+	Window.ArkxiTab = Window.Tab
 
 	function Window:SelectTab(Tab)
 		TabModule:SelectTab(Tab)

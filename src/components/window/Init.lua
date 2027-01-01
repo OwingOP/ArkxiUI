@@ -1039,6 +1039,35 @@ return function(Config)
 					ThemeTag = not isMac and { Color = "WindowTopbarButtonIcon" } or nil,
 				}),
 			})
+		elseif iconName == "search" then
+			return New("Frame", {
+				Size = UDim2.new(0, 14, 0, 14),
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.new(0.5, 0, 0.5, 0),
+				BackgroundTransparency = 1,
+				Name = "FallbackGlyph",
+			}, {
+				New("Frame", {
+					Size = UDim2.new(0, 9, 0, 9),
+					Position = UDim2.new(0, 1, 0, 1),
+					BackgroundTransparency = 1,
+				}, {
+					New("UICorner", { CornerRadius = UDim.new(1, 0) }),
+					New("UIStroke", {
+						Thickness = 1.6,
+						Color = color3,
+						ThemeTag = not isMac and { Color = "WindowTopbarButtonIcon" } or nil,
+					}),
+				}),
+				New("Frame", {
+					Size = UDim2.new(0, 5, 0, 1.6),
+					Position = UDim2.new(0, 8, 0, 10),
+					Rotation = 45,
+					BorderSizePixel = 0,
+					BackgroundColor3 = color3,
+					ThemeTag = not isMac and { BackgroundColor3 = "WindowTopbarButtonIcon" } or nil,
+				}, { New("UICorner", { CornerRadius = UDim.new(1, 0) }) }),
+			})
 		end
 		return nil
 	end
@@ -1204,6 +1233,12 @@ return function(Config)
 
 	-- local Dragged = false
 
+	pcall(function()
+		BottomDragFrame:SetAttribute("NoDragFade", true)
+		if BottomDragFrame.Frame then BottomDragFrame.Frame:SetAttribute("NoDragFade", true) end
+		ResizeHandle:SetAttribute("NoDragFade", true)
+	end)
+
 	local WindowDragModule = Creator.Drag(
 		Window.UIElements.Main,
 		{ Window.UIElements.Main.Main.Topbar, BottomDragFrame.Frame },
@@ -1217,7 +1252,8 @@ return function(Config)
 				Window.Position = Window.UIElements.Main.Position
 				Window.Dragging = dragging
 			end
-		end
+		end,
+		{ Enabled = true, BackgroundAlpha = 0.56, ContentAlpha = 0.44, Duration = 0.16, RestoreDuration = 0.22 }
 	)
 
 	if not IsVideoBG and Window.Background and typeof(Window.Background) == "table" then
@@ -1404,6 +1440,12 @@ return function(Config)
 		end
 	end)
 
+	Window:CreateTopbarButton("Search", "search", function()
+		if Window.OpenCommandPalette then
+			Window:OpenCommandPalette()
+		end
+	end, (Window.Topbar.ButtonsType == "Default" and 996 or 997), true, Color3.fromHex("#A1A1AA"))
+
 	Window:CreateTopbarButton("Minimize", "minus", function()
 		if Window.Close then
 			Window:Close()
@@ -1492,12 +1534,14 @@ return function(Config)
 			end
 			Window.Closed = false
 
-			local dur = (Config.ArkxiUI and (Config.ArkxiUI.ReducedMotion or Config.ArkxiUI.ReducedMotionEnabled)) and 0 or 0.45
-			Window.UIElements.Main.Size = UDim2.new(Window.Size.X.Scale, Window.Size.X.Offset, 0, 100)
-
-			Tween(Window.UIElements.Main, dur, {
-				Size = Window.Size,
-			}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			local dur = (Config.ArkxiUI and (Config.ArkxiUI.ReducedMotion or Config.ArkxiUI.ReducedMotionEnabled)) and 0 or 0.26
+			local winScale = Window.UIElements.Main:FindFirstChildOfClass("UIScale")
+			if not winScale then
+				winScale = New("UIScale", { Parent = Window.UIElements.Main, Scale = 1 })
+			end
+			Window.UIElements.Main.Size = Window.Size
+			winScale.Scale = dur == 0 and 1 or 0.94
+			Tween(winScale, dur, { Scale = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 
 			if Window.UIElements.BackgroundGradient then
 				Tween(Window.UIElements.BackgroundGradient, 0.2, {
@@ -1590,10 +1634,15 @@ return function(Config)
 		Window.CanDropdown = false
 		Window.Closed = true
 
-		local dur = (Config.ArkxiUI and (Config.ArkxiUI.ReducedMotion or Config.ArkxiUI.ReducedMotionEnabled)) and 0 or 0.35
-		Tween(Window.UIElements.Main, dur, {
-			Size = UDim2.new(Window.Size.X.Scale, Window.Size.X.Offset, 0, 0),
-		}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		local dur = (Config.ArkxiUI and (Config.ArkxiUI.ReducedMotion or Config.ArkxiUI.ReducedMotionEnabled)) and 0 or 0.20
+		local winScale = Window.UIElements.Main:FindFirstChildOfClass("UIScale")
+		if winScale then
+			Tween(winScale, dur, { Scale = 0.94 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		else
+			Tween(Window.UIElements.Main, dur, {
+				Size = UDim2.new(Window.Size.X.Scale, Window.Size.X.Offset, 0, 0),
+			}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		end
 		if Window.UIElements.BackgroundGradient then
 			Tween(Window.UIElements.BackgroundGradient, 0.18, {
 				ImageTransparency = 1,
@@ -1770,6 +1819,9 @@ return function(Config)
 			Creator.UIScale = clamped
 		end
 		Tween(Config.ArkxiUI.UIScaleObj, 0.2, { Scale = clamped }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		if Config.ArkxiUI.DropdownScaleObj then
+			Config.ArkxiUI.DropdownScaleObj.Scale = clamped
+		end
 		return Window
 	end
 
@@ -1882,6 +1934,7 @@ return function(Config)
 		TabConfig.Parent = Window.UIElements.SideBar.Frame
 		return TabModule.New(TabConfig, Config.ArkxiUI.UIScale)
 	end
+	Window.ArkxiTab = Window.Tab
 
 	function Window:SelectTab(Tab)
 		TabModule:SelectTab(Tab)

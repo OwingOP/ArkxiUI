@@ -634,6 +634,13 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 	end
 
 	local CurInput = ArkxiUI.GenerateGUID()
+	local ScrollingFrameParent = Config.Tab and Config.Tab.UIElements and Config.Tab.UIElements.ContainerFrame
+
+	local function RestoreTabScroll()
+		if ScrollingFrameParent and ScrollingFrameParent.Parent then
+			ScrollingFrameParent.ScrollingEnabled = true
+		end
+	end
 
 	local function BeginSliderDrag(sliderName, input, updater)
 		if
@@ -651,6 +658,9 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		ArkxiUI.CurrentInput = CurInput
 		ActiveSlider = sliderName
 		activeInput = input
+		if ScrollingFrameParent and ScrollingFrameParent.Parent then
+			ScrollingFrameParent.ScrollingEnabled = false
+		end
 		updater(ToGuiPosition(input.Position, ArkxiUI.ScreenGui))
 	end
 
@@ -706,12 +716,14 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		end
 		ActiveSlider = nil
 		activeInput = nil
+		RestoreTabScroll()
 		if ArkxiUI.CurrentInput == CurInput then
 			ArkxiUI.CurrentInput = nil
 		end
 	end))
 
 	Track(Creator.AddSignal(ColorpickerFrame.UIElements.Main.Destroying, function()
+		RestoreTabScroll()
 		CleanupConnections()
 	end))
 

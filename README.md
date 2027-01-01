@@ -1,12 +1,13 @@
 # ArkxiUI
 
-**Solid Surface AMOLED Monochrome** Roblox UI library built for **Arkxi-Hub** (current release: `v2.1.0-Arkxi`).
+**Solid Surface AMOLED Monochrome** Roblox UI library built for **Arkxi-Hub** (`v2.2` UX & animation update; library `Version = "2.1.0-Arkxi"` retained for existing stale-build guards).
 
 ## Highlights
 
 - **Solid Surface AMOLED Monochrome Default:** crisp, fully opaque 3-step obsidian elevation (`Transparent = false`, `GlassAlpha = 0`, `Acrylic = false`, zero glass haze, zero skybox bleed, zero noise grain by default) — `#0C0C0E` shell, `#08080A` sidebar, `#141417` cards, `#1C1C20` hover, `#222226` controls, `#2E2E33` / `#36363D` borders, `#F5F5F7` primary text/accent, `#A1A1AA` secondary text, and WCAG AA-compliant `#8A8A93` placeholders (`>= 4.5:1`). Default themes `Arkxi-Theme`, `AMOLED Dark`, and `Arkxi-PureBlack` are pure monochrome; `Arkxi-Sapphire`, `Arkxi-Indigo`, `Arkxi-Crimson`, and `Arkxi-Emerald` remain opt-in secondary palettes.
 - **5 Material Profiles:** live switching via `ArkxiUI:SetMaterialProfile(name)` / `Window:SetMaterialProfile(name)` with **`Solid Surface`** as the default; `Clear Glass`, `Frosted Glass`, `Dark Glass`, and `Performance Mode` (forces blur off) are opt-in. Pairs with `GuiService.PreferredTransparency`, Reduced Motion, and High Contrast accessibility hooks.
 - **Concentric G² Continuous Squircles:** unified 9-slice shape table (`24px` window → `18px` / `12px` card → `9px` control → `6px` small → `999px` pill) scaled with live `UIScale`.
+- **v2.2 Interaction & Animation Polish:** Airflow-inspired native behaviors without external imports — cached `TweenInfo` dictionary, window drag-fade snapshot/restore preserving `NoDragFade` handles with zero drift, `UIScale` window open/close (`0.94 ↔ 1.0`), generation-guarded tab switches (`_tabGen`) with optional sliding `TabHighlight` support, `Window:ArkxiTab` alias (`Window.Tab` kept for compatibility), Topbar magnifying-glass Search trigger wired to Command Palette, and mobile touch fixes across `Toggle` (stuck-input recovery + angled thumb scroll guard), `Dropdown` (`0.12s` open grace + dual-Y `IgnoreGuiInset` hit-check), `Colorpicker` (scroll lock while dragging), and `ScrollWheel` (parent scroll lock while dragging).
 - **Command Palette (`Ctrl+K`):** compact, opaque, top-anchored, viewport-clamped search and action palette with tab/action quick jumps, arrow-key navigation, `Enter` activation, and `Escape` / outside-click dismissal.
 - **Adaptive Floating OpenPill:** safe-area aware (`GuiService:GetGuiInset()`), `>= 44px` touch hitbox, native 6-dot drag grip (zero HTTP icon dependency), monochrome ThemeTag reactivity, and compact crest ↔ expanded wordmark morph.
 - **Pure-Procedural Capsule Toggle:** spring-animated monochrome capsule switch (`#F5F5F7` ON track with `#0A0A0B` thumb / `#2E2E33` OFF track) with zero external spritesheet texture dependency.

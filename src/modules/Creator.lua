@@ -630,11 +630,27 @@ function Creator.New(Name, Properties, Children)
 	return Object
 end
 
+local TweenInfoCache = {}
 function Creator.Tween(Object, Time, Properties, ...)
-	if ArkxiUI and ArkxiUI.ReducedMotion then
+	if not Object or not Properties then
+		return { Play = function() end, Cancel = function() end, Completed = { Connect = function() return { Disconnect = function() end } end } }
+	end
+	if ArkxiUI and (ArkxiUI.ReducedMotion or ArkxiUI.ReducedMotionEnabled) then
 		Time = 0
 	end
-	local tw = TweenService:Create(Object, TweenInfo.new(Time, ...), Properties)
+	local info
+	if select("#", ...) <= 2 then
+		local style, dir = ...
+		local key = tostring(Time) .. ":" .. tostring(style or "Q") .. ":" .. tostring(dir or "O")
+		info = TweenInfoCache[key]
+		if not info then
+			info = TweenInfo.new(Time, ...)
+			TweenInfoCache[key] = info
+		end
+	else
+		info = TweenInfo.new(Time, ...)
+	end
+	local tw = TweenService:Create(Object, info, Properties)
 	if Object and type(Properties) == "table" then
 		local map = ActiveTweens[Object]
 		if not map then
@@ -753,7 +769,7 @@ function Creator.SetDraggable(can)
 	Creator.CanDraggable = can
 end
 
-function Creator.Drag(mainFrame, dragFrames, ondrag)
+function Creator.Drag(mainFrame, dragFrames, ondrag, dragFadeOpts)
 	local CurInput = ArkxiUI.GenerateGUID()
 
 	local currentDragFrame = nil
@@ -762,6 +778,97 @@ function Creator.Drag(mainFrame, dragFrames, ondrag)
 	local activeInput = nil
 	local dragConns = {}
 	local destroyed = false
+	local dragSnapshot = nil
+	local fadeRestoreGen = 0
+
+	local function applyDragFade(active)
+		if not dragFadeOpts or dragFadeOpts.Enabled == false or not mainFrame then
+			return
+		end
+		if ArkxiUI and (ArkxiUI.ReducedMotion or ArkxiUI.ReducedMotionEnabled) then
+			return
+		end
+		local fadeDur = active and (dragFadeOpts.Duration or 0.16) or (dragFadeOpts.RestoreDuration or 0.22)
+		if active then
+			fadeRestoreGen = fadeRestoreGen + 1
+			if dragSnapshot then
+				for _, entry in ipairs(dragSnapshot) do
+					if entry.obj and entry.obj.Parent then
+						Tween(entry.obj, fadeDur, { [entry.prop] = entry.target }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+					end
+				end
+				return
+			end
+			dragSnapshot = {}
+			local bgTarget = dragFadeOpts.BackgroundAlpha or 0.54
+			local contentTarget = dragFadeOpts.ContentAlpha or 0.42
+			local targets = { mainFrame }
+			local okDesc, desc = pcall(function() return mainFrame:GetDescendants() end)
+			if okDesc and type(desc) == "table" then
+				for _, d in ipairs(desc) do
+					targets[#targets + 1] = d
+				end
+			end
+			for _, obj in ipairs(targets) do
+				local skip = false
+				pcall(function()
+					if obj:GetAttribute("NoDragFade") == true then skip = true end
+				end)
+				if not skip then
+					if obj:IsA("UIStroke") then
+						local orig = obj.Transparency
+						if orig < 0.99 then
+							local tgt = math.max(orig, bgTarget)
+							dragSnapshot[#dragSnapshot + 1] = { obj = obj, prop = "Transparency", orig = orig, target = tgt }
+							Tween(obj, fadeDur, { Transparency = tgt }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+						end
+					elseif obj:IsA("ImageLabel") or obj:IsA("ImageButton") then
+						local orig = obj.ImageTransparency
+						if orig < 0.99 then
+							local tgt = math.max(orig, contentTarget)
+							dragSnapshot[#dragSnapshot + 1] = { obj = obj, prop = "ImageTransparency", orig = orig, target = tgt }
+							Tween(obj, fadeDur, { ImageTransparency = tgt }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+						end
+					elseif obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox") then
+						local orig = obj.TextTransparency
+						if orig < 0.99 then
+							local tgt = math.max(orig, contentTarget)
+							dragSnapshot[#dragSnapshot + 1] = { obj = obj, prop = "TextTransparency", orig = orig, target = tgt }
+							Tween(obj, fadeDur, { TextTransparency = tgt }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+						end
+					elseif obj:IsA("Frame") or obj:IsA("ScrollingFrame") then
+						local orig = obj.BackgroundTransparency
+						if orig < 0.99 then
+							local tgt = math.max(orig, bgTarget)
+							dragSnapshot[#dragSnapshot + 1] = { obj = obj, prop = "BackgroundTransparency", orig = orig, target = tgt }
+							Tween(obj, fadeDur, { BackgroundTransparency = tgt }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+						end
+					end
+				end
+			end
+		else
+			if not dragSnapshot then
+				return
+			end
+			fadeRestoreGen = fadeRestoreGen + 1
+			local myGen = fadeRestoreGen
+			local snap = dragSnapshot
+			for _, entry in ipairs(snap) do
+				if entry.obj and entry.obj.Parent then
+					Tween(entry.obj, fadeDur, { [entry.prop] = entry.orig }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+				end
+			end
+			if destroyed then
+				dragSnapshot = nil
+			else
+				task.delay(fadeDur + 0.03, function()
+					if fadeRestoreGen == myGen then
+						dragSnapshot = nil
+					end
+				end)
+			end
+		end
+	end
 
 	local DragModule = {
 		CanDraggable = true,
@@ -849,6 +956,7 @@ function Creator.Drag(mainFrame, dragFrames, ondrag)
 					currentDragFrame = dragFrame
 					dragStart = input.Position
 					startPos = mainFrame.Position
+					applyDragFade(true)
 
 					if ondrag and typeof(ondrag) == "function" then
 						ondrag(true, currentDragFrame)
@@ -893,6 +1001,7 @@ function Creator.Drag(mainFrame, dragFrames, ondrag)
 			dragging = false
 			activeInput = nil
 			currentDragFrame = nil
+			applyDragFade(false)
 
 			if ondrag and typeof(ondrag) == "function" then
 				ondrag(false, nil)
@@ -915,6 +1024,7 @@ function Creator.Drag(mainFrame, dragFrames, ondrag)
 		dragging = false
 		activeInput = nil
 		currentDragFrame = nil
+		applyDragFade(false)
 		for i = #dragConns, 1, -1 do
 			local c = dragConns[i]
 			dragConns[i] = nil

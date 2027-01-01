@@ -114,6 +114,12 @@ function ScrollWheel.New(_, Config)
 	local dragging = false
 	local dragConn, endConn, inertiaConn
 	local destroyed = false
+	local ScrollingFrameParent = Config.Tab and Config.Tab.UIElements and Config.Tab.UIElements.ContainerFrame
+	local function restoreTabScroll()
+		if ScrollingFrameParent and ScrollingFrameParent.Parent then
+			ScrollingFrameParent.ScrollingEnabled = true
+		end
+	end
 
 	local function buildItems()
 		for _, lbl in ipairs(Items) do
@@ -241,6 +247,9 @@ function ScrollWheel.New(_, Config)
 		end
 		stopInertia()
 		dragging = true
+		if ScrollingFrameParent and ScrollingFrameParent.Parent then
+			ScrollingFrameParent.ScrollingEnabled = false
+		end
 		local lastY = inp.Position.Y
 		local maxScroll = math.max(0, (#Values - 1) * RowH)
 		local rawScroll = scrollPos
@@ -278,6 +287,7 @@ function ScrollWheel.New(_, Config)
 				return
 			end
 			dragging = false
+			restoreTabScroll()
 			if dragConn then dragConn:Disconnect(); dragConn = nil end
 			if endConn then endConn:Disconnect(); endConn = nil end
 			startMomentum()
@@ -313,6 +323,7 @@ function ScrollWheel.New(_, Config)
 
 	Creator.AddSignal(WheelBox.Destroying, function()
 		destroyed = true
+		restoreTabScroll()
 		stopInertia()
 		if dragConn then dragConn:Disconnect(); dragConn = nil end
 		if endConn then endConn:Disconnect(); endConn = nil end

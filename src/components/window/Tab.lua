@@ -41,6 +41,7 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 		TabCount = 0,
 		ToolTipParent = ToolTipParent,
 		TabHighlight = TabHighlight,
+		_tabGen = 0,
 		OnChangeFunc = function() end,
 	}
 
@@ -652,59 +653,60 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 		if not targetTab or targetTab.Locked then
 			return
 		end
+		TabModule._tabGen = (TabModule._tabGen or 0) + 1
+		local myGen = TabModule._tabGen
 		TabModule.SelectedTab = TabIndex
 
-		local dur = getDur(0.15)
+		local dur = getDur(0.18)
 		for _, TabObject in next, TabModule.Tabs do
 			if not TabObject.Locked then
+				local isTarget = (TabObject == targetTab)
 				Tween(TabObject.UIElements.Main, dur, {
-					ImageTransparency = 1,
-				}):Play()
+					ImageTransparency = isTarget and (Creator.GetThemeProperty("TabBackgroundActiveTransparency", Creator.Theme) or 0) or 1,
+				}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 				if TabObject.Border then
 					Creator.SetThemeTag(TabObject.UIElements.Main.Outline, {
-						ImageTransparency = "TabBorderTransparency",
+						ImageTransparency = isTarget and "TabBorderTransparencyActive" or "TabBorderTransparency",
 					}, dur)
 				end
 				Creator.SetThemeTag(TabObject.UIElements.Main.Frame.TextLabel, {
-					TextTransparency = "TabTextTransparency",
+					TextTransparency = isTarget and "TabTextTransparencyActive" or "TabTextTransparency",
 				}, dur)
 				if TabObject.UIElements.Icon and not TabObject.IconColor then
 					local iconImg = TabObject.UIElements.Icon:FindFirstChild("ImageLabel")
 					if iconImg then
 						Creator.SetThemeTag(iconImg, {
-							ImageTransparency = "TabIconTransparency",
+							ImageTransparency = isTarget and "TabIconTransparencyActive" or "TabIconTransparency",
 						}, dur)
 					end
 				end
-				TabObject.Selected = false
+				TabObject.Selected = isTarget
 			end
 		end
 
-		Creator.SetThemeTag(targetTab.UIElements.Main, {
-			ImageColor3 = "TabBackgroundActive",
-			ImageTransparency = "TabBackgroundActiveTransparency",
-		}, dur)
-		if targetTab.Border then
-			Creator.SetThemeTag(targetTab.UIElements.Main.Outline, {
-				ImageTransparency = "TabBorderTransparencyActive",
-			}, dur)
-		end
-		Creator.SetThemeTag(targetTab.UIElements.Main.Frame.TextLabel, {
-			TextTransparency = "TabTextTransparencyActive",
-		}, dur)
-		if targetTab.UIElements.Icon and not targetTab.IconColor then
-			local iconImg = targetTab.UIElements.Icon:FindFirstChild("ImageLabel")
-			if iconImg then
-				Creator.SetThemeTag(iconImg, {
-					ImageTransparency = "TabIconTransparencyActive",
-				}, dur)
+		if TabModule.TabHighlight and targetTab.UIElements.Main then
+			local bar = TabModule.TabHighlight
+			local mainPos = targetTab.UIElements.Main.AbsolutePosition
+			if mainPos then
+				local parentPos = bar.Parent and bar.Parent.AbsolutePosition
+				local targetY = mainPos.Y - (parentPos and parentPos.Y or 0)
+				local curX = bar.Position and bar.Position.X
+				local nextPos = UDim2.new(curX and curX.Scale or 0, curX and curX.Offset or 0, 0, targetY)
+				if dur <= 0 or Motion.IsReduced() then
+					bar.Position = nextPos
+					bar.Visible = true
+				else
+					bar.Visible = true
+					Motion.Spring(bar, "Position", nextPos, "Tab")
+				end
 			end
 		end
-		targetTab.Selected = true
 
-		for _, ContainerObject in next, TabModule.Containers do
-			ContainerObject.AnchorPoint = Vector2.new(0, 0.03)
-			ContainerObject.Visible = false
+		for idx, ContainerObject in next, TabModule.Containers do
+			if idx ~= TabIndex then
+				ContainerObject.AnchorPoint = Vector2.new(0, 0.03)
+				ContainerObject.Visible = false
+			end
 		end
 		local activeContainer = TabModule.Containers[TabIndex]
 		if activeContainer then
@@ -714,15 +716,23 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 			local scroller = targetTab.UIElements and targetTab.UIElements.ContainerFrame
 			if scroller and (topScrim or botScrim) then
 				local yPos = (scroller.CanvasPosition and scroller.CanvasPosition.Y) or 0
-				if topScrim then topScrim.BackgroundTransparency = yPos > 4 and 0.12 or 1 end
+				if topScrim then topScrim.BackgroundTransparency = yPos > 4 and 0.14 or 1 end
 				local maxY = math.max(0, (scroller.AbsoluteCanvasSize and scroller.AbsoluteCanvasSize.Y or 0) - (scroller.AbsoluteSize and scroller.AbsoluteSize.Y or 0))
-				if botScrim then botScrim.BackgroundTransparency = (maxY > 4 and yPos < maxY - 4) and 0.18 or 1 end
+				if botScrim then botScrim.BackgroundTransparency = (maxY > 4 and yPos < maxY - 4) and 0.20 or 1 end
 			end
 			if dur <= 0 or Motion.IsReduced() then
 				activeContainer.AnchorPoint = Vector2.new(0, 0)
 			else
 				activeContainer.AnchorPoint = Vector2.new(0, 0.028)
-				Motion.Spring(activeContainer, "AnchorPoint", Vector2.new(0, 0), "Tab")
+				Motion.Spring(activeContainer, "AnchorPoint", Vector2.new(0, 0), {
+					response = 0.26,
+					damping = 0.85,
+					onComplete = function()
+						if TabModule._tabGen == myGen and activeContainer and activeContainer.Parent then
+							activeContainer.AnchorPoint = Vector2.new(0, 0)
+						end
+					end,
+				})
 			end
 		end
 

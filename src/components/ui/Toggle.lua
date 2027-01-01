@@ -346,7 +346,7 @@ function Toggle.New(Value, Icon, IconSize, Parent, Callback, NewElement, Config)
 			local deltaX = math.abs(inputChanged.Position.X - startMouseX) / scale
 			local deltaY = math.abs(inputChanged.Position.Y - startMouseY) / scale
 
-			if not hasDragged and deltaY > 12 and deltaY > deltaX then
+			if not hasDragged and deltaY > 20 and deltaY > deltaX * 1.4 then
 				isScrolling = true
 				return
 			end
@@ -385,7 +385,7 @@ function Toggle.New(Value, Icon, IconSize, Parent, Callback, NewElement, Config)
 				ThumbBar.UIScale.Scale = 1
 			end
 
-			if isScrolling then
+			if isScrolling and not hasDragged then
 				ApplyVisualState(OwnerToggle.Value == true, false)
 				return
 			end
