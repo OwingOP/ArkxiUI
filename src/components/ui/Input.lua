@@ -1,8 +1,8 @@
 local Input = {}
 
 local Creator = require("../../modules/Creator")
+local Motion = require("../../modules/Motion")
 local New = Creator.New
-local Tween = Creator.Tween
 
 local function GetThemeColor(key, fallbackHex)
 	local val = Creator.GetThemeProperty and Creator.GetThemeProperty(key, Creator.Theme)
@@ -14,7 +14,7 @@ end
 
 function Input.New(Placeholder, Icon, Parent, Type, Callback, OnChange, Radius, ClearTextOnFocus, RemoveGlass)
 	Type = Type or "Input"
-	local CornerRadius = Radius or 10
+	local CornerRadius = Radius or 9
 	local IconInputFrame
 	local IconData = (Icon and Icon ~= "") and Creator.Icon(Icon) or nil
 	if IconData and IconData[1] and IconData[1] ~= "" then
@@ -56,30 +56,34 @@ function Input.New(Placeholder, Icon, Parent, Type, Callback, OnChange, Radius, 
 		ZIndex = 3,
 	})
 
-	local FocusStroke = New("UIStroke", {
-		Thickness = 1.5,
-		Transparency = 1,
+	-- Clean native Frame + UICorner + single UIStroke (fixes 9-slice Squircle + UICorner corner-circle blobs!)
+	local BorderStroke = New("UIStroke", {
+		Thickness = 1,
+		Transparency = RemoveGlass and 1 or 0,
 		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 		ThemeTag = {
-			Color = "Accent",
+			Color = "InputOutline",
 		},
-		Color = GetThemeColor("Accent", "#F5F5F7"),
+		Color = GetThemeColor("InputOutline", "#36363D"),
+		Name = "Outline",
 	})
 
-	local Surface = Creator.NewRoundFrame(CornerRadius, "Squircle", {
+	local Surface = New("Frame", {
 		Size = UDim2.new(1, 0, 1, 0),
 		Name = "Frame",
+		BorderSizePixel = 0,
+		ClipsDescendants = true,
 		ThemeTag = {
-			ImageColor3 = "Control",
+			BackgroundColor3 = "Control",
 		},
-		ImageColor3 = GetThemeColor("Control", "#222226"),
-		ImageTransparency = 0,
+		BackgroundColor3 = GetThemeColor("Control", "#222226"),
+		BackgroundTransparency = 0,
 		ZIndex = 1,
 	}, {
 		New("UICorner", {
 			CornerRadius = UDim.new(0, CornerRadius),
 		}),
-		FocusStroke,
+		BorderStroke,
 		New("UIPadding", {
 			PaddingTop = UDim.new(0, isMulti and 12 or 0),
 			PaddingLeft = UDim.new(0, 12),
@@ -107,26 +111,16 @@ function Input.New(Placeholder, Icon, Parent, Type, Callback, OnChange, Radius, 
 			Name = "Frame",
 		}, {
 			Surface,
-			not RemoveGlass and Creator.NewRoundFrame(CornerRadius, "SquircleOutline", {
-				ThemeTag = {
-					ImageColor3 = "InputOutline",
-				},
-				ImageColor3 = GetThemeColor("InputOutline", "#36363D"),
-				Size = UDim2.new(1, 0, 1, 0),
-				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = UDim2.new(0.5, 0, 0.5, 0),
-				ImageTransparency = 0.08,
-				Name = "Outline",
-				ZIndex = 2,
-			}) or nil,
 		}),
 	})
 
 	Creator.AddSignal(TextBox.Focused, function()
-		Tween(FocusStroke, 0.12, { Transparency = 0 }):Play()
+		Motion.Spring(BorderStroke, "Color", GetThemeColor("Accent", "#F5F5F7"), "Snappy")
+		Motion.Spring(BorderStroke, "Thickness", 1.5, "Snappy")
 	end)
 	Creator.AddSignal(TextBox.FocusLost, function()
-		Tween(FocusStroke, 0.14, { Transparency = 1 }):Play()
+		Motion.Spring(BorderStroke, "Color", GetThemeColor("InputOutline", "#36363D"), "Snappy")
+		Motion.Spring(BorderStroke, "Thickness", 1, "Snappy")
 		if not OnChange and Callback then
 			Creator.SafeCallback(Callback, TextBox.Text)
 		end

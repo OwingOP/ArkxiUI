@@ -129,6 +129,10 @@ ArkxiUI.DropdownGui = New("ScreenGui", {
 	ScreenInsets = "None",
 	DisplayOrder = 20,
 })
+ArkxiUI.DropdownScaleObj = New("UIScale", {
+	Parent = ArkxiUI.DropdownGui,
+	Scale = ArkxiUI.UIScale,
+})
 ArkxiUI.NotificationGui = New("ScreenGui", {
 	Name = "ArkxiUI/Notifications",
 	Parent = GUIParent,
@@ -160,7 +164,10 @@ ProtectGui(ArkxiUI.NotificationGui)
 ProtectGui(ArkxiUI.OverlayGui)
 ProtectGui(ArkxiUI.TooltipGui)
 
+local Motion = require("./modules/Motion")
 Creator.Init(ArkxiUI)
+Motion.Init(ArkxiUI)
+ArkxiUI.Motion = Motion
 
 function ArkxiUI:SetParent(parent)
 	if ArkxiUI.ScreenGui then

@@ -95,12 +95,11 @@ ArkxiUI:ChangelogCard(HomeTab, {
     Version = "v2.1.0-Arkxi",
     Date = "Solid Surface AMOLED Monochrome",
     Entries = {
-        "Solid Surface AMOLED Monochrome default (opaque #0C0C0E shell, #141417 cards, zero glass haze)",
-        "Opt-in Material Profiles: Clear Glass, Frosted Glass, Dark Glass, Performance Mode",
-        "Honest 3D Scene Focus Blur toggle (DepthOfFieldEffect, default OFF — not backdrop blur)",
-        "Compact opaque Command Palette (Ctrl+K) with keyboard navigation & quick jumps",
-        "Pure-procedural monochrome capsule Toggle, crisp Dropdowns & Adaptive Floating OpenPill",
-        "Hardened DisconnectAll, GetAsset hash caching, Keybind parity & hover cleanup",
+        "Apple Fluid spring Motion.lua (elastic Toggle, gliding cards, sheen CTA)",
+        "Opt-in ScrollWheel picker (cylinder fade, inertia, rubber-band snap)",
+        "Fixed Dropdown UIScale/clamp, Input corner blobs, & Scroll-Edge scrims",
+        "Minimal single leaping-koi icon (16-24px) + Yin-Yang Dual-Koi hero splash",
+        "Dynamic Island OpenPill Flash morph + Solid Surface AMOLED default",
     },
     LayoutOrder = -10,
 })
@@ -285,6 +284,14 @@ InputSec:Keybind({
 InputSec:Colorpicker({
     Title = "Accent Preview",
     Default = Color3.fromHex("#F5F5F7"),
+    Callback = function() end,
+})
+
+InputSec:ScrollWheel({
+    Title = "Scroll Wheel Picker",
+    Desc = "Apple-style cylinder fade with inertia, rubber-band overscroll & detent snaps.",
+    Values = { "0.10s", "0.25s", "0.50s", "0.75s", "1.00s", "1.50s", "2.00s" },
+    Value = "0.50s",
     Callback = function() end,
 })
 

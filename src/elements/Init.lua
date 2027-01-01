@@ -16,6 +16,7 @@ return {
 		Button = require("./Button"),
 		Toggle = require("./Toggle"),
 		Slider = require("./Slider"),
+		ScrollWheel = require("./ScrollWheel"),
 		ProgressBar = require("./ProgressBar"),
 		Keybind = require("./Keybind"),
 		Input = require("./Input"),

@@ -131,7 +131,7 @@ return function(ArkxiUI)
 	-- 1. Metadata, Single-Source Shapes/Radii & Brand Kit
 	ArkxiUI.EngineVersion = "2.1.0"
 	ArkxiUI.Version       = "2.1.0-Arkxi"
-	ArkxiUI.AssetsVersion = "v7"
+	ArkxiUI.AssetsVersion = "v8"
 	ArkxiUI.IconStyle     = "linear"
 	ArkxiUI.SolarIconsUrl = "https://raw.githubusercontent.com/OwingOP/ArkxiUI/main/icons/Icons.lua"
 	ArkxiUI.DiscordInvite = "https://discord.gg/sMCHwCjEnp"
@@ -143,8 +143,11 @@ return function(ArkxiUI)
 	ArkxiUI.Assets = {
 		Wordmark     = _BrandBase .. "arkxi_wordmark_white.png",
 		WordmarkDark = _BrandBase .. "arkxi_wordmark_dark.png",
-		Icon         = _BrandBase .. "arkxi_crest_white_1024.png",
-		IconSolid    = _BrandBase .. "arkxi_crest_white_1024.png",
+		Icon         = _BrandBase .. "arkxi_koi_leap_white_128.png",
+		IconSolid    = _BrandBase .. "arkxi_koi_leap_white_128.png",
+		KoiLeap512   = _BrandBase .. "arkxi_koi_leap_white.png",
+		KoiHero      = _BrandBase .. "arkxi_hero_yinyang_white.png",
+		Crest        = _BrandBase .. "arkxi_crest_white_1024.png",
 		IconDark     = _BrandBase .. "arkxi_crest_dark_512.png",
 		Lockup       = _BrandBase .. "arkxi_lockup_white.png",
 		BadgeDark    = _BrandBase .. "arkxi_badge_dark.png",
@@ -1161,7 +1164,7 @@ return function(ArkxiUI)
 		scale.Parent = card
 
 		local brandX = 20
-		local crestAsset = ArkxiUI.GetAsset("Icon")
+		local crestAsset = ArkxiUI.GetAsset("KoiHero") or ArkxiUI.GetAsset("Icon")
 		local wordAsset = ArkxiUI.GetAsset("Wordmark")
 		local titleLbl = nil
 		if crestAsset then
@@ -1887,6 +1890,16 @@ return function(ArkxiUI)
 		win.Changelog          = function(_, tab, o) return ArkxiUI:ChangelogCard(tab, o) end
 		win.Community          = function(_, tab, o) return ArkxiUI:CommunityCard(tab, o) end
 
+		win.FlashPill          = function(_, text, dur)
+			if win.OpenButtonMain and type(win.OpenButtonMain.Flash) == "function" then
+				win.OpenButtonMain:Flash(text, dur)
+			end
+		end
+		ArkxiUI.FlashPill      = function(_, text, dur)
+			if win.OpenButtonMain and type(win.OpenButtonMain.Flash) == "function" then
+				win.OpenButtonMain:Flash(text, dur)
+			end
+		end
 		win.Destroy = function(self)
 			ArkxiUI.Destroy()
 		end
@@ -1912,6 +1925,9 @@ return function(ArkxiUI)
 			end
 		end
 		if _activeLoader then pcall(function() _activeLoader:Destroy() end) _activeLoader = nil end
+		if ArkxiUI.Motion and type(ArkxiUI.Motion.DestroyAll) == "function" then
+			pcall(ArkxiUI.Motion.DestroyAll)
+		end
 		if ArkxiUI.AcrylicEngine then pcall(function() ArkxiUI.AcrylicEngine:Destroy() end) ArkxiUI.AcrylicEngine = nil end
 		if _rimThemeSub then pcall(function() _rimThemeSub:Disconnect() end) _rimThemeSub = nil end
 		_materialTargets = {}

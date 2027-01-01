@@ -8,6 +8,7 @@ local GuiService = cloneref(game:GetService("GuiService"))
 local OpenButton = {}
 
 local Creator = require("../../modules/Creator")
+local Motion = require("../../modules/Motion")
 local New = Creator.New
 local Tween = Creator.Tween
 
@@ -289,6 +290,33 @@ function OpenButton.New(Window)
 		Button.UIStroke.Thickness = 1
 		Button.UIStroke.Transparency = 0
 		return OpenButtonMain
+	end
+
+	local flashSeq = 0
+	local savedTitle = nil
+	function OpenButtonMain:Flash(text, duration)
+		if OpenButtonMain.Destroyed or not Title then
+			return
+		end
+		flashSeq = flashSeq + 1
+		local mySeq = flashSeq
+		if savedTitle == nil then
+			savedTitle = Title.Text
+		end
+		Title.Text = tostring(text or savedTitle)
+		Title.Visible = true
+		Motion.Spring(UIScale, "Scale", 1.07, "Pop")
+		task.delay(math.clamp(tonumber(duration) or 1.6, 0.5, 4), function()
+			if OpenButtonMain.Destroyed or flashSeq ~= mySeq then
+				return
+			end
+			if savedTitle ~= nil then
+				Title.Text = savedTitle
+				savedTitle = nil
+			end
+			applyCompactVisuals()
+			Motion.Spring(UIScale, "Scale", OpenButtonMain.Compact and 0.94 or 1, "Snappy")
+		end)
 	end
 
 	function OpenButtonMain:Destroy()

@@ -10,6 +10,7 @@ local GuiService = cloneref(game:GetService("GuiService"))
 local CreateInput = require("./Input").New
 
 local Creator = require("../../modules/Creator")
+local Motion = require("../../modules/Motion")
 local New = Creator.New
 local Tween = Creator.Tween
 
@@ -63,8 +64,16 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 	local MenuPadding = Element.MenuPadding or 6
 	local TabPadding = Element.TabPadding or 10
 	local SearchBarHeight = math.max(Element.SearchBarHeight or 44, 44)
-	local RowHeight = 44
-	local ItemGap = math.max(math.floor(MenuPadding / 1.5), 4)
+	local RowHeight = 36
+	local ItemGap = math.max(math.floor(MenuPadding / 1.5), 3)
+
+	local function SyncDropdownScale()
+		local scale = GetUIScale()
+		if Config.ArkxiUI and Config.ArkxiUI.DropdownScaleObj then
+			Config.ArkxiUI.DropdownScaleObj.Scale = scale
+		end
+		return scale
+	end
 
 	Dropdown.UIElements.UIListLayout = New("UIListLayout", {
 		Padding = UDim.new(0, ItemGap),
@@ -137,12 +146,16 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		ZIndex = 15,
 	})
 
+	local MenuScale = New("UIScale", {
+		Scale = 1,
+	})
+
 	Dropdown.UIElements.Menu = Creator.NewRoundFrame(MenuCorner, "Squircle", {
 		ThemeTag = {
 			ImageColor3 = "DropdownBackground",
 		},
 		ImageColor3 = GetThemeColor("DropdownBackground", "#141417"),
-		ImageTransparency = 1,
+		ImageTransparency = 0,
 		Size = UDim2.new(1, 0, 1, 0),
 		AnchorPoint = Vector2.new(1, 0),
 		Position = UDim2.new(1, 0, 0, 0),
@@ -150,6 +163,7 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		Active = true,
 		ZIndex = 11,
 	}, {
+		MenuScale,
 		MenuContent,
 		MenuOutline,
 	})
@@ -207,20 +221,21 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		if destroyed or not Dropdown.UIElements.MenuCanvas or not Config.ArkxiUI.DropdownGui then
 			return
 		end
-		local scale = GetUIScale()
+		local scale = SyncDropdownScale()
 		local cam = workspace.CurrentCamera
-		local vpY = (cam and cam.ViewportSize.Y > 0 and cam.ViewportSize.Y)
+		local rawVpY = (cam and cam.ViewportSize.Y > 0 and cam.ViewportSize.Y)
 			or (Config.ArkxiUI.DropdownGui.AbsoluteSize.Y > 0 and Config.ArkxiUI.DropdownGui.AbsoluteSize.Y)
 			or 720
-		local topInset = GetGuiInsetTop()
-		local maxHeight = math.min(240, math.max(vpY - topInset - 32, 120))
+		local vpY = rawVpY / scale
+		local topInset = GetGuiInsetTop() / scale
+		local maxHeight = math.min(220, math.max(vpY - topInset - 28, 108))
 		local rawY = Dropdown.UIElements.UIListLayout.AbsoluteContentSize.Y / scale
 		local contentY = math.max(rawY, EstimateContentHeight())
 		local searchBarOffset = Dropdown.SearchBarEnabled and (SearchBarHeight + (MenuPadding * 3)) or (MenuPadding * 2)
 		local totalY = math.min(contentY + searchBarOffset, maxHeight)
 		local width = Dropdown.UIElements.MenuCanvas.Size.X.Offset
 		if width <= 0 then
-			width = math.max((Dropdown.MenuWidth or 180) + 28, 196)
+			width = math.max((Dropdown.MenuWidth or 180) + 20, 176)
 		end
 		Dropdown.UIElements.MenuCanvas.Size = UDim2.fromOffset(width, math.max(totalY, RowHeight + MenuPadding * 2))
 	end
@@ -236,17 +251,21 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 			return
 		end
 
+		local scale = SyncDropdownScale()
 		local cam = workspace.CurrentCamera
-		local vpX = (cam and cam.ViewportSize.X > 0 and cam.ViewportSize.X) or dropdownGui.AbsoluteSize.X or 1280
-		local vpY = (cam and cam.ViewportSize.Y > 0 and cam.ViewportSize.Y) or dropdownGui.AbsoluteSize.Y or 720
-		local insetTop = GetGuiInsetTop()
+		local vpX = ((cam and cam.ViewportSize.X > 0 and cam.ViewportSize.X) or dropdownGui.AbsoluteSize.X or 1280) / scale
+		local vpY = ((cam and cam.ViewportSize.Y > 0 and cam.ViewportSize.Y) or dropdownGui.AbsoluteSize.Y or 720) / scale
+		local insetTop = GetGuiInsetTop() / scale
 		local margin = 12
 
-		local guiOrigin = dropdownGui.AbsolutePosition or Vector2.new(0, 0)
-		local btnPos = button.AbsolutePosition
-		local btnSize = button.AbsoluteSize
-		local menuW = menu.Size.X.Offset > 0 and menu.Size.X.Offset or menu.AbsoluteSize.X
-		local menuH = menu.Size.Y.Offset > 0 and menu.Size.Y.Offset or menu.AbsoluteSize.Y
+		local guiOriginRaw = dropdownGui.AbsolutePosition or Vector2.new(0, 0)
+		local btnPosRaw = button.AbsolutePosition
+		local btnSizeRaw = button.AbsoluteSize
+		local guiOrigin = { X = guiOriginRaw.X / scale, Y = guiOriginRaw.Y / scale }
+		local btnPos = { X = btnPosRaw.X / scale, Y = btnPosRaw.Y / scale }
+		local btnSize = { X = btnSizeRaw.X / scale, Y = btnSizeRaw.Y / scale }
+		local menuW = menu.Size.X.Offset > 0 and menu.Size.X.Offset or (menu.AbsoluteSize.X / scale)
+		local menuH = menu.Size.Y.Offset > 0 and menu.Size.Y.Offset or (menu.AbsoluteSize.Y / scale)
 
 		local targetX = (btnPos.X + btnSize.X) - guiOrigin.X
 		local minX = menuW + margin
@@ -665,6 +684,17 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 	RecalculateListSize()
 	RecalculateCanvasSize()
 
+	local function SetChevronRotation(deg)
+		local trig = Dropdown.UIElements.Dropdown
+		if not trig then
+			return
+		end
+		local chev = trig:FindFirstChild("Chevron", true) or trig:FindFirstChild("Arrow", true)
+		if chev and chev:IsA("GuiObject") then
+			Motion.Spring(chev, "Rotation", deg, "Snappy")
+		end
+	end
+
 	function DropdownModule:Open()
 		if destroyed or Dropdown.Locked then
 			return
@@ -679,17 +709,17 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		RecalculateCanvasSize()
 		RecalculateListSize()
 		UpdatePosition()
+		SetChevronRotation(180)
 
-		if Config.ArkxiUI and Config.ArkxiUI.ReducedMotion then
+		if Motion.IsReduced() then
+			MenuScale.Scale = 1
 			Dropdown.UIElements.Menu.Size = UDim2.new(1, 0, 1, 0)
 			Dropdown.UIElements.Menu.ImageTransparency = 0
 		else
-			Dropdown.UIElements.Menu.Size = UDim2.new(1, 0, 0, 0)
+			MenuScale.Scale = 0.93
+			Dropdown.UIElements.Menu.Size = UDim2.new(1, 0, 1, 0)
 			Dropdown.UIElements.Menu.ImageTransparency = 0
-			Tween(Dropdown.UIElements.Menu, 0.14, {
-				Size = UDim2.new(1, 0, 1, 0),
-				ImageTransparency = 0,
-			}, Enum.EasingStyle.Quart, Enum.EasingDirection.Out):Play()
+			Motion.Spring(MenuScale, "Scale", 1, "Pop")
 		end
 
 		task.delay(0.14, function()
@@ -709,10 +739,10 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		openSeq = openSeq + 1
 		local mySeq = openSeq
 		Dropdown.Opened = false
+		SetChevronRotation(0)
 
-		local dur = (Config.ArkxiUI and Config.ArkxiUI.ReducedMotion) and 0 or 0.16
-		if dur == 0 then
-			Dropdown.UIElements.Menu.Size = UDim2.new(1, 0, 0, 0)
+		if Motion.IsReduced() then
+			MenuScale.Scale = 1
 			Dropdown.UIElements.Menu.ImageTransparency = 1
 			Dropdown.UIElements.Menu.Visible = false
 			Dropdown.UIElements.MenuCanvas.Visible = false
@@ -720,12 +750,12 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 			return
 		end
 
-		Tween(Dropdown.UIElements.Menu, dur, {
-			Size = UDim2.new(1, 0, 0, 0),
+		Motion.Spring(MenuScale, "Scale", 0.93, { response = 0.16, damping = 0.95 })
+		Tween(Dropdown.UIElements.Menu, 0.14, {
 			ImageTransparency = 1,
 		}, Enum.EasingStyle.Quart, Enum.EasingDirection.Out):Play()
 
-		task.delay(dur, function()
+		task.delay(0.15, function()
 			if destroyed or openSeq ~= mySeq then
 				return
 			end

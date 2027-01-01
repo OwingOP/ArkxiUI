@@ -1,6 +1,7 @@
 local Button = {}
 
 local Creator = require("../../modules/Creator")
+local Motion = require("../../modules/Motion")
 local New = Creator.New
 local Tween = Creator.Tween
 
@@ -142,22 +143,25 @@ function Button.New(Title, Icon, Callback, Variant, Parent, Dialog, FullRounded,
 	end)
 	Creator.AddSignal(ButtonFrame.MouseLeave, function()
 		Tween(OverlayRound, 0.1, { ImageTransparency = 1 }):Play()
-		Tween(ButtonScale, 0.1, { Scale = 1 }):Play()
+		Motion.Spring(ButtonScale, "Scale", 1, "Pop")
 	end)
 	Creator.AddSignal(ButtonFrame.InputBegan, function(input)
 		if
 			input.UserInputType == Enum.UserInputType.MouseButton1
 			or input.UserInputType == Enum.UserInputType.Touch
 		then
-			Tween(ButtonScale, 0.08, { Scale = 0.98 }):Play()
+			Motion.Spring(ButtonScale, "Scale", 0.968, { response = 0.14, damping = 0.9 })
 			Tween(OverlayRound, 0.08, { ImageTransparency = 0.88 }):Play()
 		end
 	end)
 	Creator.AddSignal(ButtonFrame.InputEnded, function()
-		Tween(ButtonScale, 0.1, { Scale = 1 }):Play()
+		Motion.Spring(ButtonScale, "Scale", 1, "Pop")
 		Tween(OverlayRound, 0.1, { ImageTransparency = 1 }):Play()
 	end)
 	Creator.AddSignal(ButtonFrame.MouseButton1Click, function()
+		if Variant == "Primary" or Variant == "White" then
+			Motion.Sheen(OverlayRound)
+		end
 		if Dialog then
 			local closeRes = Dialog:Close()
 			if type(closeRes) == "function" then

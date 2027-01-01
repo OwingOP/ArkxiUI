@@ -5,6 +5,7 @@ end)
 local UserInputService = cloneref(game:GetService("UserInputService"))
 
 local Creator = require("../modules/Creator")
+local Motion = require("../modules/Motion")
 local New = Creator.New
 local Tween = Creator.Tween
 
@@ -260,10 +261,8 @@ function Element:New(Config)
 				Config.ArkxiUI.CurrentInput = nil
 			end
 			if not destroyed and Config.Window.NewElements then
-				Tween(Slider.UIElements.SliderIcon.Frame.Thumb, 0.18, {
-					ImageTransparency = 0,
-					Size = UDim2.new(0, ThumbRestW, 0, ThumbRestH),
-				}, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut):Play()
+				Motion.Spring(Slider.UIElements.SliderIcon.Frame.Thumb, "Size", UDim2.new(0, ThumbRestW, 0, ThumbRestH), "Bounce")
+				Motion.Spring(Slider.UIElements.SliderIcon.Frame.Thumb, "ImageTransparency", 0, "Snappy")
 			end
 			if Tooltip then
 				Tooltip:Close(false)
@@ -335,10 +334,8 @@ function Element:New(Config)
 			ApplyFromPositionX(input.Position.X)
 
 			if Config.Window.NewElements then
-				Tween(Slider.UIElements.SliderIcon.Frame.Thumb, 0.18, {
-					ImageTransparency = 0.25,
-					Size = UDim2.new(0, ThumbRestW + 6, 0, ThumbRestH + 6),
-				}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+				Motion.Spring(Slider.UIElements.SliderIcon.Frame.Thumb, "Size", UDim2.new(0, ThumbRestW + 8, 0, ThumbRestH + 7), "Pop")
+				Motion.Spring(Slider.UIElements.SliderIcon.Frame.Thumb, "ImageTransparency", 0.15, "Snappy")
 			end
 			if Tooltip then
 				Tooltip:Open()

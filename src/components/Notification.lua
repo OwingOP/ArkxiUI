@@ -5,8 +5,8 @@ local Tween = Creator.Tween
 local CreateButton = require("./ui/Button").New
 
 local NotificationModule = {
-	Size = UDim2.new(0, 280, 1, -100 - 56),
-	SizeLower = UDim2.new(0, 280, 1, -56),
+	Size = UDim2.new(0, 256, 1, -100 - 56),
+	SizeLower = UDim2.new(0, 256, 1, -56),
 	UICorner = 14,
 	UIPadding = 12,
 	Holder = nil,
@@ -45,7 +45,7 @@ function NotificationModule.Init(Parent)
 	local function clampWidth()
 		local cam = workspace.CurrentCamera
 		local vpW = (cam and cam.ViewportSize and cam.ViewportSize.X) or 1280
-		local w = math.clamp(vpW - 32, 220, 280)
+		local w = math.clamp(vpW - 32, 210, 256)
 		local hOffset = NotModule.Lower and -56 or -156
 		NotModule.Frame.Size = UDim2.new(0, w, 1, hOffset)
 	end

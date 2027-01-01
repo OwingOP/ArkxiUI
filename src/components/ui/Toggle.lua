@@ -1,6 +1,7 @@
 local Toggle = {}
 
 local Creator = require("../../modules/Creator")
+local Motion = require("../../modules/Motion")
 local New = Creator.New
 local Tween = Creator.Tween
 
@@ -223,27 +224,47 @@ function Toggle.New(Value, Icon, IconSize, Parent, Callback, NewElement, Config)
 				IconToggleFrame.ImageColor3 = iconColor
 			end
 		else
-			Tween(ThumbHolder, 0.26, {
-				Position = UDim2.new(0, targetX, 0.5, 0),
-				Size = UDim2.new(0, ThumbWidth, 0, ThumbRestSize),
-			}, Enum.EasingStyle.Back, Enum.EasingDirection.Out):Play()
-			Tween(TrackLayer, 0.16, {
-				ImageColor3 = targetTrack,
-			}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-			Tween(TrackStroke, 0.16, {
-				ImageTransparency = targetStrokeTrans,
-			}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-			Tween(ThumbBar, 0.16, {
-				ImageColor3 = targetThumb,
-			}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-			Tween(ThumbHighlight, 0.16, {
-				ImageTransparency = targetRimTrans,
-			}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			-- Elastic Apple Fluid spring stretch-squish + overshoot settle
+			local stretchW = math.min(ThumbWidth + 7, TrackWidth - (ThumbPadding * 2))
+			local midX = ThumbPadding + math.floor((TrackWidth - (ThumbPadding * 2) - stretchW) * (toggled and 0.65 or 0.35))
+			Motion.Spring(ThumbHolder, "Size", UDim2.new(0, stretchW, 0, ThumbRestSize), {
+				response = 0.14,
+				damping = 0.8,
+				onComplete = function()
+					if not destroyed then
+						Motion.Spring(ThumbHolder, "Size", UDim2.new(0, ThumbWidth, 0, ThumbRestSize), "Bounce")
+					end
+				end,
+			})
+			ThumbHolder.Position = UDim2.new(0, ThumbHolder.Position.X.Offset, 0.5, 0)
+			local _ = midX
+			Motion.Spring(ThumbHolder, "Position", UDim2.new(0, targetX, 0.5, 0), "Bounce")
+			Motion.Spring(TrackLayer, "ImageColor3", targetTrack, "Snappy")
+			Motion.Spring(TrackStroke, "ImageTransparency", targetStrokeTrans, "Snappy")
+			Motion.Spring(ThumbBar, "ImageColor3", targetThumb, "Snappy")
+			Motion.Spring(ThumbHighlight, "ImageTransparency", targetRimTrans, "Snappy")
 			if IconToggleFrame then
 				IconToggleFrame.ImageColor3 = iconColor
-				Tween(IconToggleFrame, 0.14, {
-					ImageTransparency = targetIconTrans,
-				}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+				Motion.Spring(IconToggleFrame, "ImageTransparency", targetIconTrans, "Snappy")
+			end
+			if toggled then
+				local pulse = Creator.NewRoundFrame(Radius, "SquircleOutline", {
+					Size = UDim2.new(1, 0, 1, 0),
+					Position = UDim2.new(0.5, 0, 0.5, 0),
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					ImageColor3 = targetTrack,
+					ImageTransparency = 0.45,
+					ZIndex = 0,
+					Parent = ToggleFrame,
+				})
+				local tw = Tween(pulse, 0.34, {
+					Size = UDim2.new(1, 14, 1, 12),
+					ImageTransparency = 1,
+				}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+				tw.Completed:Connect(function()
+					pcall(function() pulse:Destroy() end)
+				end)
+				tw:Play()
 			end
 		end
 	end

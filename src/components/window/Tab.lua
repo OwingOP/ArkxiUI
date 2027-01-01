@@ -6,6 +6,7 @@ local Players = cloneref(game:GetService("Players"))
 local UserInputService = cloneref(game:GetService("UserInputService"))
 
 local Creator = require("../../modules/Creator")
+local Motion = require("../../modules/Motion")
 local New = Creator.New
 local Tween = Creator.Tween
 
@@ -273,6 +274,43 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 			ZIndex = 5,
 		}, {
 			Tab.UIElements.ContainerFrame,
+			New("Frame", {
+				Name = "TopEdgeScrim",
+				Size = UDim2.new(1, 0, 0, 22),
+				Position = UDim2.new(0, 0, 0, Tab.ShowTabTitle and ((Window.UIPadding * 2.4) + 12) or 0),
+				BorderSizePixel = 0,
+				BackgroundTransparency = 1,
+				ZIndex = 9,
+				Active = false,
+				ThemeTag = { BackgroundColor3 = "WindowBackground" },
+			}, {
+				New("UIGradient", {
+					Rotation = 90,
+					Transparency = NumberSequence.new({
+						NumberSequenceKeypoint.new(0, 0),
+						NumberSequenceKeypoint.new(1, 1),
+					}),
+				}),
+			}),
+			New("Frame", {
+				Name = "BottomEdgeScrim",
+				Size = UDim2.new(1, 0, 0, 22),
+				Position = UDim2.new(0, 0, 1, 0),
+				AnchorPoint = Vector2.new(0, 1),
+				BorderSizePixel = 0,
+				BackgroundTransparency = 1,
+				ZIndex = 9,
+				Active = false,
+				ThemeTag = { BackgroundColor3 = "WindowBackground" },
+			}, {
+				New("UIGradient", {
+					Rotation = 270,
+					Transparency = NumberSequence.new({
+						NumberSequenceKeypoint.new(0, 0),
+						NumberSequenceKeypoint.new(1, 1),
+					}),
+				}),
+			}),
 			New("Frame", {
 				Size = UDim2.new(1, -14, 1, -14),
 				Position = UDim2.new(0.5, 0, 0.5, 0),
@@ -585,6 +623,19 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 			end)
 		end)
 
+		local function syncEdgeScrims()
+			local canvas = Tab.UIElements.ContainerFrameCanvas
+			local scroller = Tab.UIElements.ContainerFrame
+			if not canvas or not scroller then return end
+			local topScrim = canvas:FindFirstChild("TopEdgeScrim")
+			local botScrim = canvas:FindFirstChild("BottomEdgeScrim")
+			local yPos = (scroller.CanvasPosition and scroller.CanvasPosition.Y) or 0
+			local maxY = math.max(0, (scroller.AbsoluteCanvasSize and scroller.AbsoluteCanvasSize.Y or 0) - (scroller.AbsoluteSize and scroller.AbsoluteSize.Y or 0))
+			if topScrim then topScrim.BackgroundTransparency = yPos > 4 and 0.14 or 1 end
+			if botScrim then botScrim.BackgroundTransparency = (maxY > 4 and yPos < maxY - 4) and 0.20 or 1 end
+		end
+		Creator.AddSignal(Tab.UIElements.ContainerFrame:GetPropertyChangedSignal("CanvasPosition"), syncEdgeScrims)
+
 		if not TabModule.SelectedTab and not Tab.Locked then
 			TabModule:SelectTab(TabIndex)
 		end
@@ -658,12 +709,20 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 		local activeContainer = TabModule.Containers[TabIndex]
 		if activeContainer then
 			activeContainer.Visible = true
-			if dur <= 0 then
+			local topScrim = activeContainer:FindFirstChild("TopEdgeScrim")
+			local botScrim = activeContainer:FindFirstChild("BottomEdgeScrim")
+			local scroller = targetTab.UIElements and targetTab.UIElements.ContainerFrame
+			if scroller and (topScrim or botScrim) then
+				local yPos = (scroller.CanvasPosition and scroller.CanvasPosition.Y) or 0
+				if topScrim then topScrim.BackgroundTransparency = yPos > 4 and 0.12 or 1 end
+				local maxY = math.max(0, (scroller.AbsoluteCanvasSize and scroller.AbsoluteCanvasSize.Y or 0) - (scroller.AbsoluteSize and scroller.AbsoluteSize.Y or 0))
+				if botScrim then botScrim.BackgroundTransparency = (maxY > 4 and yPos < maxY - 4) and 0.18 or 1 end
+			end
+			if dur <= 0 or Motion.IsReduced() then
 				activeContainer.AnchorPoint = Vector2.new(0, 0)
 			else
-				Creator.Tween(activeContainer, dur, {
-					AnchorPoint = Vector2.new(0, 0),
-				}, Enum.EasingStyle.Quart, Enum.EasingDirection.Out):Play()
+				activeContainer.AnchorPoint = Vector2.new(0, 0.028)
+				Motion.Spring(activeContainer, "AnchorPoint", Vector2.new(0, 0), "Tab")
 			end
 		end
 

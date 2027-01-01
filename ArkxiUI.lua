@@ -2231,10 +2231,310 @@ end
 return Localization
 end
 
+__arkxi_mods.defs["src/modules/Motion.lua"] = function()
+-- ArkxiUI Shared Apple Fluid Spring & Micro-Interaction Engine (Lua 5.1 / Luau)
+-- Single shared PreRender loop that auto-disconnects when idle (0 idle CPU).
+
+local cloneref = cloneref or clonereference or function(i)
+	return i
+end
+
+local RunService = cloneref(game:GetService("RunService"))
+local GuiService = cloneref(game:GetService("GuiService"))
+local TweenService = cloneref(game:GetService("TweenService"))
+
+local Motion = {
+	_active = {},
+	_activeCount = 0,
+	_conn = nil,
+	_ArkxiUI = nil,
+	Presets = {
+		Snappy = { response = 0.24, damping = 0.82 },
+		Tab = { response = 0.28, damping = 0.84 },
+		Bounce = { response = 0.26, damping = 0.68 },
+		Smooth = { response = 0.30, damping = 1.0 },
+		Pop = { response = 0.20, damping = 0.72 },
+	},
+}
+
+function Motion.Init(ArkxiUI)
+	Motion._ArkxiUI = ArkxiUI
+end
+
+function Motion.IsReduced()
+	local ui = Motion._ArkxiUI
+	if ui and (ui.ReducedMotion == true or ui.ReducedMotionEnabled == true) then
+		return true
+	end
+	local ok, val = pcall(function()
+		return GuiService.ReducedMotionEnabled
+	end)
+	return ok and val == true
+end
+
+local function readNumeric(val)
+	local t = typeof(val)
+	if t == "number" then
+		return "number", { val }
+	elseif t == "UDim2" then
+		return "UDim2", { val.X.Scale, val.X.Offset, val.Y.Scale, val.Y.Offset }
+	elseif t == "Vector2" then
+		return "Vector2", { val.X, val.Y }
+	elseif t == "Color3" then
+		return "Color3", { val.R, val.G, val.B }
+	end
+	return nil, nil
+end
+
+local function buildValue(kind, c)
+	if kind == "number" then
+		return c[1]
+	elseif kind == "UDim2" then
+		return UDim2.new(c[1], c[2], c[3], c[4])
+	elseif kind == "Vector2" then
+		return Vector2.new(c[1], c[2])
+	elseif kind == "Color3" then
+		return Color3.new(
+			math.clamp(c[1], 0, 1),
+			math.clamp(c[2], 0, 1),
+			math.clamp(c[3], 0, 1)
+		)
+	end
+	return nil
+end
+
+local function stopLoopIfIdle()
+	if Motion._activeCount <= 0 and Motion._conn then
+		Motion._conn:Disconnect()
+		Motion._conn = nil
+		Motion._activeCount = 0
+	end
+end
+
+local function stepSprings(dt)
+	if type(dt) ~= "number" or dt <= 0 then
+		dt = 1 / 60
+	end
+	if dt > 0.05 then
+		dt = 0.05
+	end
+	local toRemove = {}
+	for key, s in pairs(Motion._active) do
+		if not s.obj or (typeof(s.obj) == "Instance" and s.obj.Parent == nil and not s.allowUnparented) then
+			table.insert(toRemove, key)
+		else
+			local settled = true
+			local omega = (2 * math.pi) / math.max(s.response, 0.05)
+			local k = omega * omega
+			local d = 2 * s.damping * omega
+			for i = 1, #s.curr do
+				local diff = s.curr[i] - s.target[i]
+				local accel = -k * diff - d * s.vel[i]
+				s.vel[i] = s.vel[i] + accel * dt
+				s.curr[i] = s.curr[i] + s.vel[i] * dt
+				if math.abs(s.curr[i] - s.target[i]) > s.eps or math.abs(s.vel[i]) > s.eps * 4 then
+					settled = false
+				else
+					s.curr[i] = s.target[i]
+					s.vel[i] = 0
+				end
+			end
+			local ok = pcall(function()
+				s.obj[s.prop] = buildValue(s.kind, s.curr)
+			end)
+			if not ok or settled then
+				table.insert(toRemove, key)
+				if ok and s.onComplete then
+					pcall(s.onComplete)
+				end
+			end
+		end
+	end
+	for _, key in ipairs(toRemove) do
+		if Motion._active[key] then
+			Motion._active[key] = nil
+			Motion._activeCount = math.max(0, Motion._activeCount - 1)
+		end
+	end
+	stopLoopIfIdle()
+end
+
+local function ensureLoop()
+	if Motion._conn then
+		return
+	end
+	local sig = RunService.PreRender or RunService.RenderStepped
+	if sig then
+		Motion._conn = sig:Connect(stepSprings)
+	end
+end
+
+function Motion.Spring(obj, prop, target, opts)
+	if not obj or not prop then
+		return
+	end
+	opts = opts or Motion.Presets.Snappy
+	local preset = type(opts) == "string" and (Motion.Presets[opts] or Motion.Presets.Snappy) or opts
+	if Motion.IsReduced() or preset.instant then
+		pcall(function()
+			obj[prop] = target
+		end)
+		if preset.onComplete then
+			pcall(preset.onComplete)
+		end
+		return
+	end
+	local okCur, curVal = pcall(function()
+		return obj[prop]
+	end)
+	local kind, targetArr = readNumeric(target)
+	local curKind, curArr = okCur and readNumeric(curVal) or nil, nil
+	if not kind or curKind ~= kind then
+		pcall(function()
+			obj[prop] = target
+		end)
+		if preset.onComplete then
+			pcall(preset.onComplete)
+		end
+		return
+	end
+	local key = tostring(obj) .. "::" .. tostring(prop)
+	local existing = Motion._active[key]
+	local vel = {}
+	for i = 1, #targetArr do
+		vel[i] = (existing and existing.vel[i]) or 0
+	end
+	if not existing then
+		Motion._activeCount = Motion._activeCount + 1
+	end
+	Motion._active[key] = {
+		obj = obj,
+		prop = prop,
+		kind = kind,
+		curr = curArr,
+		target = targetArr,
+		vel = vel,
+		response = preset.response or 0.24,
+		damping = preset.damping or 0.82,
+		eps = (kind == "UDim2" or kind == "Vector2") and 0.15 or 0.002,
+		allowUnparented = preset.allowUnparented == true,
+		onComplete = preset.onComplete,
+	}
+	ensureLoop()
+end
+
+function Motion.Cancel(obj, prop)
+	if not obj then
+		return
+	end
+	if prop then
+		local key = tostring(obj) .. "::" .. tostring(prop)
+		if Motion._active[key] then
+			Motion._active[key] = nil
+			Motion._activeCount = math.max(0, Motion._activeCount - 1)
+			stopLoopIfIdle()
+		end
+		return
+	end
+	for key, s in pairs(Motion._active) do
+		if s.obj == obj then
+			Motion._active[key] = nil
+			Motion._activeCount = math.max(0, Motion._activeCount - 1)
+		end
+	end
+	stopLoopIfIdle()
+end
+
+-- Tactile 0.972x press compression -> spring rebound (attaches UIScale if absent)
+function Motion.Press(button, scaleHost, pressScale)
+	if not button then
+		return nil
+	end
+	scaleHost = scaleHost or button
+	local uiScale = scaleHost:FindFirstChildOfClass("UIScale")
+	if not uiScale then
+		uiScale = Instance.new("UIScale")
+		uiScale.Scale = 1
+		uiScale.Parent = scaleHost
+	end
+	local downScale = pressScale or 0.972
+	local conns = {}
+	conns[#conns + 1] = button.InputBegan:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+			Motion.Spring(uiScale, "Scale", downScale, { response = 0.14, damping = 0.9 })
+		end
+	end)
+	local function release()
+		Motion.Spring(uiScale, "Scale", 1, Motion.Presets.Pop)
+	end
+	conns[#conns + 1] = button.InputEnded:Connect(release)
+	conns[#conns + 1] = button.MouseLeave:Connect(release)
+	return function()
+		for i = #conns, 1, -1 do
+			pcall(function()
+				conns[i]:Disconnect()
+			end)
+			conns[i] = nil
+		end
+	end
+end
+
+-- Subtle diagonal monochrome light sheen sweep across primary CTAs
+function Motion.Sheen(host)
+	if not host or Motion.IsReduced() then
+		return
+	end
+	local sheen = Instance.new("Frame")
+	sheen.Name = "ArkxiSheen"
+	sheen.Size = UDim2.new(0.45, 0, 1.8, 0)
+	sheen.Position = UDim2.new(-0.55, 0, -0.4, 0)
+	sheen.Rotation = 18
+	sheen.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	sheen.BackgroundTransparency = 0.78
+	sheen.BorderSizePixel = 0
+	sheen.ZIndex = (host.ZIndex or 1) + 2
+	sheen.Parent = host
+	local grad = Instance.new("UIGradient")
+	grad.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(0.5, 0.25),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	grad.Parent = sheen
+	local tw = TweenService:Create(sheen, TweenInfo.new(0.48, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+		Position = UDim2.new(1.3, 0, -0.4, 0),
+	})
+	tw.Completed:Connect(function()
+		pcall(function()
+			sheen:Destroy()
+		end)
+	end)
+	tw:Play()
+end
+
+function Motion.GetActiveCount()
+	return Motion._activeCount + (Motion._conn and 1 or 0)
+end
+
+function Motion.DestroyAll()
+	Motion._active = {}
+	Motion._activeCount = 0
+	if Motion._conn then
+		pcall(function()
+			Motion._conn:Disconnect()
+		end)
+		Motion._conn = nil
+	end
+end
+
+return Motion
+end
+
 __arkxi_mods.defs["src/components/ui/Button.lua"] = function()
 local Button = {}
 
 local Creator = __arkxi_mods.load("src/modules/Creator.lua")
+local Motion = __arkxi_mods.load("src/modules/Motion.lua")
 local New = Creator.New
 local Tween = Creator.Tween
 
@@ -2376,22 +2676,25 @@ function Button.New(Title, Icon, Callback, Variant, Parent, Dialog, FullRounded,
 	end)
 	Creator.AddSignal(ButtonFrame.MouseLeave, function()
 		Tween(OverlayRound, 0.1, { ImageTransparency = 1 }):Play()
-		Tween(ButtonScale, 0.1, { Scale = 1 }):Play()
+		Motion.Spring(ButtonScale, "Scale", 1, "Pop")
 	end)
 	Creator.AddSignal(ButtonFrame.InputBegan, function(input)
 		if
 			input.UserInputType == Enum.UserInputType.MouseButton1
 			or input.UserInputType == Enum.UserInputType.Touch
 		then
-			Tween(ButtonScale, 0.08, { Scale = 0.98 }):Play()
+			Motion.Spring(ButtonScale, "Scale", 0.968, { response = 0.14, damping = 0.9 })
 			Tween(OverlayRound, 0.08, { ImageTransparency = 0.88 }):Play()
 		end
 	end)
 	Creator.AddSignal(ButtonFrame.InputEnded, function()
-		Tween(ButtonScale, 0.1, { Scale = 1 }):Play()
+		Motion.Spring(ButtonScale, "Scale", 1, "Pop")
 		Tween(OverlayRound, 0.1, { ImageTransparency = 1 }):Play()
 	end)
 	Creator.AddSignal(ButtonFrame.MouseButton1Click, function()
+		if Variant == "Primary" or Variant == "White" then
+			Motion.Sheen(OverlayRound)
+		end
 		if Dialog then
 			local closeRes = Dialog:Close()
 			if type(closeRes) == "function" then
@@ -2424,8 +2727,8 @@ local Tween = Creator.Tween
 local CreateButton = __arkxi_mods.load("src/components/ui/Button.lua").New
 
 local NotificationModule = {
-	Size = UDim2.new(0, 280, 1, -100 - 56),
-	SizeLower = UDim2.new(0, 280, 1, -56),
+	Size = UDim2.new(0, 256, 1, -100 - 56),
+	SizeLower = UDim2.new(0, 256, 1, -56),
 	UICorner = 14,
 	UIPadding = 12,
 	Holder = nil,
@@ -2464,7 +2767,7 @@ function NotificationModule.Init(Parent)
 	local function clampWidth()
 		local cam = workspace.CurrentCamera
 		local vpW = (cam and cam.ViewportSize and cam.ViewportSize.X) or 1280
-		local w = math.clamp(vpW - 32, 220, 280)
+		local w = math.clamp(vpW - 32, 210, 256)
 		local hOffset = NotModule.Lower and -56 or -156
 		NotModule.Frame.Size = UDim2.new(0, w, 1, hOffset)
 	end
@@ -3339,8 +3642,8 @@ __arkxi_mods.defs["src/components/ui/Input.lua"] = function()
 local Input = {}
 
 local Creator = __arkxi_mods.load("src/modules/Creator.lua")
+local Motion = __arkxi_mods.load("src/modules/Motion.lua")
 local New = Creator.New
-local Tween = Creator.Tween
 
 local function GetThemeColor(key, fallbackHex)
 	local val = Creator.GetThemeProperty and Creator.GetThemeProperty(key, Creator.Theme)
@@ -3352,7 +3655,7 @@ end
 
 function Input.New(Placeholder, Icon, Parent, Type, Callback, OnChange, Radius, ClearTextOnFocus, RemoveGlass)
 	Type = Type or "Input"
-	local CornerRadius = Radius or 10
+	local CornerRadius = Radius or 9
 	local IconInputFrame
 	local IconData = (Icon and Icon ~= "") and Creator.Icon(Icon) or nil
 	if IconData and IconData[1] and IconData[1] ~= "" then
@@ -3394,30 +3697,34 @@ function Input.New(Placeholder, Icon, Parent, Type, Callback, OnChange, Radius, 
 		ZIndex = 3,
 	})
 
-	local FocusStroke = New("UIStroke", {
-		Thickness = 1.5,
-		Transparency = 1,
+	-- Clean native Frame + UICorner + single UIStroke (fixes 9-slice Squircle + UICorner corner-circle blobs!)
+	local BorderStroke = New("UIStroke", {
+		Thickness = 1,
+		Transparency = RemoveGlass and 1 or 0,
 		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 		ThemeTag = {
-			Color = "Accent",
+			Color = "InputOutline",
 		},
-		Color = GetThemeColor("Accent", "#F5F5F7"),
+		Color = GetThemeColor("InputOutline", "#36363D"),
+		Name = "Outline",
 	})
 
-	local Surface = Creator.NewRoundFrame(CornerRadius, "Squircle", {
+	local Surface = New("Frame", {
 		Size = UDim2.new(1, 0, 1, 0),
 		Name = "Frame",
+		BorderSizePixel = 0,
+		ClipsDescendants = true,
 		ThemeTag = {
-			ImageColor3 = "Control",
+			BackgroundColor3 = "Control",
 		},
-		ImageColor3 = GetThemeColor("Control", "#222226"),
-		ImageTransparency = 0,
+		BackgroundColor3 = GetThemeColor("Control", "#222226"),
+		BackgroundTransparency = 0,
 		ZIndex = 1,
 	}, {
 		New("UICorner", {
 			CornerRadius = UDim.new(0, CornerRadius),
 		}),
-		FocusStroke,
+		BorderStroke,
 		New("UIPadding", {
 			PaddingTop = UDim.new(0, isMulti and 12 or 0),
 			PaddingLeft = UDim.new(0, 12),
@@ -3445,26 +3752,16 @@ function Input.New(Placeholder, Icon, Parent, Type, Callback, OnChange, Radius, 
 			Name = "Frame",
 		}, {
 			Surface,
-			not RemoveGlass and Creator.NewRoundFrame(CornerRadius, "SquircleOutline", {
-				ThemeTag = {
-					ImageColor3 = "InputOutline",
-				},
-				ImageColor3 = GetThemeColor("InputOutline", "#36363D"),
-				Size = UDim2.new(1, 0, 1, 0),
-				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = UDim2.new(0.5, 0, 0.5, 0),
-				ImageTransparency = 0.08,
-				Name = "Outline",
-				ZIndex = 2,
-			}) or nil,
 		}),
 	})
 
 	Creator.AddSignal(TextBox.Focused, function()
-		Tween(FocusStroke, 0.12, { Transparency = 0 }):Play()
+		Motion.Spring(BorderStroke, "Color", GetThemeColor("Accent", "#F5F5F7"), "Snappy")
+		Motion.Spring(BorderStroke, "Thickness", 1.5, "Snappy")
 	end)
 	Creator.AddSignal(TextBox.FocusLost, function()
-		Tween(FocusStroke, 0.14, { Transparency = 1 }):Play()
+		Motion.Spring(BorderStroke, "Color", GetThemeColor("InputOutline", "#36363D"), "Snappy")
+		Motion.Spring(BorderStroke, "Thickness", 1, "Snappy")
 		if not OnChange and Callback then
 			Creator.SafeCallback(Callback, TextBox.Text)
 		end
@@ -6512,6 +6809,7 @@ local GuiService = cloneref(game:GetService("GuiService"))
 local OpenButton = {}
 
 local Creator = __arkxi_mods.load("src/modules/Creator.lua")
+local Motion = __arkxi_mods.load("src/modules/Motion.lua")
 local New = Creator.New
 local Tween = Creator.Tween
 
@@ -6793,6 +7091,33 @@ function OpenButton.New(Window)
 		Button.UIStroke.Thickness = 1
 		Button.UIStroke.Transparency = 0
 		return OpenButtonMain
+	end
+
+	local flashSeq = 0
+	local savedTitle = nil
+	function OpenButtonMain:Flash(text, duration)
+		if OpenButtonMain.Destroyed or not Title then
+			return
+		end
+		flashSeq = flashSeq + 1
+		local mySeq = flashSeq
+		if savedTitle == nil then
+			savedTitle = Title.Text
+		end
+		Title.Text = tostring(text or savedTitle)
+		Title.Visible = true
+		Motion.Spring(UIScale, "Scale", 1.07, "Pop")
+		task.delay(math.clamp(tonumber(duration) or 1.6, 0.5, 4), function()
+			if OpenButtonMain.Destroyed or flashSeq ~= mySeq then
+				return
+			end
+			if savedTitle ~= nil then
+				Title.Text = savedTitle
+				savedTitle = nil
+			end
+			applyCompactVisuals()
+			Motion.Spring(UIScale, "Scale", OpenButtonMain.Compact and 0.94 or 1, "Snappy")
+		end)
 	end
 
 	function OpenButtonMain:Destroy()
@@ -7995,6 +8320,7 @@ __arkxi_mods.defs["src/components/ui/Toggle.lua"] = function()
 local Toggle = {}
 
 local Creator = __arkxi_mods.load("src/modules/Creator.lua")
+local Motion = __arkxi_mods.load("src/modules/Motion.lua")
 local New = Creator.New
 local Tween = Creator.Tween
 
@@ -8217,27 +8543,47 @@ function Toggle.New(Value, Icon, IconSize, Parent, Callback, NewElement, Config)
 				IconToggleFrame.ImageColor3 = iconColor
 			end
 		else
-			Tween(ThumbHolder, 0.26, {
-				Position = UDim2.new(0, targetX, 0.5, 0),
-				Size = UDim2.new(0, ThumbWidth, 0, ThumbRestSize),
-			}, Enum.EasingStyle.Back, Enum.EasingDirection.Out):Play()
-			Tween(TrackLayer, 0.16, {
-				ImageColor3 = targetTrack,
-			}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-			Tween(TrackStroke, 0.16, {
-				ImageTransparency = targetStrokeTrans,
-			}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-			Tween(ThumbBar, 0.16, {
-				ImageColor3 = targetThumb,
-			}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-			Tween(ThumbHighlight, 0.16, {
-				ImageTransparency = targetRimTrans,
-			}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			-- Elastic Apple Fluid spring stretch-squish + overshoot settle
+			local stretchW = math.min(ThumbWidth + 7, TrackWidth - (ThumbPadding * 2))
+			local midX = ThumbPadding + math.floor((TrackWidth - (ThumbPadding * 2) - stretchW) * (toggled and 0.65 or 0.35))
+			Motion.Spring(ThumbHolder, "Size", UDim2.new(0, stretchW, 0, ThumbRestSize), {
+				response = 0.14,
+				damping = 0.8,
+				onComplete = function()
+					if not destroyed then
+						Motion.Spring(ThumbHolder, "Size", UDim2.new(0, ThumbWidth, 0, ThumbRestSize), "Bounce")
+					end
+				end,
+			})
+			ThumbHolder.Position = UDim2.new(0, ThumbHolder.Position.X.Offset, 0.5, 0)
+			local _ = midX
+			Motion.Spring(ThumbHolder, "Position", UDim2.new(0, targetX, 0.5, 0), "Bounce")
+			Motion.Spring(TrackLayer, "ImageColor3", targetTrack, "Snappy")
+			Motion.Spring(TrackStroke, "ImageTransparency", targetStrokeTrans, "Snappy")
+			Motion.Spring(ThumbBar, "ImageColor3", targetThumb, "Snappy")
+			Motion.Spring(ThumbHighlight, "ImageTransparency", targetRimTrans, "Snappy")
 			if IconToggleFrame then
 				IconToggleFrame.ImageColor3 = iconColor
-				Tween(IconToggleFrame, 0.14, {
-					ImageTransparency = targetIconTrans,
-				}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+				Motion.Spring(IconToggleFrame, "ImageTransparency", targetIconTrans, "Snappy")
+			end
+			if toggled then
+				local pulse = Creator.NewRoundFrame(Radius, "SquircleOutline", {
+					Size = UDim2.new(1, 0, 1, 0),
+					Position = UDim2.new(0.5, 0, 0.5, 0),
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					ImageColor3 = targetTrack,
+					ImageTransparency = 0.45,
+					ZIndex = 0,
+					Parent = ToggleFrame,
+				})
+				local tw = Tween(pulse, 0.34, {
+					Size = UDim2.new(1, 14, 1, 12),
+					ImageTransparency = 1,
+				}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+				tw.Completed:Connect(function()
+					pcall(function() pulse:Destroy() end)
+				end)
+				tw:Play()
 			end
 		end
 	end
@@ -8771,6 +9117,7 @@ end)
 local UserInputService = cloneref(game:GetService("UserInputService"))
 
 local Creator = __arkxi_mods.load("src/modules/Creator.lua")
+local Motion = __arkxi_mods.load("src/modules/Motion.lua")
 local New = Creator.New
 local Tween = Creator.Tween
 
@@ -9026,10 +9373,8 @@ function Element:New(Config)
 				Config.ArkxiUI.CurrentInput = nil
 			end
 			if not destroyed and Config.Window.NewElements then
-				Tween(Slider.UIElements.SliderIcon.Frame.Thumb, 0.18, {
-					ImageTransparency = 0,
-					Size = UDim2.new(0, ThumbRestW, 0, ThumbRestH),
-				}, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut):Play()
+				Motion.Spring(Slider.UIElements.SliderIcon.Frame.Thumb, "Size", UDim2.new(0, ThumbRestW, 0, ThumbRestH), "Bounce")
+				Motion.Spring(Slider.UIElements.SliderIcon.Frame.Thumb, "ImageTransparency", 0, "Snappy")
 			end
 			if Tooltip then
 				Tooltip:Close(false)
@@ -9101,10 +9446,8 @@ function Element:New(Config)
 			ApplyFromPositionX(input.Position.X)
 
 			if Config.Window.NewElements then
-				Tween(Slider.UIElements.SliderIcon.Frame.Thumb, 0.18, {
-					ImageTransparency = 0.25,
-					Size = UDim2.new(0, ThumbRestW + 6, 0, ThumbRestH + 6),
-				}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+				Motion.Spring(Slider.UIElements.SliderIcon.Frame.Thumb, "Size", UDim2.new(0, ThumbRestW + 8, 0, ThumbRestH + 7), "Pop")
+				Motion.Spring(Slider.UIElements.SliderIcon.Frame.Thumb, "ImageTransparency", 0.15, "Snappy")
 			end
 			if Tooltip then
 				Tooltip:Open()
@@ -9230,6 +9573,333 @@ function Element:New(Config)
 end
 
 return Element
+end
+
+__arkxi_mods.defs["src/elements/ScrollWheel.lua"] = function()
+-- ArkxiUI Opt-In Apple UIPickerView Scroll Wheel (Lua 5.1 / Luau)
+-- Cylindrical perspective fade + flick momentum + rubber-band overscroll + detent snap.
+
+local cloneref = cloneref or clonereference or function(i)
+	return i
+end
+
+local UserInputService = cloneref(game:GetService("UserInputService"))
+local RunService = cloneref(game:GetService("RunService"))
+
+local Creator = __arkxi_mods.load("src/modules/Creator.lua")
+local Motion = __arkxi_mods.load("src/modules/Motion.lua")
+local New = Creator.New
+
+local ScrollWheel = {}
+
+function ScrollWheel.RubberBand(offset, limit, c)
+	c = c or 0.55
+	local sign = offset < 0 and -1 or 1
+	local x = math.abs(offset)
+	if limit <= 0 then
+		return 0
+	end
+	return sign * ((x * limit * c) / (limit + c * x))
+end
+
+function ScrollWheel.New(_, Config)
+	Config = Config or {}
+	local Values = (type(Config.Values) == "table" and Config.Values) or { "One", "Two", "Three" }
+	local RowH = math.max(tonumber(Config.RowHeight) or 34, 26)
+	local VisibleRows = 5
+	local WheelH = tonumber(Config.Height) or (RowH * VisibleRows)
+	local Callback = Config.Callback or function() end
+
+	local SelectedIdx = 1
+	if Config.Value ~= nil then
+		for i, v in ipairs(Values) do
+			if tostring(v) == tostring(Config.Value) then
+				SelectedIdx = i
+				break
+			end
+		end
+	end
+
+	local Element = {
+		__type = "ScrollWheel",
+		Title = Config.Title or "Picker",
+		Desc = Config.Desc,
+		Values = Values,
+		Value = Values[SelectedIdx],
+		Index = SelectedIdx,
+		Callback = Callback,
+		UIElements = {},
+	}
+
+	local FrameObj = __arkxi_mods.load("src/components/window/Element.lua")({
+		Title = Element.Title,
+		Desc = Element.Desc,
+		Parent = Config.Parent,
+		TextOffset = 156,
+		Hover = false,
+		Tab = Config.Tab,
+		Index = Config.Index,
+		Window = Config.Window,
+		ElementTable = Element,
+		ParentConfig = Config,
+		Tags = Config.Tags,
+	})
+	Element.WheelFrame = FrameObj
+
+	local WheelBox = New("Frame", {
+		Size = UDim2.new(0, 148, 0, WheelH),
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, 0, 0.5, 0),
+		ClipsDescendants = true,
+		BorderSizePixel = 0,
+		Active = true,
+		ThemeTag = {
+			BackgroundColor3 = "Control",
+		},
+		BackgroundColor3 = Color3.fromHex("#1E1E22"),
+		Parent = FrameObj.UIElements.Main,
+	}, {
+		New("UICorner", { CornerRadius = UDim.new(0, 10) }),
+		New("UIStroke", {
+			Thickness = 1,
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+			ThemeTag = { Color = "InputOutline" },
+			Color = Color3.fromHex("#36363D"),
+		}),
+		New("Frame", {
+			Name = "SelectionLens",
+			Size = UDim2.new(1, -10, 0, RowH),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0.5, 0),
+			BackgroundColor3 = Color3.fromHex("#FFFFFF"),
+			BackgroundTransparency = 0.90,
+			BorderSizePixel = 0,
+			ZIndex = 2,
+		}, {
+			New("UICorner", { CornerRadius = UDim.new(0, 7) }),
+			New("UIStroke", {
+				Thickness = 1,
+				Transparency = 0.78,
+				Color = Color3.fromHex("#F5F5F7"),
+				ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+			}),
+		}),
+	})
+
+	local Items = {}
+	local scrollPos = (SelectedIdx - 1) * RowH
+	local velocity = 0
+	local dragging = false
+	local dragConn, endConn, inertiaConn
+	local destroyed = false
+
+	local function buildItems()
+		for _, lbl in ipairs(Items) do
+			lbl:Destroy()
+		end
+		Items = {}
+		for i, v in ipairs(Values) do
+			local lbl = New("TextLabel", {
+				Size = UDim2.new(1, -16, 0, RowH),
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.new(0.5, 0, 0.5, 0),
+				BackgroundTransparency = 1,
+				Text = tostring(v),
+				TextSize = 13.5,
+				FontFace = Font.new(Creator.Font, Enum.FontWeight.Medium),
+				ThemeTag = { TextColor3 = "Text" },
+				TextColor3 = Color3.fromHex("#F5F5F7"),
+				TextTruncate = Enum.TextTruncate.AtEnd,
+				ZIndex = 3,
+				Parent = WheelBox,
+			})
+			Items[i] = lbl
+		end
+	end
+
+	local function renderWheel()
+		local radius = WheelH * 0.46
+		for i, lbl in ipairs(Items) do
+			local distRows = ((i - 1) * RowH - scrollPos) / RowH
+			local norm = math.clamp(distRows / 2.6, -1, 1)
+			local theta = norm * (math.pi * 0.5)
+			local yOffset = math.sin(theta) * radius
+			local cosT = math.max(math.cos(theta), 0)
+			lbl.Visible = math.abs(distRows) < 2.8
+			lbl.Position = UDim2.new(0.5, 0, 0.5, yOffset)
+			lbl.TextSize = math.floor(9.5 + 4.5 * cosT + 0.5)
+			lbl.TextTransparency = 1 - (cosT ^ 1.6)
+		end
+	end
+
+	local function stopInertia()
+		if inertiaConn then
+			inertiaConn:Disconnect()
+			inertiaConn = nil
+		end
+	end
+
+	local function commitIndex(idx, fire)
+		idx = math.clamp(idx, 1, math.max(1, #Values))
+		local changed = idx ~= SelectedIdx
+		SelectedIdx = idx
+		Element.Index = idx
+		Element.Value = Values[idx]
+		if fire and changed then
+			Creator.SafeCallback(Element.Callback, Element.Value, idx)
+		end
+	end
+
+	local function snapToNearest(fire)
+		local targetIdx = math.clamp(math.floor(scrollPos / RowH + 0.5) + 1, 1, math.max(1, #Values))
+		local targetPos = (targetIdx - 1) * RowH
+		commitIndex(targetIdx, fire)
+		if Motion.IsReduced() then
+			scrollPos = targetPos
+			renderWheel()
+			return
+		end
+		stopInertia()
+		local sig = RunService.PreRender or RunService.RenderStepped
+		inertiaConn = sig:Connect(function(dt)
+			if destroyed then
+				stopInertia()
+				return
+			end
+			dt = math.min(dt or 1 / 60, 0.05)
+			local diff = targetPos - scrollPos
+			local step = diff * math.min(1, dt * 14)
+			scrollPos = scrollPos + step
+			if math.abs(diff) < 0.4 then
+				scrollPos = targetPos
+				renderWheel()
+				stopInertia()
+				return
+			end
+			renderWheel()
+		end)
+	end
+
+	local function startMomentum()
+		stopInertia()
+		if Motion.IsReduced() or math.abs(velocity) < 30 then
+			snapToNearest(true)
+			return
+		end
+		local maxScroll = math.max(0, (#Values - 1) * RowH)
+		local sig = RunService.PreRender or RunService.RenderStepped
+		inertiaConn = sig:Connect(function(dt)
+			if destroyed or dragging then
+				stopInertia()
+				return
+			end
+			dt = math.min(dt or 1 / 60, 0.05)
+			scrollPos = scrollPos + velocity * dt
+			velocity = velocity * math.exp(-5.2 * dt)
+			if scrollPos < 0 or scrollPos > maxScroll then
+				velocity = velocity * 0.65
+				if math.abs(velocity) < 60 then
+					snapToNearest(true)
+					return
+				end
+			elseif math.abs(velocity) < 28 then
+				snapToNearest(true)
+				return
+			end
+			renderWheel()
+		end)
+	end
+
+	buildItems()
+	renderWheel()
+
+	Creator.AddSignal(WheelBox.InputBegan, function(inp)
+		if inp.UserInputType ~= Enum.UserInputType.MouseButton1 and inp.UserInputType ~= Enum.UserInputType.Touch then
+			return
+		end
+		stopInertia()
+		dragging = true
+		local lastY = inp.Position.Y
+		local maxScroll = math.max(0, (#Values - 1) * RowH)
+		local rawScroll = scrollPos
+		local activeInp = inp
+
+		if dragConn then dragConn:Disconnect() end
+		if endConn then endConn:Disconnect() end
+
+		dragConn = UserInputService.InputChanged:Connect(function(mv)
+			if not dragging then return end
+			if activeInp.UserInputType == Enum.UserInputType.Touch then
+				if mv ~= activeInp then return end
+			elseif mv.UserInputType ~= Enum.UserInputType.MouseMovement then
+				return
+			end
+			local dy = lastY - mv.Position.Y
+			lastY = mv.Position.Y
+			rawScroll = rawScroll + dy
+			velocity = dy * 48
+			if rawScroll < 0 then
+				scrollPos = ScrollWheel.RubberBand(rawScroll, RowH * 1.4, 0.55)
+			elseif rawScroll > maxScroll then
+				scrollPos = maxScroll + ScrollWheel.RubberBand(rawScroll - maxScroll, RowH * 1.4, 0.55)
+			else
+				scrollPos = rawScroll
+			end
+			renderWheel()
+		end)
+
+		endConn = UserInputService.InputEnded:Connect(function(en)
+			if not dragging then return end
+			if activeInp.UserInputType == Enum.UserInputType.Touch then
+				if en ~= activeInp then return end
+			elseif en.UserInputType ~= Enum.UserInputType.MouseButton1 then
+				return
+			end
+			dragging = false
+			if dragConn then dragConn:Disconnect(); dragConn = nil end
+			if endConn then endConn:Disconnect(); endConn = nil end
+			startMomentum()
+		end)
+	end)
+
+	Creator.AddSignal(WheelBox.InputChanged, function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseWheel then
+			scrollPos = math.clamp(scrollPos - inp.Position.Z * RowH, 0, math.max(0, (#Values - 1) * RowH))
+			snapToNearest(true)
+		end
+	end)
+
+	function Element:Set(val)
+		for i, v in ipairs(Values) do
+			if tostring(v) == tostring(val) then
+				scrollPos = (i - 1) * RowH
+				commitIndex(i, false)
+				renderWheel()
+				return
+			end
+		end
+	end
+
+	function Element:Refresh(newValues)
+		Values = type(newValues) == "table" and newValues or Values
+		Element.Values = Values
+		SelectedIdx = math.clamp(SelectedIdx, 1, math.max(1, #Values))
+		scrollPos = (SelectedIdx - 1) * RowH
+		buildItems()
+		renderWheel()
+	end
+
+	Creator.AddSignal(WheelBox.Destroying, function()
+		destroyed = true
+		stopInertia()
+		if dragConn then dragConn:Disconnect(); dragConn = nil end
+		if endConn then endConn:Disconnect(); endConn = nil end
+	end)
+
+	return FrameObj, Element
+end
+
+return ScrollWheel
 end
 
 __arkxi_mods.defs["src/elements/ProgressBar.lua"] = function()
@@ -10088,6 +10758,7 @@ local GuiService = cloneref(game:GetService("GuiService"))
 local CreateInput = __arkxi_mods.load("src/components/ui/Input.lua").New
 
 local Creator = __arkxi_mods.load("src/modules/Creator.lua")
+local Motion = __arkxi_mods.load("src/modules/Motion.lua")
 local New = Creator.New
 local Tween = Creator.Tween
 
@@ -10141,8 +10812,16 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 	local MenuPadding = Element.MenuPadding or 6
 	local TabPadding = Element.TabPadding or 10
 	local SearchBarHeight = math.max(Element.SearchBarHeight or 44, 44)
-	local RowHeight = 44
-	local ItemGap = math.max(math.floor(MenuPadding / 1.5), 4)
+	local RowHeight = 36
+	local ItemGap = math.max(math.floor(MenuPadding / 1.5), 3)
+
+	local function SyncDropdownScale()
+		local scale = GetUIScale()
+		if Config.ArkxiUI and Config.ArkxiUI.DropdownScaleObj then
+			Config.ArkxiUI.DropdownScaleObj.Scale = scale
+		end
+		return scale
+	end
 
 	Dropdown.UIElements.UIListLayout = New("UIListLayout", {
 		Padding = UDim.new(0, ItemGap),
@@ -10215,12 +10894,16 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		ZIndex = 15,
 	})
 
+	local MenuScale = New("UIScale", {
+		Scale = 1,
+	})
+
 	Dropdown.UIElements.Menu = Creator.NewRoundFrame(MenuCorner, "Squircle", {
 		ThemeTag = {
 			ImageColor3 = "DropdownBackground",
 		},
 		ImageColor3 = GetThemeColor("DropdownBackground", "#141417"),
-		ImageTransparency = 1,
+		ImageTransparency = 0,
 		Size = UDim2.new(1, 0, 1, 0),
 		AnchorPoint = Vector2.new(1, 0),
 		Position = UDim2.new(1, 0, 0, 0),
@@ -10228,6 +10911,7 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		Active = true,
 		ZIndex = 11,
 	}, {
+		MenuScale,
 		MenuContent,
 		MenuOutline,
 	})
@@ -10285,20 +10969,21 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		if destroyed or not Dropdown.UIElements.MenuCanvas or not Config.ArkxiUI.DropdownGui then
 			return
 		end
-		local scale = GetUIScale()
+		local scale = SyncDropdownScale()
 		local cam = workspace.CurrentCamera
-		local vpY = (cam and cam.ViewportSize.Y > 0 and cam.ViewportSize.Y)
+		local rawVpY = (cam and cam.ViewportSize.Y > 0 and cam.ViewportSize.Y)
 			or (Config.ArkxiUI.DropdownGui.AbsoluteSize.Y > 0 and Config.ArkxiUI.DropdownGui.AbsoluteSize.Y)
 			or 720
-		local topInset = GetGuiInsetTop()
-		local maxHeight = math.min(240, math.max(vpY - topInset - 32, 120))
+		local vpY = rawVpY / scale
+		local topInset = GetGuiInsetTop() / scale
+		local maxHeight = math.min(220, math.max(vpY - topInset - 28, 108))
 		local rawY = Dropdown.UIElements.UIListLayout.AbsoluteContentSize.Y / scale
 		local contentY = math.max(rawY, EstimateContentHeight())
 		local searchBarOffset = Dropdown.SearchBarEnabled and (SearchBarHeight + (MenuPadding * 3)) or (MenuPadding * 2)
 		local totalY = math.min(contentY + searchBarOffset, maxHeight)
 		local width = Dropdown.UIElements.MenuCanvas.Size.X.Offset
 		if width <= 0 then
-			width = math.max((Dropdown.MenuWidth or 180) + 28, 196)
+			width = math.max((Dropdown.MenuWidth or 180) + 20, 176)
 		end
 		Dropdown.UIElements.MenuCanvas.Size = UDim2.fromOffset(width, math.max(totalY, RowHeight + MenuPadding * 2))
 	end
@@ -10314,17 +10999,21 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 			return
 		end
 
+		local scale = SyncDropdownScale()
 		local cam = workspace.CurrentCamera
-		local vpX = (cam and cam.ViewportSize.X > 0 and cam.ViewportSize.X) or dropdownGui.AbsoluteSize.X or 1280
-		local vpY = (cam and cam.ViewportSize.Y > 0 and cam.ViewportSize.Y) or dropdownGui.AbsoluteSize.Y or 720
-		local insetTop = GetGuiInsetTop()
+		local vpX = ((cam and cam.ViewportSize.X > 0 and cam.ViewportSize.X) or dropdownGui.AbsoluteSize.X or 1280) / scale
+		local vpY = ((cam and cam.ViewportSize.Y > 0 and cam.ViewportSize.Y) or dropdownGui.AbsoluteSize.Y or 720) / scale
+		local insetTop = GetGuiInsetTop() / scale
 		local margin = 12
 
-		local guiOrigin = dropdownGui.AbsolutePosition or Vector2.new(0, 0)
-		local btnPos = button.AbsolutePosition
-		local btnSize = button.AbsoluteSize
-		local menuW = menu.Size.X.Offset > 0 and menu.Size.X.Offset or menu.AbsoluteSize.X
-		local menuH = menu.Size.Y.Offset > 0 and menu.Size.Y.Offset or menu.AbsoluteSize.Y
+		local guiOriginRaw = dropdownGui.AbsolutePosition or Vector2.new(0, 0)
+		local btnPosRaw = button.AbsolutePosition
+		local btnSizeRaw = button.AbsoluteSize
+		local guiOrigin = { X = guiOriginRaw.X / scale, Y = guiOriginRaw.Y / scale }
+		local btnPos = { X = btnPosRaw.X / scale, Y = btnPosRaw.Y / scale }
+		local btnSize = { X = btnSizeRaw.X / scale, Y = btnSizeRaw.Y / scale }
+		local menuW = menu.Size.X.Offset > 0 and menu.Size.X.Offset or (menu.AbsoluteSize.X / scale)
+		local menuH = menu.Size.Y.Offset > 0 and menu.Size.Y.Offset or (menu.AbsoluteSize.Y / scale)
 
 		local targetX = (btnPos.X + btnSize.X) - guiOrigin.X
 		local minX = menuW + margin
@@ -10743,6 +11432,17 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 	RecalculateListSize()
 	RecalculateCanvasSize()
 
+	local function SetChevronRotation(deg)
+		local trig = Dropdown.UIElements.Dropdown
+		if not trig then
+			return
+		end
+		local chev = trig:FindFirstChild("Chevron", true) or trig:FindFirstChild("Arrow", true)
+		if chev and chev:IsA("GuiObject") then
+			Motion.Spring(chev, "Rotation", deg, "Snappy")
+		end
+	end
+
 	function DropdownModule:Open()
 		if destroyed or Dropdown.Locked then
 			return
@@ -10757,17 +11457,17 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		RecalculateCanvasSize()
 		RecalculateListSize()
 		UpdatePosition()
+		SetChevronRotation(180)
 
-		if Config.ArkxiUI and Config.ArkxiUI.ReducedMotion then
+		if Motion.IsReduced() then
+			MenuScale.Scale = 1
 			Dropdown.UIElements.Menu.Size = UDim2.new(1, 0, 1, 0)
 			Dropdown.UIElements.Menu.ImageTransparency = 0
 		else
-			Dropdown.UIElements.Menu.Size = UDim2.new(1, 0, 0, 0)
+			MenuScale.Scale = 0.93
+			Dropdown.UIElements.Menu.Size = UDim2.new(1, 0, 1, 0)
 			Dropdown.UIElements.Menu.ImageTransparency = 0
-			Tween(Dropdown.UIElements.Menu, 0.14, {
-				Size = UDim2.new(1, 0, 1, 0),
-				ImageTransparency = 0,
-			}, Enum.EasingStyle.Quart, Enum.EasingDirection.Out):Play()
+			Motion.Spring(MenuScale, "Scale", 1, "Pop")
 		end
 
 		task.delay(0.14, function()
@@ -10787,10 +11487,10 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 		openSeq = openSeq + 1
 		local mySeq = openSeq
 		Dropdown.Opened = false
+		SetChevronRotation(0)
 
-		local dur = (Config.ArkxiUI and Config.ArkxiUI.ReducedMotion) and 0 or 0.16
-		if dur == 0 then
-			Dropdown.UIElements.Menu.Size = UDim2.new(1, 0, 0, 0)
+		if Motion.IsReduced() then
+			MenuScale.Scale = 1
 			Dropdown.UIElements.Menu.ImageTransparency = 1
 			Dropdown.UIElements.Menu.Visible = false
 			Dropdown.UIElements.MenuCanvas.Visible = false
@@ -10798,12 +11498,12 @@ function DropdownMenu.New(Config, Dropdown, Element, Type)
 			return
 		end
 
-		Tween(Dropdown.UIElements.Menu, dur, {
-			Size = UDim2.new(1, 0, 0, 0),
+		Motion.Spring(MenuScale, "Scale", 0.93, { response = 0.16, damping = 0.95 })
+		Tween(Dropdown.UIElements.Menu, 0.14, {
 			ImageTransparency = 1,
 		}, Enum.EasingStyle.Quart, Enum.EasingDirection.Out):Play()
 
-		task.delay(dur, function()
+		task.delay(0.15, function()
 			if destroyed or openSeq ~= mySeq then
 				return
 			end
@@ -13668,6 +14368,7 @@ return {
 		Button = __arkxi_mods.load("src/elements/Button.lua"),
 		Toggle = __arkxi_mods.load("src/elements/Toggle.lua"),
 		Slider = __arkxi_mods.load("src/elements/Slider.lua"),
+		ScrollWheel = __arkxi_mods.load("src/elements/ScrollWheel.lua"),
 		ProgressBar = __arkxi_mods.load("src/elements/ProgressBar.lua"),
 		Keybind = __arkxi_mods.load("src/elements/Keybind.lua"),
 		Input = __arkxi_mods.load("src/elements/Input.lua"),
@@ -13839,6 +14540,7 @@ local Players = cloneref(game:GetService("Players"))
 local UserInputService = cloneref(game:GetService("UserInputService"))
 
 local Creator = __arkxi_mods.load("src/modules/Creator.lua")
+local Motion = __arkxi_mods.load("src/modules/Motion.lua")
 local New = Creator.New
 local Tween = Creator.Tween
 
@@ -14106,6 +14808,43 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 			ZIndex = 5,
 		}, {
 			Tab.UIElements.ContainerFrame,
+			New("Frame", {
+				Name = "TopEdgeScrim",
+				Size = UDim2.new(1, 0, 0, 22),
+				Position = UDim2.new(0, 0, 0, Tab.ShowTabTitle and ((Window.UIPadding * 2.4) + 12) or 0),
+				BorderSizePixel = 0,
+				BackgroundTransparency = 1,
+				ZIndex = 9,
+				Active = false,
+				ThemeTag = { BackgroundColor3 = "WindowBackground" },
+			}, {
+				New("UIGradient", {
+					Rotation = 90,
+					Transparency = NumberSequence.new({
+						NumberSequenceKeypoint.new(0, 0),
+						NumberSequenceKeypoint.new(1, 1),
+					}),
+				}),
+			}),
+			New("Frame", {
+				Name = "BottomEdgeScrim",
+				Size = UDim2.new(1, 0, 0, 22),
+				Position = UDim2.new(0, 0, 1, 0),
+				AnchorPoint = Vector2.new(0, 1),
+				BorderSizePixel = 0,
+				BackgroundTransparency = 1,
+				ZIndex = 9,
+				Active = false,
+				ThemeTag = { BackgroundColor3 = "WindowBackground" },
+			}, {
+				New("UIGradient", {
+					Rotation = 270,
+					Transparency = NumberSequence.new({
+						NumberSequenceKeypoint.new(0, 0),
+						NumberSequenceKeypoint.new(1, 1),
+					}),
+				}),
+			}),
 			New("Frame", {
 				Size = UDim2.new(1, -14, 1, -14),
 				Position = UDim2.new(0.5, 0, 0.5, 0),
@@ -14418,6 +15157,19 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 			end)
 		end)
 
+		local function syncEdgeScrims()
+			local canvas = Tab.UIElements.ContainerFrameCanvas
+			local scroller = Tab.UIElements.ContainerFrame
+			if not canvas or not scroller then return end
+			local topScrim = canvas:FindFirstChild("TopEdgeScrim")
+			local botScrim = canvas:FindFirstChild("BottomEdgeScrim")
+			local yPos = (scroller.CanvasPosition and scroller.CanvasPosition.Y) or 0
+			local maxY = math.max(0, (scroller.AbsoluteCanvasSize and scroller.AbsoluteCanvasSize.Y or 0) - (scroller.AbsoluteSize and scroller.AbsoluteSize.Y or 0))
+			if topScrim then topScrim.BackgroundTransparency = yPos > 4 and 0.14 or 1 end
+			if botScrim then botScrim.BackgroundTransparency = (maxY > 4 and yPos < maxY - 4) and 0.20 or 1 end
+		end
+		Creator.AddSignal(Tab.UIElements.ContainerFrame:GetPropertyChangedSignal("CanvasPosition"), syncEdgeScrims)
+
 		if not TabModule.SelectedTab and not Tab.Locked then
 			TabModule:SelectTab(TabIndex)
 		end
@@ -14491,12 +15243,20 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 		local activeContainer = TabModule.Containers[TabIndex]
 		if activeContainer then
 			activeContainer.Visible = true
-			if dur <= 0 then
+			local topScrim = activeContainer:FindFirstChild("TopEdgeScrim")
+			local botScrim = activeContainer:FindFirstChild("BottomEdgeScrim")
+			local scroller = targetTab.UIElements and targetTab.UIElements.ContainerFrame
+			if scroller and (topScrim or botScrim) then
+				local yPos = (scroller.CanvasPosition and scroller.CanvasPosition.Y) or 0
+				if topScrim then topScrim.BackgroundTransparency = yPos > 4 and 0.12 or 1 end
+				local maxY = math.max(0, (scroller.AbsoluteCanvasSize and scroller.AbsoluteCanvasSize.Y or 0) - (scroller.AbsoluteSize and scroller.AbsoluteSize.Y or 0))
+				if botScrim then botScrim.BackgroundTransparency = (maxY > 4 and yPos < maxY - 4) and 0.18 or 1 end
+			end
+			if dur <= 0 or Motion.IsReduced() then
 				activeContainer.AnchorPoint = Vector2.new(0, 0)
 			else
-				Creator.Tween(activeContainer, dur, {
-					AnchorPoint = Vector2.new(0, 0),
-				}, Enum.EasingStyle.Quart, Enum.EasingDirection.Out):Play()
+				activeContainer.AnchorPoint = Vector2.new(0, 0.028)
+				Motion.Spring(activeContainer, "AnchorPoint", Vector2.new(0, 0), "Tab")
 			end
 		end
 
@@ -17935,7 +18695,7 @@ return function(ArkxiUI)
 	-- 1. Metadata, Single-Source Shapes/Radii & Brand Kit
 	ArkxiUI.EngineVersion = "2.1.0"
 	ArkxiUI.Version       = "2.1.0-Arkxi"
-	ArkxiUI.AssetsVersion = "v7"
+	ArkxiUI.AssetsVersion = "v8"
 	ArkxiUI.IconStyle     = "linear"
 	ArkxiUI.SolarIconsUrl = "https://raw.githubusercontent.com/OwingOP/ArkxiUI/main/icons/Icons.lua"
 	ArkxiUI.DiscordInvite = "https://discord.gg/sMCHwCjEnp"
@@ -17947,8 +18707,11 @@ return function(ArkxiUI)
 	ArkxiUI.Assets = {
 		Wordmark     = _BrandBase .. "arkxi_wordmark_white.png",
 		WordmarkDark = _BrandBase .. "arkxi_wordmark_dark.png",
-		Icon         = _BrandBase .. "arkxi_crest_white_1024.png",
-		IconSolid    = _BrandBase .. "arkxi_crest_white_1024.png",
+		Icon         = _BrandBase .. "arkxi_koi_leap_white_128.png",
+		IconSolid    = _BrandBase .. "arkxi_koi_leap_white_128.png",
+		KoiLeap512   = _BrandBase .. "arkxi_koi_leap_white.png",
+		KoiHero      = _BrandBase .. "arkxi_hero_yinyang_white.png",
+		Crest        = _BrandBase .. "arkxi_crest_white_1024.png",
 		IconDark     = _BrandBase .. "arkxi_crest_dark_512.png",
 		Lockup       = _BrandBase .. "arkxi_lockup_white.png",
 		BadgeDark    = _BrandBase .. "arkxi_badge_dark.png",
@@ -18965,7 +19728,7 @@ return function(ArkxiUI)
 		scale.Parent = card
 
 		local brandX = 20
-		local crestAsset = ArkxiUI.GetAsset("Icon")
+		local crestAsset = ArkxiUI.GetAsset("KoiHero") or ArkxiUI.GetAsset("Icon")
 		local wordAsset = ArkxiUI.GetAsset("Wordmark")
 		local titleLbl = nil
 		if crestAsset then
@@ -19691,6 +20454,16 @@ return function(ArkxiUI)
 		win.Changelog          = function(_, tab, o) return ArkxiUI:ChangelogCard(tab, o) end
 		win.Community          = function(_, tab, o) return ArkxiUI:CommunityCard(tab, o) end
 
+		win.FlashPill          = function(_, text, dur)
+			if win.OpenButtonMain and type(win.OpenButtonMain.Flash) == "function" then
+				win.OpenButtonMain:Flash(text, dur)
+			end
+		end
+		ArkxiUI.FlashPill      = function(_, text, dur)
+			if win.OpenButtonMain and type(win.OpenButtonMain.Flash) == "function" then
+				win.OpenButtonMain:Flash(text, dur)
+			end
+		end
 		win.Destroy = function(self)
 			ArkxiUI.Destroy()
 		end
@@ -19716,6 +20489,9 @@ return function(ArkxiUI)
 			end
 		end
 		if _activeLoader then pcall(function() _activeLoader:Destroy() end) _activeLoader = nil end
+		if ArkxiUI.Motion and type(ArkxiUI.Motion.DestroyAll) == "function" then
+			pcall(ArkxiUI.Motion.DestroyAll)
+		end
 		if ArkxiUI.AcrylicEngine then pcall(function() ArkxiUI.AcrylicEngine:Destroy() end) ArkxiUI.AcrylicEngine = nil end
 		if _rimThemeSub then pcall(function() _rimThemeSub:Disconnect() end) _rimThemeSub = nil end
 		_materialTargets = {}
@@ -19871,6 +20647,10 @@ ArkxiUI.DropdownGui = New("ScreenGui", {
 	ScreenInsets = "None",
 	DisplayOrder = 20,
 })
+ArkxiUI.DropdownScaleObj = New("UIScale", {
+	Parent = ArkxiUI.DropdownGui,
+	Scale = ArkxiUI.UIScale,
+})
 ArkxiUI.NotificationGui = New("ScreenGui", {
 	Name = "ArkxiUI/Notifications",
 	Parent = GUIParent,
@@ -19902,7 +20682,10 @@ ProtectGui(ArkxiUI.NotificationGui)
 ProtectGui(ArkxiUI.OverlayGui)
 ProtectGui(ArkxiUI.TooltipGui)
 
+local Motion = __arkxi_mods.load("src/modules/Motion.lua")
 Creator.Init(ArkxiUI)
+Motion.Init(ArkxiUI)
+ArkxiUI.Motion = Motion
 
 function ArkxiUI:SetParent(parent)
 	if ArkxiUI.ScreenGui then
