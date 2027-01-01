@@ -1,4 +1,4 @@
--- ArkxiUI Icon Engine (lazy-loaded & cached; Solar linear default + Lucide fallback)
+-- ArkxiUI Icon Engine (lazy-loaded & version-cached; Solar linear default, opt-in 3rd-party fallback)
 local cloneref = (cloneref or clonereference or function(instance)
 	return instance
 end)
@@ -14,6 +14,17 @@ local PACK_URLS = {
 	sfsymbols = "https://raw.githubusercontent.com/Footagesus/Icons/refs/heads/main/sfsymbols/dist/Icons.lua",
 	gravity   = "https://raw.githubusercontent.com/Footagesus/Icons/refs/heads/main/gravity/dist/Icons.lua",
 }
+
+local THIRD_PARTY_PACKS = {
+	lucide = true,
+	craft = true,
+	geist = true,
+	sfsymbols = true,
+	gravity = true,
+}
+
+local CACHE_VERSION = "v2"
+local RETRY_COOLDOWN = 15
 
 local VALID_SOLAR_STYLES = {
 	linear = true,
@@ -64,9 +75,32 @@ local SOLAR_ALIASES = {
 	palette   = { solar = "palette",             lucide = "palette" },
 	layers    = { solar = "layers",              lucide = "layers" },
 	refresh   = { solar = "refresh",             lucide = "refresh-cw" },
-	heart     = { solar = "heart",               lucide = "heart" },
-	swords    = { lucide = "swords" },
-	minus     = { lucide = "minus" },
+	heart                = { solar = "heart",                lucide = "heart" },
+	swords               = { solar = "shield",               lucide = "swords" },
+	minus                = { solar = "minus-circle",         lucide = "minus" },
+	expand               = { solar = "full-screen",          lucide = "expand" },
+	["chevron-down"]     = { solar = "alt-arrow-down",       lucide = "chevron-down" },
+	["chevron-left"]     = { solar = "alt-arrow-left",       lucide = "chevron-left" },
+	["chevron-right"]    = { solar = "alt-arrow-right",      lucide = "chevron-right" },
+	["chevron-up"]       = { solar = "alt-arrow-up",         lucide = "chevron-up" },
+	["chevrons-up-down"] = { solar = "sort-vertical",        lucide = "chevrons-up-down" },
+	["eye-off"]          = { solar = "eye-closed",           lucide = "eye-off" },
+	["trash-2"]          = { solar = "trash-bin-trash",      lucide = "trash-2" },
+	["triangle-alert"]   = { solar = "danger-triangle",      lucide = "triangle-alert" },
+	["chart-bar"]        = { solar = "chart-2",              lucide = "chart-bar" },
+	["columns-2"]        = { solar = "sidebar-minimalistic", lucide = "columns-2" },
+	["rows-2"]           = { solar = "hamburger-menu",       lucide = "rows-2" },
+	image                = { solar = "gallery-minimalistic", lucide = "image" },
+	["layout-grid"]      = { solar = "widget-2",             lucide = "layout-grid" },
+	["move-vertical"]    = { solar = "transfer-vertical",    lucide = "move-vertical" },
+	["sliders-horizontal"]   = { solar = "tuning-3",         lucide = "sliders-horizontal" },
+	["square-mouse-pointer"] = { solar = "cursor-square",    lucide = "square-mouse-pointer" },
+	["table-of-contents"]    = { solar = "list",             lucide = "table-of-contents" },
+	["text-cursor-input"]    = { solar = "text-field",       lucide = "text-cursor-input" },
+	["toggle-right"]         = { solar = "slider-horizontal",lucide = "toggle-right" },
+	type                 = { solar = "text-square",          lucide = "type" },
+	frown                = { solar = "sad-circle",           lucide = "frown" },
+	panda                = { solar = "shield",               lucide = "shield" },
 }
 
 local function httpGet(url)
@@ -85,21 +119,32 @@ end
 local IconModule = {
 	IconsType = "solar",
 	SolarStyle = "linear",
+	CacheVersion = CACHE_VERSION,
+	AllowThirdPartyFallback = false,
 	New = nil,
 	IconThemeTag = nil,
 	Icons = {},
 	_loaded = {},
-	_failed = {},
+	_failedAt = {},
 	_rawSolar = nil,
 	_sortedSolar = nil,
 }
 
-local function ensurePack(packName)
+function IconModule.SetThirdPartyFallback(enabled)
+	IconModule.AllowThirdPartyFallback = (enabled == true)
+	return IconModule.AllowThirdPartyFallback
+end
+
+local function ensurePack(packName, allowThirdParty)
 	packName = tostring(packName or ""):lower()
+	if THIRD_PARTY_PACKS[packName] and not (allowThirdParty or IconModule.AllowThirdPartyFallback) then
+		return nil
+	end
 	if IconModule._loaded[packName] or IconModule.Icons[packName] then
 		return IconModule.Icons[packName]
 	end
-	if IconModule._failed[packName] then
+	local lastFail = IconModule._failedAt[packName]
+	if lastFail and (os.clock() - lastFail) < RETRY_COOLDOWN then
 		return nil
 	end
 	local url = PACK_URLS[packName]
@@ -107,8 +152,8 @@ local function ensurePack(packName)
 		return nil
 	end
 
-	local cacheDir = "ArkxiUI/icons"
-	local cacheFile = cacheDir .. "/" .. packName .. "_v1.lua"
+	local cacheDir = "ArkxiUI/icons_" .. CACHE_VERSION
+	local cacheFile = cacheDir .. "/" .. packName .. "_" .. CACHE_VERSION .. ".lua"
 	local src = nil
 
 	if not RunService:IsStudio() and type(isfile) == "function" and type(readfile) == "function" then
@@ -137,12 +182,13 @@ local function ensurePack(packName)
 	end
 
 	if src then
-		local fn = loadstring(src)
-		if fn then
+		local okLoad, fn = pcall(loadstring, src)
+		if okLoad and type(fn) == "function" then
 			local okRun, data = pcall(fn)
 			if okRun and type(data) == "table" then
 				IconModule.Icons[packName] = data
 				IconModule._loaded[packName] = true
+				IconModule._failedAt[packName] = nil
 				if packName == "solar" and not data.Icons then
 					IconModule._rawSolar = data
 					IconModule._sortedSolar = nil
@@ -152,7 +198,7 @@ local function ensurePack(packName)
 		end
 	end
 
-	IconModule._failed[packName] = true
+	IconModule._failedAt[packName] = os.clock()
 	return nil
 end
 
@@ -303,10 +349,10 @@ function IconModule.LoadPack(packName, force)
 	packName = tostring(packName or "solar"):lower()
 	if force then
 		IconModule._loaded[packName] = nil
-		IconModule._failed[packName] = nil
+		IconModule._failedAt[packName] = nil
 		IconModule.Icons[packName] = nil
 	end
-	return ensurePack(packName) ~= nil
+	return ensurePack(packName, THIRD_PARTY_PACKS[packName] == true) ~= nil
 end
 
 function IconModule.Search(query, limit)
@@ -357,16 +403,19 @@ function IconModule.Icon(Icon, Type, DefaultFormat)
 	if targetType == "solar" then
 		local sHit, lucideFallback = lookupSolar(iconName, styleOverride, DefaultFormat)
 		if sHit then return sHit end
-		if lucideFallback then
-			local lHit = lookupRawPack("lucide", lucideFallback, DefaultFormat)
-			if lHit then return lHit end
+		if IconModule.AllowThirdPartyFallback then
+			if lucideFallback then
+				local lHit = lookupRawPack("lucide", lucideFallback, DefaultFormat)
+				if lHit then return lHit end
+			end
+			return lookupRawPack("lucide", iconName, DefaultFormat)
 		end
-		return lookupRawPack("lucide", iconName, DefaultFormat)
+		return nil
 	end
 
 	local direct = lookupRawPack(targetType, iconName, DefaultFormat)
 	if direct then return direct end
-	if not iconType and targetType ~= "solar" then
+	if targetType ~= "solar" then
 		local sHit = lookupSolar(iconName, styleOverride, DefaultFormat)
 		if sHit then return sHit end
 	end

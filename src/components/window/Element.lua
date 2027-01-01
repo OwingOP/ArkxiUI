@@ -1,14 +1,7 @@
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Creator = require("../../modules/Creator")
 local New = Creator.New
 local NewRoundFrame = Creator.NewRoundFrame
 local Tween = Creator.Tween
-
-local cloneref = (cloneref or clonereference or function(instance)
-	return instance
-end)
-
-local UserInputService = cloneref(game:GetService("UserInputService"))
 
 local TagModule = require("../ui/Tag")
 
@@ -28,35 +21,39 @@ local function Color3ToHSB(color)
 			h = (r - g) / delta + 4
 		end
 		h = h * 60
-	else
-		h = 0
 	end
 
 	local s = (max == 0) and 0 or (delta / max)
-	local v = max
-
 	return {
 		h = math.floor(h + 0.5),
 		s = s,
-		b = v,
+		b = max,
 	}
 end
 
 local function GetPerceivedBrightness(color)
-	local r = color.R
-	local g = color.G
-	local b = color.B
-	return 0.299 * r + 0.587 * g + 0.114 * b
+	return 0.299 * color.R + 0.587 * color.G + 0.114 * color.B
 end
 
 local function GetTextColorForHSB(color)
 	local hsb = Color3ToHSB(color)
-	local h, s, b = hsb.h, hsb.s, hsb.b
 	if GetPerceivedBrightness(color) > 0.5 then
-		return Color3.fromHSV(h / 360, 0, 0.05)
-	else
-		return Color3.fromHSV(h / 360, 0, 0.98)
+		return Color3.fromHSV(hsb.h / 360, 0, 0.05)
 	end
+	return Color3.fromHSV(hsb.h / 360, 0, 0.96)
+end
+
+local function getOutlineShape(fillShape)
+	if fillShape == "Squircle-TL-TR" then
+		return "Squircle-TL-TR-Outline"
+	elseif fillShape == "Squircle-BL-BR" then
+		return "Squircle-BL-BR-Outline"
+	elseif fillShape == "Square" then
+		return "Square-Outline"
+	elseif fillShape == "SquircleH-TL-TR" or fillShape == "SquircleH-BL-BR" then
+		return "Square-Outline"
+	end
+	return "SquircleOutline"
 end
 
 return function(Config)
@@ -72,15 +69,28 @@ return function(Config)
 		Color = Config.Color,
 		Scalable = Config.Scalable,
 		Parent = Config.Parent,
-		Justify = Config.Justify or "Between", -- Center or Between
+		Justify = Config.Justify or "Between",
 		UIPadding = Config.Window.ElementConfig.UIPadding,
 		UICorner = Config.Window.ElementConfig.UICorner,
-		Size = Config.Size or "Default", -- Small, Default, Large
+		Size = Config.Size or "Default",
 		Tags = Config.Tags or {},
 		UIElements = {},
 
 		Index = Config.Index,
 	}
+
+	local function getLiveScale()
+		if Config.Window and Config.Window.GetUIScale then
+			local s = Config.Window:GetUIScale()
+			if typeof(s) == "number" and s > 0 then
+				return s
+			end
+		end
+		if typeof(Creator.UIScale) == "number" and Creator.UIScale > 0 then
+			return Creator.UIScale
+		end
+		return 1
+	end
 
 	local AddPaddingX = Element.Size == "Small" and -4 or Element.Size == "Large" and 4 or 0
 	local AddPaddingY = Element.Size == "Small" and -4 or Element.Size == "Large" and 4 or 0
@@ -88,8 +98,6 @@ return function(Config)
 	local ImageSize = Element.ImageSize
 	local ThumbnailSize = Element.ThumbnailSize
 	local CanHover = true
-	local Hovering = false
-
 	local IconOffset = 0
 
 	local ThumbnailFrame
@@ -97,8 +105,8 @@ return function(Config)
 	if Element.Thumbnail then
 		ThumbnailFrame = Creator.Image(
 			Element.Thumbnail,
-			Element.Title,
-			Config.Window.NewElements and Element.UICorner - 11 or (Element.UICorner - 4),
+			Element.Title or "Thumbnail",
+			Config.Window.NewElements and (Element.UICorner - 11) or (Element.UICorner - 4),
 			Config.Window.Folder,
 			"Thumbnail",
 			false,
@@ -109,52 +117,52 @@ return function(Config)
 	if Element.Image then
 		ImageFrame = Creator.Image(
 			Element.Image,
-			Element.Title,
-			Config.Window.NewElements and Element.UICorner - 11 or (Element.UICorner - 4),
+			Element.Title or "Image",
+			Config.Window.NewElements and (Element.UICorner - 11) or (Element.UICorner - 4),
 			Config.Window.Folder,
 			"Image",
 			Element.IconThemed,
 			not Element.Color and true or false,
 			"ElementIcon"
 		)
-		--print(Creator.Colors[Element.Color])
-		if typeof(Element.Color) == "string" and not string.find(Element.Image, "rbxthumb") then
+		if typeof(Element.Color) == "string" and Creator.Colors[Element.Color] and not string.find(Element.Image, "rbxthumb") then
 			ImageFrame.ImageLabel.ImageColor3 = GetTextColorForHSB(Color3.fromHex(Creator.Colors[Element.Color]))
 		elseif typeof(Element.Color) == "Color3" and not string.find(Element.Image, "rbxthumb") then
 			ImageFrame.ImageLabel.ImageColor3 = GetTextColorForHSB(Element.Color)
 		end
-
 		ImageFrame.Size = UDim2.new(0, ImageSize, 0, ImageSize)
-
 		IconOffset = ImageSize
 	end
 
-	local function CreateText(Title, Type)
-		local TextColor = typeof(Element.Color) == "string"
-				and GetTextColorForHSB(Color3.fromHex(Creator.Colors[Element.Color]))
-			or typeof(Element.Color) == "Color3" and GetTextColorForHSB(Element.Color)
+	local function CreateText(text, kind)
+		local resolvedColor
+		if typeof(Element.Color) == "string" and Creator.Colors[Element.Color] then
+			resolvedColor = GetTextColorForHSB(Color3.fromHex(Creator.Colors[Element.Color]))
+		elseif typeof(Element.Color) == "Color3" then
+			resolvedColor = GetTextColorForHSB(Element.Color)
+		end
 
 		return New("TextLabel", {
 			BackgroundTransparency = 1,
-			Text = Title or "",
-			TextSize = Type == "Desc" and 12 or 14,
+			Text = text or "",
+			TextSize = kind == "Desc" and 12.5 or 14,
 			TextXAlignment = "Left",
 			ThemeTag = {
-				TextColor3 = not Element.Color and ("Element" .. Type) or nil,
+				TextColor3 = not Element.Color and ("Element" .. kind) or nil,
 			},
-			TextColor3 = Element.Color and TextColor or nil,
-			TextTransparency = Type == "Desc" and 0.3 or 0,
+			TextColor3 = Element.Color and resolvedColor or nil,
+			TextTransparency = kind == "Desc" and 0.25 or 0,
 			TextWrapped = true,
 			Size = UDim2.new(Element.Justify == "Between" and 1 or 0, 0, 0, 0),
 			AutomaticSize = Element.Justify == "Between" and "Y" or "XY",
-			FontFace = Font.new(Creator.Font, Type == "Desc" and Enum.FontWeight.Medium or Enum.FontWeight.SemiBold),
+			FontFace = Font.new(Creator.Font, kind == "Desc" and Enum.FontWeight.Medium or Enum.FontWeight.SemiBold),
 		})
 	end
 
 	local Title = CreateText(Element.Title, "Title")
 	local Desc = CreateText(Element.Desc, "Desc")
 	if not Element.Title or Element.Title == "" then
-		Desc.Visible = false
+		Title.Visible = false
 	end
 	if not Element.Desc or Element.Desc == "" then
 		Desc.Visible = false
@@ -162,6 +170,31 @@ return function(Config)
 
 	Element.UIElements.Title = Title
 	Element.UIElements.Desc = Desc
+
+	local TagsScroll = New("ScrollingFrame", {
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		LayoutOrder = -99,
+		BackgroundTransparency = 1,
+		ScrollingDirection = "X",
+		CanvasSize = UDim2.new(0, 0, 0, 0),
+		ScrollBarThickness = 0,
+		Visible = false,
+	}, {
+		New("UIListLayout", {
+			FillDirection = "Horizontal",
+			VerticalAlignment = "Center",
+			HorizontalAlignment = "Left",
+			Padding = UDim.new(0, Config.Window.UIPadding / 2),
+		}),
+	})
+
+	local TagsSpace = New("Frame", {
+		Name = "Space",
+		Size = UDim2.new(1, 0, 0, 0),
+		BackgroundTransparency = 1,
+		Visible = false,
+	})
 
 	Element.UIElements.Container = New("Frame", {
 		Size = UDim2.new(1, 0, 1, 0),
@@ -209,44 +242,17 @@ return function(Config)
 				New("UIPadding", {
 					PaddingTop = UDim.new(0, (Config.Window.NewElements and Element.UIPadding / 2 or 0) + AddPaddingY),
 					PaddingLeft = UDim.new(0, (Config.Window.NewElements and Element.UIPadding / 2 or 0) + AddPaddingX),
-					PaddingRight = UDim.new(
-						0,
-						(Config.Window.NewElements and Element.UIPadding / 2 or 0) + AddPaddingX
-					),
-					PaddingBottom = UDim.new(
-						0,
-						(Config.Window.NewElements and Element.UIPadding / 2 or 0) + AddPaddingY
-					),
+					PaddingRight = UDim.new(0, (Config.Window.NewElements and Element.UIPadding / 2 or 0) + AddPaddingX),
+					PaddingBottom = UDim.new(0, (Config.Window.NewElements and Element.UIPadding / 2 or 0) + AddPaddingY),
 				}),
 				New("UIListLayout", {
-					Padding = UDim.new(0, 6),
+					Padding = UDim.new(0, 4),
 					FillDirection = "Vertical",
 					VerticalAlignment = "Center",
 					HorizontalAlignment = "Left",
 				}),
-				New("ScrollingFrame", {
-					Size = UDim2.new(1, 0, 0, 0),
-					AutomaticSize = "Y",
-					LayoutOrder = -99,
-					BackgroundTransparency = 1,
-					ScrollingDirection = "X",
-					CanvasSize = UDim2.new(0, 0, 0, 0),
-					ScrollBarThickness = 0,
-					Visible = false,
-				}, {
-					New("UIListLayout", {
-						FillDirection = "Horizontal",
-						VerticalAlignment = "Center",
-						HorizontalAlignment = "Left",
-						Padding = UDim.new(0, Config.Window.UIPadding / 2),
-					}),
-				}),
-				New("Frame", {
-					Name = "Space",
-					Size = UDim2.new(1, 0, 0, 0),
-					BackgroundTransparency = 1,
-					Visible = false,
-				}),
+				TagsScroll,
+				TagsSpace,
 				Title,
 				Desc,
 			}),
@@ -254,45 +260,36 @@ return function(Config)
 	})
 
 	for _, TagConfig in next, Config.Tags or {} do
-		if not Element.UIElements.Container.TitleFrame.TitleFrame.ScrollingFrame.Visible then
-			Element.UIElements.Container.TitleFrame.TitleFrame.ScrollingFrame.Visible = true
-			Element.UIElements.Container.TitleFrame.TitleFrame.Space.Visible = true
+		if not TagsScroll.Visible then
+			TagsScroll.Visible = true
+			TagsSpace.Visible = true
 		end
-		local Tag = TagModule:New(TagConfig, Element.UIElements.Container.TitleFrame.TitleFrame.ScrollingFrame)
+		TagModule:New(TagConfig, TagsScroll)
 	end
 
 	Creator.AddSignal(
-		Element.UIElements.Container.TitleFrame.TitleFrame.ScrollingFrame.UIListLayout:GetPropertyChangedSignal(
-			"AbsoluteContentSize"
-		),
+		TagsScroll.UIListLayout:GetPropertyChangedSignal("AbsoluteContentSize"),
 		function()
-			Element.UIElements.Container.TitleFrame.TitleFrame.ScrollingFrame.Size = UDim2.new(
-				1,
-				0,
-				0,
-				Element.UIElements.Container.TitleFrame.TitleFrame.ScrollingFrame.UIListLayout.AbsoluteContentSize.Y
-					/ Config.ParentConfig.UIScale
-			)
+			TagsScroll.Size = UDim2.new(1, 0, 0, TagsScroll.UIListLayout.AbsoluteContentSize.Y / getLiveScale())
 		end
 	)
 
-	-- print(Config.Tab.Elements)
-	-- print(Config.Index)
-	-- print("Squircle")
-
-	local LockedIcon = Creator.Image("lock", "lock", 0, Config.Window.Folder, "Lock", false)
-	LockedIcon.Size = UDim2.new(0, 20, 0, 20)
-	LockedIcon.ImageLabel.ImageColor3 = Color3.new(1, 1, 1)
-	LockedIcon.ImageLabel.ImageTransparency = 0.4
+	local LockedIcon = Creator.Image("lock", "lock", 0, Config.Window.Folder, "Lock", true, false, "Text")
+	LockedIcon.Size = UDim2.new(0, 18, 0, 18)
+	if LockedIcon:FindFirstChild("ImageLabel") then
+		LockedIcon.ImageLabel.ImageTransparency = 0.35
+	end
 
 	local LockedTitle = New("TextLabel", {
 		Text = "Locked",
-		TextSize = 18,
+		TextSize = 15,
 		FontFace = Font.new(Creator.Font, Enum.FontWeight.Medium),
 		AutomaticSize = "XY",
 		BackgroundTransparency = 1,
-		TextColor3 = Color3.new(1, 1, 1),
-		TextTransparency = 0.05,
+		ThemeTag = {
+			TextColor3 = "Text",
+		},
+		TextTransparency = 0.1,
 	})
 
 	local ElementFullFrame = New("Frame", {
@@ -305,8 +302,10 @@ return function(Config)
 
 	local Locked, LockedTable = NewRoundFrame(Element.UICorner, "Squircle", {
 		Size = UDim2.new(1, 0, 1, 0),
-		ImageTransparency = 0.25,
-		ImageColor3 = Color3.new(0, 0, 0),
+		ImageTransparency = 0.2,
+		ThemeTag = {
+			ImageColor3 = "WindowBackground",
+		},
 		Visible = false,
 		Active = false,
 		Parent = ElementFullFrame,
@@ -321,9 +320,9 @@ return function(Config)
 		LockedTitle,
 	}, nil, true)
 
-	local HighlightOutline, HighlightOutlineTable = NewRoundFrame(Element.UICorner, "Squircle-Outline", {
+	local HighlightOutline, HighlightOutlineTable = NewRoundFrame(Element.UICorner, "SquircleOutline", {
 		Size = UDim2.new(1, 0, 1, 0),
-		ImageTransparency = 1, -- 0.25
+		ImageTransparency = 1,
 		Active = false,
 		ThemeTag = {
 			ImageColor3 = "Text",
@@ -340,7 +339,7 @@ return function(Config)
 
 	local Highlight, HighlightTable = NewRoundFrame(Element.UICorner, "Squircle", {
 		Size = UDim2.new(1, 0, 1, 0),
-		ImageTransparency = 1, -- 0.88
+		ImageTransparency = 1,
 		Active = false,
 		ThemeTag = {
 			ImageColor3 = "Text",
@@ -355,10 +354,10 @@ return function(Config)
 		}),
 	}, nil, true)
 
-	local HoverOutline, HoverOutlineTable = NewRoundFrame(Element.UICorner, "Squircle-Outline", {
+	local HoverOutline, HoverOutlineTable = NewRoundFrame(Element.UICorner, "SquircleOutline", {
 		Size = UDim2.new(1, 0, 1, 0),
-		ImageTransparency = 1, -- 0.25
-		Visible = false,
+		ImageTransparency = 1,
+		Visible = true,
 		Active = false,
 		ThemeTag = {
 			ImageColor3 = "Text",
@@ -381,7 +380,7 @@ return function(Config)
 			Transparency = NumberSequence.new({
 				NumberSequenceKeypoint.new(0, 1),
 				NumberSequenceKeypoint.new(0.25, 0.9),
-				NumberSequenceKeypoint.new(0.5, 0.3),
+				NumberSequenceKeypoint.new(0.5, 0.35),
 				NumberSequenceKeypoint.new(0.75, 0.9),
 				NumberSequenceKeypoint.new(1, 1),
 			}),
@@ -390,7 +389,7 @@ return function(Config)
 
 	local Hover, HoverTable = NewRoundFrame(Element.UICorner, "Squircle", {
 		Size = UDim2.new(1, 0, 1, 0),
-		ImageTransparency = 1, -- 0.88
+		ImageTransparency = 1,
 		Active = false,
 		ThemeTag = {
 			ImageColor3 = "Text",
@@ -407,7 +406,7 @@ return function(Config)
 			Transparency = NumberSequence.new({
 				NumberSequenceKeypoint.new(0, 1),
 				NumberSequenceKeypoint.new(0.25, 0.9),
-				NumberSequenceKeypoint.new(0.5, 0.3),
+				NumberSequenceKeypoint.new(0.5, 0.5),
 				NumberSequenceKeypoint.new(0.75, 0.9),
 				NumberSequenceKeypoint.new(1, 1),
 			}),
@@ -420,13 +419,23 @@ return function(Config)
 		}),
 	}, nil, true)
 
+	local CardOutline, CardOutlineTable = NewRoundFrame(Element.UICorner, "SquircleOutline", {
+		Size = UDim2.new(1, Element.UIPadding * 2, 1, Element.UIPadding * 2),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.5, 0),
+		ThemeTag = {
+			ImageColor3 = "Outline",
+		},
+		ImageTransparency = 0.15,
+		Active = false,
+		ZIndex = 2,
+	}, nil, nil, true)
+
+	local minRowHeight = (Config.Window.IsPC == false) and 44 or 42
 	local Main, MainTable = NewRoundFrame(Element.UICorner, "Squircle", {
 		Size = UDim2.new(1, 0, 0, 0),
 		AutomaticSize = "Y",
 		ImageTransparency = Element.Color and 0.05 or (not Config.Window.NewElements and 0.93 or nil),
-		--Text = "",
-		--TextTransparency = 1,
-		--AutoButtonColor = false,
 		Parent = Config.Parent,
 		ThemeTag = {
 			ImageColor3 = not Element.Color and (Config.Window.NewElements and "ElementBackground" or "Text") or nil,
@@ -434,17 +443,14 @@ return function(Config)
 					and (Config.Window.NewElements and "ElementBackgroundTransparency" or nil)
 				or nil,
 		},
-		ImageColor3 = Element.Color and (typeof(Element.Color) == "string" and Color3.fromHex(
+		ImageColor3 = Element.Color and (typeof(Element.Color) == "string" and Creator.Colors[Element.Color] and Color3.fromHex(
 			Creator.Colors[Element.Color]
 		) or typeof(Element.Color) == "Color3" and Element.Color) or nil,
 	}, {
-		NewRoundFrame(Element.UICorner, "SquircleOutline", {
-			Size = UDim2.new(1, 0, 1, 0),
-			ImageColor3 = Color3.new(1, 1, 1),
-			ImageTransparency = 0.90,
-			Active = false,
-			ZIndex = 2,
+		New("UISizeConstraint", {
+			MinSize = Vector2.new(0, minRowHeight),
 		}),
+		CardOutline,
 		Element.UIElements.Container,
 		ElementFullFrame,
 		New("UIPadding", {
@@ -458,50 +464,66 @@ return function(Config)
 	Element.UIElements.Main = Main
 	Element.UIElements.Locked = Locked
 
+	local hoverMoveConn = nil
+	local function disconnectHoverMove()
+		if hoverMoveConn then
+			pcall(function()
+				hoverMoveConn:Disconnect()
+			end)
+			hoverMoveConn = nil
+		end
+	end
+
 	if Element.Hover then
 		Creator.AddSignal(Main.MouseEnter, function()
 			if CanHover then
-				--Tween(Main, 0.12, { ImageTransparency = Element.Color and 0.15 or 0.9 }):Play()
-				Tween(Hover, 0.12, { ImageTransparency = 0.9 }):Play()
-				Tween(HoverOutline, 0.12, { ImageTransparency = 0.8 }):Play()
-				Creator.AddSignal(Main.MouseMoved, function(x, y)
-					Hover.HoverGradient.Offset =
-						Vector2.new(((x - Main.AbsolutePosition.X) / Main.AbsoluteSize.X) - 0.5, 0)
-					HoverOutline.HoverGradient.Offset =
-						Vector2.new(((x - Main.AbsolutePosition.X) / Main.AbsoluteSize.X) - 0.5, 0)
+				Tween(Hover, 0.12, { ImageTransparency = 0.92 }):Play()
+				Tween(HoverOutline, 0.12, { ImageTransparency = 0.82 }):Play()
+				disconnectHoverMove()
+				hoverMoveConn = Main.MouseMoved:Connect(function(x, y)
+					if Main.AbsoluteSize.X > 0 then
+						local offsetX = ((x - Main.AbsolutePosition.X) / Main.AbsoluteSize.X) - 0.5
+						Hover.HoverGradient.Offset = Vector2.new(offsetX, 0)
+						HoverOutline.HoverGradient.Offset = Vector2.new(offsetX, 0)
+					end
 				end)
 			end
 		end)
-		Creator.AddSignal(Main.InputEnded, function()
+		local function endHover()
+			disconnectHoverMove()
 			if CanHover then
-				--Tween(Main, 0.12, { ImageTransparency = Element.Color and 0.05 or 0.93 }):Play()
 				Tween(Hover, 0.12, { ImageTransparency = 1 }):Play()
 				Tween(HoverOutline, 0.12, { ImageTransparency = 1 }):Play()
 			end
+		end
+		Creator.AddSignal(Main.MouseLeave, endHover)
+		Creator.AddSignal(Main.InputEnded, function(input)
+			if input and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1) then
+				endHover()
+			end
 		end)
+		Creator.AddSignal(Main.Destroying, disconnectHoverMove)
 	end
 
 	function Element:SetTitle(text)
 		Element.Title = text
-		Title.Text = text
+		Title.Text = text or ""
+		Title.Visible = text ~= nil and text ~= ""
 	end
 
 	function Element:SetDesc(text)
 		Element.Desc = text
 		Desc.Text = text or ""
-		if not text then
-			Desc.Visible = false
-		elseif not Desc.Visible then
-			Desc.Visible = true
-		end
+		Desc.Visible = text ~= nil and text ~= ""
 	end
 
 	function Element:Colorize(obj, prop)
 		if Element.Color then
-			obj[prop] = typeof(Element.Color) == "string"
-					and GetTextColorForHSB(Color3.fromHex(Creator.Colors[Element.Color]))
-				or typeof(Element.Color) == "Color3" and GetTextColorForHSB(Element.Color)
-				or nil
+			if typeof(Element.Color) == "string" and Creator.Colors[Element.Color] then
+				obj[prop] = GetTextColorForHSB(Color3.fromHex(Creator.Colors[Element.Color]))
+			elseif typeof(Element.Color) == "Color3" then
+				obj[prop] = GetTextColorForHSB(Element.Color)
+			end
 		end
 	end
 
@@ -520,59 +542,30 @@ return function(Config)
 		end)
 	end
 
-	-- function Element:Show()
-
-	-- end
-
 	function Element:SetThumbnail(newThumbnail, newSize)
 		Element.Thumbnail = newThumbnail
 		if newSize then
 			Element.ThumbnailSize = newSize
 			ThumbnailSize = newSize
 		end
-
 		if ThumbnailFrame then
-			if newThumbnail then
-				ThumbnailFrame:Destroy()
-				ThumbnailFrame = Creator.Image(
-					newThumbnail,
-					Element.Title,
-					Element.UICorner - 3,
-					Config.Window.Folder,
-					"Thumbnail",
-					false,
-					Element.IconThemed
-				)
-				if ThumbnailFrame then
-					ThumbnailFrame.Size = UDim2.new(1, 0, 0, ThumbnailSize)
-					ThumbnailFrame.Parent = Element.UIElements.Container
-					local layout = Element.UIElements.Container:FindFirstChild("UIListLayout")
-					if layout then
-						ThumbnailFrame.LayoutOrder = -1
-					end
-				end
-			else
-				ThumbnailFrame.Visible = false
-			end
-		else
-			if newThumbnail then
-				ThumbnailFrame = Creator.Image(
-					newThumbnail,
-					Element.Title,
-					Element.UICorner - 3,
-					Config.Window.Folder,
-					"Thumbnail",
-					false,
-					Element.IconThemed
-				)
-				if ThumbnailFrame then
-					ThumbnailFrame.Size = UDim2.new(1, 0, 0, ThumbnailSize)
-					ThumbnailFrame.Parent = Element.UIElements.Container
-					local layout = Element.UIElements.Container:FindFirstChild("UIListLayout")
-					if layout then
-						ThumbnailFrame.LayoutOrder = -1
-					end
-				end
+			ThumbnailFrame:Destroy()
+			ThumbnailFrame = nil
+		end
+		if newThumbnail then
+			ThumbnailFrame = Creator.Image(
+				newThumbnail,
+				Element.Title or "Thumbnail",
+				math.max(0, Element.UICorner - 3),
+				Config.Window.Folder,
+				"Thumbnail",
+				false,
+				Element.IconThemed
+			)
+			if ThumbnailFrame then
+				ThumbnailFrame.Size = UDim2.new(1, 0, 0, ThumbnailSize)
+				ThumbnailFrame.Parent = Element.UIElements.Container
+				ThumbnailFrame.LayoutOrder = -1
 			end
 		end
 	end
@@ -583,52 +576,46 @@ return function(Config)
 			Element.ImageSize = newSize
 			ImageSize = newSize
 		end
-
+		local OldImageParent = ImageFrame and ImageFrame.Parent or Element.UIElements.Container.TitleFrame
+		if ImageFrame then
+			ImageFrame:Destroy()
+			ImageFrame = nil
+		end
 		if newImage then
-			local OldImageParent = ImageFrame and ImageFrame.Parent or Element.UIElements.Container.TitleFrame
-			if ImageFrame then
-				ImageFrame:Destroy()
-			end
-
 			ImageFrame = Creator.Image(
 				newImage,
 				newImage,
-				Element.UICorner - 3,
+				math.max(0, Element.UICorner - 3),
 				Config.Window.Folder,
 				"Image",
 				not Element.Color and true or false
 			)
 			if ImageFrame then
-				if typeof(Element.Color) == "string" and not string.find(Element.Image, "rbxthumb") then
-					ImageFrame.ImageLabel.ImageColor3 =
-						GetTextColorForHSB(Color3.fromHex(Creator.Colors[Element.Color]))
+				if typeof(Element.Color) == "string" and Creator.Colors[Element.Color] and not string.find(Element.Image, "rbxthumb") then
+					ImageFrame.ImageLabel.ImageColor3 = GetTextColorForHSB(Color3.fromHex(Creator.Colors[Element.Color]))
 				elseif typeof(Element.Color) == "Color3" and not string.find(Element.Image, "rbxthumb") then
 					ImageFrame.ImageLabel.ImageColor3 = GetTextColorForHSB(Element.Color)
 				end
-
 				ImageFrame.Visible = true
 				ImageFrame.Parent = OldImageParent
 				ImageFrame.LayoutOrder = -99
-
 				ImageFrame.Size = UDim2.new(0, ImageSize, 0, ImageSize)
-				IconOffset = Element.ImageSize + Element.UIPadding
+				IconOffset = ImageSize + Element.UIPadding
 			end
 		else
-			if ImageFrame then
-				ImageFrame.Visible = true
-			end
 			IconOffset = 0
 		end
-
 		Element.UIElements.Container.TitleFrame.TitleFrame.Size = UDim2.new(1, -IconOffset, 1, 0)
 	end
 
 	function Element:Destroy()
+		disconnectHoverMove()
 		Main:Destroy()
 	end
 
 	function Element:Lock(newtitle)
 		CanHover = false
+		disconnectHoverMove()
 		Locked.Active = true
 		Locked.Visible = true
 		LockedTitle.Text = newtitle or "Locked"
@@ -668,7 +655,7 @@ return function(Config)
 			Transparency = NumberSequence.new({
 				NumberSequenceKeypoint.new(0, 1),
 				NumberSequenceKeypoint.new(0.15, 0.8),
-				NumberSequenceKeypoint.new(0.5, 0.1),
+				NumberSequenceKeypoint.new(0.5, 0.15),
 				NumberSequenceKeypoint.new(0.85, 0.8),
 				NumberSequenceKeypoint.new(1, 1),
 			}),
@@ -678,22 +665,24 @@ return function(Config)
 		})
 
 		HighlightOutline.ImageTransparency = 0.65
-		Highlight.ImageTransparency = 0.88
+		Highlight.ImageTransparency = 0.9
 
-		Tween(OutlineGradient, 0.75, {
-			Offset = Vector2.new(1, 0),
-		}):Play()
+		Tween(OutlineGradient, 0.65, { Offset = Vector2.new(1, 0) }):Play()
+		Tween(HighlightGradient, 0.65, { Offset = Vector2.new(1, 0) }):Play()
 
-		Tween(HighlightGradient, 0.75, {
-			Offset = Vector2.new(1, 0),
-		}):Play()
-
-		task.spawn(function()
-			task.wait(0.75)
-			HighlightOutline.ImageTransparency = 1
-			Highlight.ImageTransparency = 1
-			OutlineGradient:Destroy()
-			HighlightGradient:Destroy()
+		task.delay(0.7, function()
+			if HighlightOutline then
+				HighlightOutline.ImageTransparency = 1
+			end
+			if Highlight then
+				Highlight.ImageTransparency = 1
+			end
+			if OutlineGradient then
+				OutlineGradient:Destroy()
+			end
+			if HighlightGradient then
+				HighlightGradient:Destroy()
+			end
 		end)
 	end
 
@@ -706,19 +695,31 @@ return function(Config)
 			)
 
 			if newShape and Main then
-				MainTable:SetType(newShape)
-				LockedTable:SetType(newShape)
-				HighlightTable:SetType(newShape)
-				--HighlightOutlineTable:SetType(newShape .. "-Outline")
-				HoverTable:SetType(newShape)
-				--HoverOutlineTable:SetType(newShape .. "-Outline")
+				local outlineShape = getOutlineShape(newShape)
+				if MainTable and MainTable.SetType then
+					MainTable:SetType(newShape)
+				end
+				if LockedTable and LockedTable.SetType then
+					LockedTable:SetType(newShape)
+				end
+				if HighlightTable and HighlightTable.SetType then
+					HighlightTable:SetType(newShape)
+				end
+				if HoverTable and HoverTable.SetType then
+					HoverTable:SetType(newShape)
+				end
+				if CardOutlineTable and CardOutlineTable.SetType then
+					CardOutlineTable:SetType(outlineShape)
+				end
+				if HighlightOutlineTable and HighlightOutlineTable.SetType then
+					HighlightOutlineTable:SetType(outlineShape)
+				end
+				if HoverOutlineTable and HoverOutlineTable.SetType then
+					HoverOutlineTable:SetType(outlineShape)
+				end
 			end
 		end
 	end
-
-	--task.wait(.015)
-
-	--Element:Show()
 
 	return Element
 end

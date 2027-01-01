@@ -12,8 +12,6 @@ local DynamicShapeModule = require("./DynamicShape")
 
 local RenderStepped = RunService.Heartbeat
 
-local IconsURL = "https://raw.githubusercontent.com/Footagesus/Icons/main/Main-v2.lua"
-
 local Icons = require("../Icons/Main-v2")
 
 Icons.SetIconsType("solar")
@@ -136,10 +134,72 @@ function Creator.Init(ArkxiUITable)
 	DynamicShapeModule:Init(Creator)
 end
 
+local ActiveTweens = setmetatable({}, { __mode = "k" })
+
+function Creator.SetUIScale(Scale)
+	Scale = math.max(tonumber(Scale) or 1, 0.05)
+	local changed = (Creator.UIScale ~= Scale)
+	Creator.UIScale = Scale
+	if ArkxiUI then
+		ArkxiUI.UIScale = Scale
+	end
+	if changed and DynamicShapeModule and type(DynamicShapeModule.SyncAll) == "function" then
+		DynamicShapeModule.SyncAll()
+	end
+	return Scale
+end
+
 function Creator.AddSignal(Signal, Function)
 	local conn = Signal:Connect(Function)
 	table.insert(Creator.Signals, conn)
 	return conn
+end
+
+function Creator.RemoveSignal(conn)
+	if not conn then
+		return
+	end
+	for i = #Creator.Signals, 1, -1 do
+		if Creator.Signals[i] == conn then
+			table.remove(Creator.Signals, i)
+			break
+		end
+	end
+	pcall(function()
+		conn:Disconnect()
+	end)
+end
+
+function Creator.GetSignalCount()
+	local n = #Creator.Signals
+	for _ in pairs(Creator.ThemeChangeCallbacks) do
+		n = n + 1
+	end
+	return n
+end
+
+function Creator.GetThemeCallbackCount()
+	local n = 0
+	for _ in pairs(Creator.ThemeChangeCallbacks) do
+		n = n + 1
+	end
+	return n
+end
+
+function Creator.CancelTweens(Object)
+	if not Object then
+		return
+	end
+	local map = ActiveTweens[Object]
+	if map then
+		for prop, tw in pairs(map) do
+			map[prop] = nil
+			pcall(function()
+				tw:Cancel()
+			end)
+		end
+		ActiveTweens[Object] = nil
+	end
 end
 
 function Creator.DisconnectAll()
@@ -150,8 +210,19 @@ function Creator.DisconnectAll()
 			pcall(function() Connection:Disconnect() end)
 		end
 	end
+	for obj, map in pairs(ActiveTweens) do
+		for prop, tw in pairs(map) do
+			map[prop] = nil
+			pcall(function() tw:Cancel() end)
+		end
+		ActiveTweens[obj] = nil
+	end
+	Creator.ThemeChangeCallbacks = {}
 	Creator.FontObjects = {}
 	Creator.Objects = {}
+	if DynamicShapeModule and type(DynamicShapeModule.ResetViewportWatch) == "function" then
+		DynamicShapeModule.ResetViewportWatch()
+	end
 end
 
 function Creator.SafeCallback(Function, ...)
@@ -228,7 +299,10 @@ function Creator.SetTheme(Theme)
 end
 
 function Creator.AddFontObject(Object)
-	table.insert(Creator.FontObjects, Object)
+	if not Object then
+		return
+	end
+	Creator.FontObjects[Object] = true
 	if Creator.Font and typeof(Object) == "Instance" and (Object:IsA("TextLabel") or Object:IsA("TextButton") or Object:IsA("TextBox")) then
 		pcall(function()
 			Object.FontFace = Font.new(Creator.Font, Object.FontFace.Weight, Object.FontFace.Style)
@@ -238,8 +312,14 @@ end
 
 function Creator.UpdateFont(FontId)
 	Creator.Font = FontId
-	for _, Obj in next, Creator.FontObjects do
-		Obj.FontFace = Font.new(FontId, Obj.FontFace.Weight, Obj.FontFace.Style)
+	for Obj in pairs(Creator.FontObjects) do
+		if Obj and Obj.Parent ~= nil then
+			pcall(function()
+				Obj.FontFace = Font.new(FontId, Obj.FontFace.Weight, Obj.FontFace.Style)
+			end)
+		else
+			Creator.FontObjects[Obj] = nil
+		end
 	end
 end
 
@@ -550,8 +630,61 @@ function Creator.New(Name, Properties, Children)
 	return Object
 end
 
+local TweenInfoCache = {}
 function Creator.Tween(Object, Time, Properties, ...)
-	return TweenService:Create(Object, TweenInfo.new(Time, ...), Properties)
+	if not Object or not Properties then
+		return { Play = function() end, Cancel = function() end, Completed = { Connect = function() return { Disconnect = function() end } end } }
+	end
+	if ArkxiUI and (ArkxiUI.ReducedMotion or ArkxiUI.ReducedMotionEnabled) then
+		Time = 0
+	end
+	local info
+	if select("#", ...) <= 2 then
+		local style, dir = ...
+		local key = tostring(Time) .. ":" .. tostring(style or "Q") .. ":" .. tostring(dir or "O")
+		info = TweenInfoCache[key]
+		if not info then
+			info = TweenInfo.new(Time, ...)
+			TweenInfoCache[key] = info
+		end
+	else
+		info = TweenInfo.new(Time, ...)
+	end
+	local tw = TweenService:Create(Object, info, Properties)
+	if Object and type(Properties) == "table" then
+		local map = ActiveTweens[Object]
+		if not map then
+			map = {}
+			ActiveTweens[Object] = map
+		end
+		for prop in pairs(Properties) do
+			local prev = map[prop]
+			if prev and prev ~= tw then
+				pcall(function()
+					prev:Cancel()
+				end)
+			end
+			map[prop] = tw
+		end
+		local c
+		pcall(function()
+			c = tw.Completed:Connect(function()
+				if c then
+					pcall(function() c:Disconnect() end)
+					c = nil
+				end
+				local cur = ActiveTweens[Object]
+				if cur then
+					for prop in pairs(Properties) do
+						if cur[prop] == tw then
+							cur[prop] = nil
+						end
+					end
+				end
+			end)
+		end)
+	end
+	return tw
 end
 
 --[[function Creator.NewRoundFrame(Radius, Type, Properties, Children, isButton, ReturnTable)
@@ -636,13 +769,106 @@ function Creator.SetDraggable(can)
 	Creator.CanDraggable = can
 end
 
-function Creator.Drag(mainFrame, dragFrames, ondrag)
+function Creator.Drag(mainFrame, dragFrames, ondrag, dragFadeOpts)
 	local CurInput = ArkxiUI.GenerateGUID()
 
 	local currentDragFrame = nil
 	local dragging = false
 	local dragStart, startPos
 	local activeInput = nil
+	local dragConns = {}
+	local destroyed = false
+	local dragSnapshot = nil
+	local fadeRestoreGen = 0
+
+	local function applyDragFade(active)
+		if not dragFadeOpts or dragFadeOpts.Enabled == false or not mainFrame then
+			return
+		end
+		if ArkxiUI and (ArkxiUI.ReducedMotion or ArkxiUI.ReducedMotionEnabled) then
+			return
+		end
+		local fadeDur = active and (dragFadeOpts.Duration or 0.16) or (dragFadeOpts.RestoreDuration or 0.22)
+		if active then
+			fadeRestoreGen = fadeRestoreGen + 1
+			if dragSnapshot then
+				for _, entry in ipairs(dragSnapshot) do
+					if entry.obj and entry.obj.Parent then
+						Tween(entry.obj, fadeDur, { [entry.prop] = entry.target }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+					end
+				end
+				return
+			end
+			dragSnapshot = {}
+			local bgTarget = dragFadeOpts.BackgroundAlpha or 0.54
+			local contentTarget = dragFadeOpts.ContentAlpha or 0.42
+			local targets = { mainFrame }
+			local okDesc, desc = pcall(function() return mainFrame:GetDescendants() end)
+			if okDesc and type(desc) == "table" then
+				for _, d in ipairs(desc) do
+					targets[#targets + 1] = d
+				end
+			end
+			for _, obj in ipairs(targets) do
+				local skip = false
+				pcall(function()
+					if obj:GetAttribute("NoDragFade") == true then skip = true end
+				end)
+				if not skip then
+					if obj:IsA("UIStroke") then
+						local orig = obj.Transparency
+						if orig < 0.99 then
+							local tgt = math.max(orig, bgTarget)
+							dragSnapshot[#dragSnapshot + 1] = { obj = obj, prop = "Transparency", orig = orig, target = tgt }
+							Tween(obj, fadeDur, { Transparency = tgt }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+						end
+					elseif obj:IsA("ImageLabel") or obj:IsA("ImageButton") then
+						local orig = obj.ImageTransparency
+						if orig < 0.99 then
+							local tgt = math.max(orig, contentTarget)
+							dragSnapshot[#dragSnapshot + 1] = { obj = obj, prop = "ImageTransparency", orig = orig, target = tgt }
+							Tween(obj, fadeDur, { ImageTransparency = tgt }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+						end
+					elseif obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox") then
+						local orig = obj.TextTransparency
+						if orig < 0.99 then
+							local tgt = math.max(orig, contentTarget)
+							dragSnapshot[#dragSnapshot + 1] = { obj = obj, prop = "TextTransparency", orig = orig, target = tgt }
+							Tween(obj, fadeDur, { TextTransparency = tgt }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+						end
+					elseif obj:IsA("Frame") or obj:IsA("ScrollingFrame") then
+						local orig = obj.BackgroundTransparency
+						if orig < 0.99 then
+							local tgt = math.max(orig, bgTarget)
+							dragSnapshot[#dragSnapshot + 1] = { obj = obj, prop = "BackgroundTransparency", orig = orig, target = tgt }
+							Tween(obj, fadeDur, { BackgroundTransparency = tgt }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+						end
+					end
+				end
+			end
+		else
+			if not dragSnapshot then
+				return
+			end
+			fadeRestoreGen = fadeRestoreGen + 1
+			local myGen = fadeRestoreGen
+			local snap = dragSnapshot
+			for _, entry in ipairs(snap) do
+				if entry.obj and entry.obj.Parent then
+					Tween(entry.obj, fadeDur, { [entry.prop] = entry.orig }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+				end
+			end
+			if destroyed then
+				dragSnapshot = nil
+			else
+				task.delay(fadeDur + 0.03, function()
+					if fadeRestoreGen == myGen then
+						dragSnapshot = nil
+					end
+				end)
+			end
+		end
+	end
 
 	local DragModule = {
 		CanDraggable = true,
@@ -652,53 +878,96 @@ function Creator.Drag(mainFrame, dragFrames, ondrag)
 		dragFrames = { mainFrame }
 	end
 
+	local function trackDragConn(sig, fn)
+		local conn = Creator.AddSignal(sig, fn)
+		dragConns[#dragConns + 1] = conn
+		return conn
+	end
+
+	local function clampPosition(pos)
+		local cam = workspace and workspace.CurrentCamera
+		local vp = cam and cam.ViewportSize
+		if not vp or vp.X <= 0 or vp.Y <= 0 or not mainFrame then
+			return pos
+		end
+		local absSz = mainFrame.AbsoluteSize or Vector2.new(0, 0)
+		local anchor = mainFrame.AnchorPoint or Vector2.new(0, 0)
+		local parent = mainFrame.Parent
+		local pSz = (parent and parent:IsA("GuiBase2d") and parent.AbsoluteSize) or vp
+		if pSz.X <= 0 or pSz.Y <= 0 then
+			pSz = vp
+		end
+		local centerX = pos.X.Scale * pSz.X + pos.X.Offset
+		local centerY = pos.Y.Scale * pSz.Y + pos.Y.Offset
+		local leftEdge = centerX - absSz.X * anchor.X
+		local topEdge = centerY - absSz.Y * anchor.Y
+		local maxLeft = math.max(0, vp.X - math.max(absSz.X, 44))
+		local maxTop = math.max(0, vp.Y - math.max(absSz.Y, 44))
+		local keepMargin = 44
+		local minLeft = -(math.max(absSz.X - keepMargin, 0))
+		local minTop = 0
+		local clampedLeft = math.clamp(leftEdge, minLeft, math.max(minLeft, vp.X - keepMargin))
+		local clampedTop = math.clamp(topEdge, minTop, math.max(minTop, vp.Y - keepMargin))
+		if absSz.X > 0 and absSz.Y > 0 and absSz.X <= vp.X and absSz.Y <= vp.Y then
+			clampedLeft = math.clamp(leftEdge, 0, maxLeft)
+			clampedTop = math.clamp(topEdge, 0, maxTop)
+		end
+		local newX = clampedLeft + absSz.X * anchor.X - pos.X.Scale * pSz.X
+		local newY = clampedTop + absSz.Y * anchor.Y - pos.Y.Scale * pSz.Y
+		return UDim2.new(pos.X.Scale, math.round(newX), pos.Y.Scale, math.round(newY))
+	end
+
 	local function update(input)
-		if not dragging or not DragModule.CanDraggable then
+		if destroyed or not dragging or not DragModule.CanDraggable then
 			return
 		end
 
 		local delta = input.Position - dragStart
+		local targetPos = clampPosition(UDim2.new(
+			startPos.X.Scale,
+			startPos.X.Offset + delta.X,
+			startPos.Y.Scale,
+			startPos.Y.Offset + delta.Y
+		))
 		Creator.Tween(mainFrame, 0.02, {
-			Position = UDim2.new(
-				startPos.X.Scale,
-				startPos.X.Offset + delta.X,
-				startPos.Y.Scale,
-				startPos.Y.Offset + delta.Y
-			),
+			Position = targetPos,
 		}):Play()
 	end
 
 	for _, dragFrame in pairs(dragFrames) do
-		dragFrame.InputBegan:Connect(function(input)
-			if not DragModule.CanDraggable or dragging then
-				return
-			end
-
-			if
-				input.UserInputType == Enum.UserInputType.MouseButton1
-				or input.UserInputType == Enum.UserInputType.Touch
-			then
-				if ArkxiUI and ArkxiUI.CurrentInput and ArkxiUI.CurrentInput ~= CurInput then
+		if dragFrame then
+			trackDragConn(dragFrame.InputBegan, function(input)
+				if destroyed or not DragModule.CanDraggable or dragging then
 					return
 				end
 
-				ArkxiUI.CurrentInput = CurInput
+				if
+					input.UserInputType == Enum.UserInputType.MouseButton1
+					or input.UserInputType == Enum.UserInputType.Touch
+				then
+					if ArkxiUI and ArkxiUI.CurrentInput and ArkxiUI.CurrentInput ~= CurInput then
+						return
+					end
 
-				dragging = true
-				activeInput = input
-				currentDragFrame = dragFrame
-				dragStart = input.Position
-				startPos = mainFrame.Position
+					ArkxiUI.CurrentInput = CurInput
 
-				if ondrag and typeof(ondrag) == "function" then
-					ondrag(true, currentDragFrame)
+					dragging = true
+					activeInput = input
+					currentDragFrame = dragFrame
+					dragStart = input.Position
+					startPos = mainFrame.Position
+					applyDragFade(true)
+
+					if ondrag and typeof(ondrag) == "function" then
+						ondrag(true, currentDragFrame)
+					end
 				end
-			end
-		end)
+			end)
+		end
 	end
 
-	UserInputService.InputChanged:Connect(function(input)
-		if not dragging then
+	trackDragConn(UserInputService.InputChanged, function(input)
+		if destroyed or not dragging then
 			return
 		end
 		if ArkxiUI.CurrentInput and ArkxiUI.CurrentInput ~= CurInput then
@@ -716,8 +985,8 @@ function Creator.Drag(mainFrame, dragFrames, ondrag)
 		end
 	end)
 
-	UserInputService.InputEnded:Connect(function(input)
-		if not dragging or ArkxiUI.CurrentInput ~= CurInput then
+	trackDragConn(UserInputService.InputEnded, function(input)
+		if destroyed or not dragging or ArkxiUI.CurrentInput ~= CurInput then
 			return
 		end
 
@@ -732,6 +1001,7 @@ function Creator.Drag(mainFrame, dragFrames, ondrag)
 			dragging = false
 			activeInput = nil
 			currentDragFrame = nil
+			applyDragFade(false)
 
 			if ondrag and typeof(ondrag) == "function" then
 				ondrag(false, nil)
@@ -741,6 +1011,31 @@ function Creator.Drag(mainFrame, dragFrames, ondrag)
 
 	function DragModule:Set(v)
 		DragModule.CanDraggable = v
+	end
+
+	function DragModule:Destroy()
+		if destroyed then
+			return
+		end
+		destroyed = true
+		if ArkxiUI and ArkxiUI.CurrentInput == CurInput then
+			ArkxiUI.CurrentInput = nil
+		end
+		dragging = false
+		activeInput = nil
+		currentDragFrame = nil
+		applyDragFade(false)
+		for i = #dragConns, 1, -1 do
+			local c = dragConns[i]
+			dragConns[i] = nil
+			Creator.RemoveSignal(c)
+		end
+	end
+
+	if mainFrame and mainFrame.Destroying then
+		trackDragConn(mainFrame.Destroying, function()
+			DragModule:Destroy()
+		end)
 	end
 
 	return DragModule
@@ -820,7 +1115,14 @@ function Creator.Image(Img, Name, Corner, Folder, Type, IsThemeTag, Themed, Them
 						return
 					end
 					if not RunService:IsStudio() and type(writefile) == "function" then
-						writefile(FileName, response)
+						pcall(function()
+							if type(isfolder) == "function" and type(makefolder) == "function" then
+								if not isfolder("ArkxiUI") then makefolder("ArkxiUI") end
+								if not isfolder("ArkxiUI/" .. Folder) then makefolder("ArkxiUI/" .. Folder) end
+								if not isfolder("ArkxiUI/" .. Folder .. "/assets") then makefolder("ArkxiUI/" .. Folder .. "/assets") end
+							end
+							writefile(FileName, response)
+						end)
 					end
 				else
 					ImageFrame:Destroy()

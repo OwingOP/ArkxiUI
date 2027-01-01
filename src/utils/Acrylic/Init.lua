@@ -25,8 +25,12 @@ function Acrylic.init()
 	end
 
 	function Acrylic.Disable()
-		for _, effect in pairs(depthOfFieldDefaults) do
-			effect.Enabled = effect.enabled
+		for effect, data in pairs(depthOfFieldDefaults) do
+			if effect and data then
+				pcall(function()
+					effect.Enabled = data.enabled
+				end)
+			end
 		end
 		baseEffect.Parent = nil
 	end

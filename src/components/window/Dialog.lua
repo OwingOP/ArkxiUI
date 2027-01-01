@@ -1,68 +1,75 @@
+local cloneref = (cloneref or clonereference or function(instance)
+	return instance
+end)
+
+local UserInputService = cloneref(game:GetService("UserInputService"))
+
 local Creator = require("../../modules/Creator")
 local New = Creator.New
 local Tween = Creator.Tween
 
--- local Window
--- local ArkxiUI
-
 local DialogModule = {
 	Holder = nil,
-	--Window = nil,
 	Parent = nil,
 }
 
 function DialogModule.Create(Key, Type, Window, ArkxiUI, Parent)
 	local Dialog = {
-		UICorner = 28,
-		UIPadding = 12,
+		UICorner = Key and 24 or 22,
+		UIPadding = Key and 0 or 14,
 
 		Window = Window,
 		ArkxiUI = ArkxiUI,
+		Closed = false,
+		OnCloseCallback = nil,
 
 		UIElements = {},
 	}
 
-	if Key then
-		Dialog.UIPadding = 0
-	end -- 16
-	if Key then
-		Dialog.UICorner = 26
-	end
-
 	Type = Type or "Dialog"
 
+	local function getDur(base)
+		if ArkxiUI and (ArkxiUI.ReducedMotion or ArkxiUI.ReducedMotionEnabled) then
+			return 0
+		end
+		return base
+	end
+
+	local dismissConns = {}
+	local function cleanupDismiss()
+		for i = #dismissConns, 1, -1 do
+			local conn = dismissConns[i]
+			dismissConns[i] = nil
+			if conn then
+				pcall(function()
+					conn:Disconnect()
+				end)
+			end
+		end
+	end
+
+	local cornerRadius = (Window and Window.UICorner) or 20
 	if not Key then
-		Dialog.UIElements.FullScreen = New("Frame", {
+		Dialog.UIElements.FullScreen = New("TextButton", {
 			ZIndex = 999,
-			BackgroundTransparency = 1, -- 0.65
-			BackgroundColor3 = Color3.fromHex("#000000"),
+			BackgroundTransparency = 1,
+			Text = "",
+			AutoButtonColor = false,
 			Size = UDim2.new(1, 0, 1, 0),
-			Active = false, -- true
-			Visible = false, -- true
+			Active = false,
+			Visible = false,
+			ThemeTag = {
+				BackgroundColor3 = "WindowShadow",
+			},
 			Parent = DialogModule.Parent
-				or (Window and Window.UIElements and Window.UIElements.Main and Window.UIElements.Main.Main),
+				or (Window and Window.UIElements and Window.UIElements.Main and Window.UIElements.Main.Main)
+				or Parent,
 		}, {
 			New("UICorner", {
-				CornerRadius = UDim.new(0, Window.UICorner),
+				CornerRadius = UDim.new(0, cornerRadius),
 			}),
 		})
 	end
-
-	local Blur = New("ImageLabel", { -- Shadow
-		Image = "rbxassetid://8992230677",
-		ThemeTag = {
-			ImageColor3 = "WindowShadow",
-			--ImageTransparency = "WindowShadowTransparency",
-		},
-		ImageTransparency = 1, -- .7
-		Size = UDim2.new(1, 100, 1, 100),
-		Position = UDim2.new(0, -100 / 2, 0, -100 / 2),
-		ScaleType = "Slice",
-		SliceCenter = Rect.new(99, 99, 99, 99),
-		BackgroundTransparency = 1,
-		ZIndex = -999999999999999,
-		Name = "Blur",
-	})
 
 	Dialog.UIElements.Main = New("Frame", {
 		Size = UDim2.new(0, 280, 0, 0),
@@ -70,8 +77,9 @@ function DialogModule.Create(Key, Type, Window, ArkxiUI, Parent)
 			BackgroundColor3 = Type .. "Background",
 		},
 		AutomaticSize = "Y",
-		BackgroundTransparency = 1, -- .7
+		BackgroundTransparency = 1,
 		Visible = false,
+		Active = true,
 		ZIndex = 99999,
 	}, {
 		New("UIPadding", {
@@ -82,10 +90,13 @@ function DialogModule.Create(Key, Type, Window, ArkxiUI, Parent)
 		}),
 	})
 
+	local DialogScale = New("UIScale", {
+		Scale = 0.96,
+	})
+
 	Dialog.UIElements.MainContainer = Creator.NewRoundFrame(Dialog.UICorner, "Squircle", {
-		Visible = false, -- true
-		--GroupTransparency = 1, -- 0
-		ImageTransparency = Key and 0.15 or 0,
+		Visible = false,
+		ImageTransparency = Key and 0 or 1,
 		Parent = Parent or Dialog.UIElements.FullScreen,
 		Position = UDim2.new(0.5, 0, 0.5, 0),
 		AnchorPoint = Vector2.new(0.5, 0.5),
@@ -96,84 +107,110 @@ function DialogModule.Create(Key, Type, Window, ArkxiUI, Parent)
 		},
 		ZIndex = 9999,
 	}, {
-		--[[Creator.NewRoundFrame(Dialog.UICorner, "SquircleGlass", {
-			ImageTransparency = 0.92,
-			Size = UDim2.new(1, 2, 1, 2),
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.new(0.5, 0, 0.5, 0),
-		}),]]
+		DialogScale,
+		Creator.NewRoundFrame(Dialog.UICorner, "SquircleOutline", {
+			Size = UDim2.new(1, 0, 1, 0),
+			ImageTransparency = 0.15,
+			Active = false,
+			ThemeTag = {
+				ImageColor3 = "Outline",
+			},
+			ZIndex = 10000,
+		}),
 		Dialog.UIElements.Main,
-
-		-- New("UIScale", {
-		--     Scale = .9
-		-- }),
-		-- Creator.NewRoundFrame(Dialog.UICorner, "SquircleOutline2", {
-		--     Size = UDim2.new(1,0,1,0),
-		--     ImageTransparency = 1,
-		--     ThemeTag = {
-		--         ImageColor3 = "Outline",
-		--     },
-		-- }, {
-		--     New("UIGradient", {
-		--         Rotation = 45,
-		--         Transparency = NumberSequence.new({
-		--             NumberSequenceKeypoint.new(0, 0.55),
-		--             NumberSequenceKeypoint.new(0.5, 0.8),
-		--             NumberSequenceKeypoint.new(1, 0.6)
-		--         })
-		--     })
-		-- })
 	})
 
+	function Dialog:OnClose(fn)
+		Dialog.OnCloseCallback = fn
+	end
+
 	function Dialog:Open()
-		if not Key then
+		Dialog.Closed = false
+		if not Key and Dialog.UIElements.FullScreen then
 			Dialog.UIElements.FullScreen.Visible = true
 			Dialog.UIElements.FullScreen.Active = true
 		end
 
-		task.spawn(function()
-			Dialog.UIElements.MainContainer.Visible = true
-
-			if not Key then
-				Tween(Dialog.UIElements.FullScreen, 0.1, { BackgroundTransparency = 0.65 }):Play()
+		cleanupDismiss()
+		if not Key then
+			if Dialog.UIElements.FullScreen then
+				table.insert(dismissConns, Creator.AddSignal(Dialog.UIElements.FullScreen.MouseButton1Click, function()
+					if not Dialog.Closed then
+						Dialog:Close()
+					end
+				end))
 			end
-			Tween(Dialog.UIElements.MainContainer, 0.1, { ImageTransparency = 0 }):Play()
-			--Tween(Dialog.UIElements.MainContainer.UIScale, 0.1, {Scale = 1}):Play()
-			--Tween(Dialog.UIElements.MainContainer.UIStroke, 0.1, {Transparency = 1}):Play()
-			task.spawn(function()
-				task.wait(0.05)
-				Dialog.UIElements.Main.Visible = true
+			table.insert(dismissConns, Creator.AddSignal(UserInputService.InputBegan, function(input, gpe)
+				if not gpe and input.KeyCode == Enum.KeyCode.Escape and not Dialog.Closed then
+					Dialog:Close()
+				end
+			end))
+		end
+
+		local openDur = getDur(0.14)
+		task.spawn(function()
+			if Dialog.Closed then
+				return
+			end
+			Dialog.UIElements.MainContainer.Visible = true
+			if not Key and Dialog.UIElements.FullScreen then
+				Tween(Dialog.UIElements.FullScreen, openDur, { BackgroundTransparency = 0.55 }):Play()
+			end
+			local targetAlpha = Creator.GetThemeProperty(Type .. "BackgroundTransparency", Creator.Theme)
+			if typeof(targetAlpha) ~= "number" then
+				targetAlpha = 0
+			end
+			Tween(Dialog.UIElements.MainContainer, openDur, { ImageTransparency = targetAlpha }):Play()
+			Tween(DialogScale, openDur, { Scale = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			task.delay(getDur(0.03), function()
+				if not Dialog.Closed and Dialog.UIElements.Main then
+					Dialog.UIElements.Main.Visible = true
+				end
 			end)
 		end)
 	end
+
 	function Dialog:Close()
-		if not Key then
-			Tween(Dialog.UIElements.FullScreen, 0.1, { BackgroundTransparency = 1 }):Play()
-			Dialog.UIElements.FullScreen.Active = false
+		if Dialog.Closed then
+			return function() end
+		end
+		Dialog.Closed = true
+		cleanupDismiss()
+
+		if Dialog.OnCloseCallback then
 			task.spawn(function()
-				task.wait(0.1)
-				Dialog.UIElements.FullScreen.Visible = false
+				Creator.SafeCallback(Dialog.OnCloseCallback)
 			end)
 		end
-		Dialog.UIElements.Main.Visible = false
 
-		Tween(Dialog.UIElements.MainContainer, 0.1, { ImageTransparency = 1 }):Play()
-		--Tween(Dialog.UIElements.MainContainer.UIScale, 0.1, {Scale = .9}):Play()
-		--Tween(Dialog.UIElements.MainContainer.UIStroke, 0.1, {Transparency = 1}):Play()
+		local closeDur = getDur(0.12)
+		if not Key and Dialog.UIElements.FullScreen then
+			Tween(Dialog.UIElements.FullScreen, closeDur, { BackgroundTransparency = 1 }):Play()
+			Dialog.UIElements.FullScreen.Active = false
+		end
+		if Dialog.UIElements.Main then
+			Dialog.UIElements.Main.Visible = false
+		end
+		if Dialog.UIElements.MainContainer then
+			Tween(Dialog.UIElements.MainContainer, closeDur, { ImageTransparency = 1 }):Play()
+			Tween(DialogScale, closeDur, { Scale = 0.96 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		end
 
-		task.spawn(function()
-			task.wait(0.1)
+		task.delay(closeDur + 0.02, function()
 			if not Key then
-				Dialog.UIElements.FullScreen:Destroy()
+				if Dialog.UIElements.FullScreen then
+					Dialog.UIElements.FullScreen:Destroy()
+				end
 			else
-				Dialog.UIElements.MainContainer:Destroy()
+				if Dialog.UIElements.MainContainer then
+					Dialog.UIElements.MainContainer:Destroy()
+				end
 			end
 		end)
 
 		return function() end
 	end
 
-	--Dialog:Open()
 	return Dialog
 end
 

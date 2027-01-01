@@ -5,10 +5,39 @@ local cloneref = (cloneref or clonereference or function(instance)
 end)
 
 local UserInputService = cloneref(game:GetService("UserInputService"))
+local GuiService = cloneref(game:GetService("GuiService"))
 local RunService = cloneref(game:GetService("RunService"))
 local Players = cloneref(game:GetService("Players"))
 
-local CurrentCamera = workspace.CurrentCamera
+local function GetCurrentCamera()
+	return workspace.CurrentCamera
+end
+
+local function GetGuiTopInset()
+	local ok, inset = pcall(function()
+		return GuiService:GetGuiInset()
+	end)
+	return (ok and typeof(inset) == "Vector2" and inset.Y) or 0
+end
+
+local function GetLiveScale(arkxiUI)
+	local s = arkxiUI and arkxiUI.UIScale
+	if typeof(s) == "number" and s > 0 then
+		return s
+	end
+	return 1
+end
+
+local function ValidateImageBytes(bytes)
+	if type(bytes) ~= "string" or #bytes < 16 then
+		return false
+	end
+	local b1, b2, b3, b4 = string.byte(bytes, 1, 4)
+	return (b1 == 0x89 and b2 == 0x50 and b3 == 0x4E and b4 == 0x47)
+		or (b1 == 0xFF and b2 == 0xD8 and b3 == 0xFF)
+		or (b1 == 0x47 and b2 == 0x49 and b3 == 0x46 and b4 == 0x38)
+		or (bytes:sub(1, 4) == "RIFF" and bytes:sub(9, 12) == "WEBP")
+end
 
 local Acrylic = require("../../utils/Acrylic/Init")
 
@@ -118,7 +147,7 @@ return function(Config)
 		math.clamp(WindowSize.Y.Offset, Window.MinSize.Y, Window.MaxSize.Y)
 	)
 
-	if Window.Topbar == {} then
+	if typeof(Window.Topbar) ~= "table" or next(Window.Topbar) == nil then
 		Window.Topbar = { Height = 52, ButtonsType = "Default" }
 	end
 
@@ -146,23 +175,55 @@ return function(Config)
 		Window.AcrylicPaint = AcrylicPaint
 	end
 
-	local ResizeHandle = New("Frame", {
-		Size = UDim2.new(0, 32, 0, 32),
-		Position = UDim2.new(1, 0, 1, 0),
-		AnchorPoint = Vector2.new(0.5, 0.5),
+	local ResizeGrip = New("Frame", {
+		Size = UDim2.new(0, 14, 0, 14),
+		Position = UDim2.new(1, -10, 1, -10),
+		AnchorPoint = Vector2.new(1, 1),
 		BackgroundTransparency = 1,
+		Name = "Grip",
+	}, {
+		New("Frame", {
+			Size = UDim2.new(0, 10, 0, 1.5),
+			Position = UDim2.new(0.5, 1, 0.5, 2),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Rotation = -45,
+			BackgroundTransparency = 0.72,
+			ThemeTag = { BackgroundColor3 = "Icon" },
+			Name = "Line1",
+		}, { New("UICorner", { CornerRadius = UDim.new(1, 0) }) }),
+		New("Frame", {
+			Size = UDim2.new(0, 5, 0, 1.5),
+			Position = UDim2.new(0.5, 4, 0.5, 5),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Rotation = -45,
+			BackgroundTransparency = 0.72,
+			ThemeTag = { BackgroundColor3 = "Icon" },
+			Name = "Line2",
+		}, { New("UICorner", { CornerRadius = UDim.new(1, 0) }) }),
+	})
+
+	local ResizeHandle = New("Frame", {
+		Size = UDim2.new(0, 44, 0, 44),
+		Position = UDim2.new(1, -2, 1, -2),
+		AnchorPoint = Vector2.new(1, 1),
+		BackgroundTransparency = 1,
+		ClipsDescendants = true,
 		ZIndex = 99,
 		Active = true,
 	}, {
-		New("ImageLabel", {
-			Size = UDim2.new(0, 48 * 2, 0, 48 * 2),
-			BackgroundTransparency = 1,
-			Image = "rbxassetid://120997033468887",
-			Position = UDim2.new(0.5, -16, 0.5, -16),
-			AnchorPoint = Vector2.new(0.5, 0.5),
-			ImageTransparency = 1, -- .8; .35
-		}),
+		ResizeGrip,
 	})
+
+	local function setResizeGripTransparency(t)
+		if ResizeGrip then
+			if ResizeGrip:FindFirstChild("Line1") then
+				Tween(ResizeGrip.Line1, 0.14, { BackgroundTransparency = t }):Play()
+			end
+			if ResizeGrip:FindFirstChild("Line2") then
+				Tween(ResizeGrip.Line2, 0.14, { BackgroundTransparency = t }):Play()
+			end
+		end
+	end
 	local FullScreenIconData = Creator.Icon("expand")
 	local FullScreenIcon = Creator.NewRoundFrame(Window.UICorner, "Squircle", {
 		Size = UDim2.new(1, 0, 1, 0),
@@ -275,10 +336,11 @@ return function(Config)
 	end
 
 	Window.UIElements.MainBar = New("Frame", {
-		Size = UDim2.new(1, -Window.UIElements.SideBarContainer.AbsoluteSize.X, 1, -Window.Topbar.Height),
+		Size = UDim2.new(1, -Window.SideBarWidth, 1, -Window.Topbar.Height),
 		Position = UDim2.new(1, 0, 1, 0),
 		AnchorPoint = Vector2.new(1, 1),
 		BackgroundTransparency = 1,
+		ClipsDescendants = true,
 	}, {
 		Creator.NewRoundFrame(Window.UICorner - (Window.UIPadding / 2), "Squircle", {
 			Size = UDim2.new(1, 0, 1, 0),
@@ -346,7 +408,7 @@ return function(Config)
 		UserIcon = New("TextButton", {
 			Size = UDim2.new(
 				0,
-				Window.UIElements.SideBarContainer.AbsoluteSize.X - (Window.UIPadding / 2),
+				math.max(0, Window.SideBarWidth - (Window.UIPadding / 2)),
 				0,
 				42 + Window.UIPadding
 			),
@@ -539,43 +601,48 @@ return function(Config)
 	if typeof(Window.Background) == "string" and BGVideo then
 		IsVideoBG = true
 
+		local resolvedVideo = BGVideo
 		if string.find(BGVideo, "http") then
 			local videoPath = (Window.Folder or "Temp") .. "/assets/." .. Creator.SanitizeFilename(BGVideo) .. ".webm"
-			if not isfile(videoPath) then
-				local success, result = pcall(function()
-					-- local response = Creator.Request({
-					-- 	Url = BGVideo,
-					-- 	Method = "GET",
-					-- 	Headers = { ["User-Agent"] = "Roblox/Exploit" },
-					-- })
-					local response = game.HttpGet and game:HttpGet(BGVideo)
-						or Creator.Request({
-							Url = BGVideo,
-							Method = "GET",
-							Headers = { ["User-Agent"] = "Roblox/Exploit" },
-						}).Body
-					--print(response)
-					writefile(videoPath, response)
-				end)
-				if not success then
-					warn("[ ArkxiUI.Window.Background ] Failed to download video: " .. tostring(result))
+			local hasFs = (type(isfile) == "function" and type(writefile) == "function" and type(getcustomasset) == "function")
+			if hasFs then
+				if not isfile(videoPath) then
+					local success, result = pcall(function()
+						local response = game.HttpGet and game:HttpGet(BGVideo)
+							or (Creator.Request and Creator.Request({
+								Url = BGVideo,
+								Method = "GET",
+								Headers = { ["User-Agent"] = "Roblox/Exploit" },
+							}).Body)
+						if type(response) == "string" and #response > 16 then
+							writefile(videoPath, response)
+						else
+							error("empty video response")
+						end
+					end)
+					if not success then
+						warn("[ ArkxiUI.Window.Background ] Failed to download video: " .. tostring(result))
+					end
 				end
-			end
 
-			local success, customAsset = pcall(function()
-				return getcustomasset(videoPath)
-			end)
-			if not success then
-				warn("[ ArkxiUI.Window.Background ] Failed to load custom asset: " .. tostring(customAsset))
+				local success, customAsset = pcall(function()
+					return getcustomasset(videoPath)
+				end)
+				if success and typeof(customAsset) == "string" then
+					resolvedVideo = customAsset
+				else
+					warn("[ ArkxiUI.Window.Background ] Failed to load custom asset: " .. tostring(customAsset))
+					resolvedVideo = ""
+				end
+			else
+				resolvedVideo = ""
 			end
-			warn("[ ArkxiUI.Window.Background ] VideoFrame may not work with custom video")
-			BGVideo = customAsset
 		end
 
 		BGImage = New("VideoFrame", {
 			BackgroundTransparency = 1,
 			Size = UDim2.new(1, 0, 1, 0),
-			Video = BGVideo,
+			Video = resolvedVideo,
 			Looped = true,
 			Volume = 0,
 		}, {
@@ -583,42 +650,58 @@ return function(Config)
 				CornerRadius = UDim.new(0, Window.UICorner),
 			}),
 		})
-		BGImage:Play()
+		if resolvedVideo ~= "" then
+			pcall(function()
+				BGImage:Play()
+			end)
+		end
 	elseif BGHttpImage then
 		local imagePath = (Window.Folder or "Temp")
 			.. "/assets/."
 			.. Creator.SanitizeFilename(BGHttpImage)
 			.. GetImageExtension(BGHttpImage)
 
-		if isfile and not isfile(imagePath) then
-			local success, result = pcall(function()
-				local response = game.HttpGet and game:HttpGet(BGHttpImage)
-					or Creator.Request({
-						Url = BGHttpImage,
-						Method = "GET",
-						Headers = { ["User-Agent"] = "Roblox/Exploit" },
-					}).Body
+		local resolvedAsset = ""
+		local hasFs = (type(isfile) == "function" and type(writefile) == "function" and type(getcustomasset) == "function")
+		if hasFs then
+			if not isfile(imagePath) then
+				local success, result = pcall(function()
+					local response = game.HttpGet and game:HttpGet(BGHttpImage)
+						or (Creator.Request and Creator.Request({
+							Url = BGHttpImage,
+							Method = "GET",
+							Headers = { ["User-Agent"] = "Roblox/Exploit" },
+						}).Body)
 
-				writefile(imagePath, response)
-			end)
+					local okBytes = (Config.ArkxiUI and Config.ArkxiUI.ValidateImageBytes and Config.ArkxiUI.ValidateImageBytes(response))
+						or ValidateImageBytes(response)
+					if not okBytes then
+						error("invalid image bytes")
+					end
+					writefile(imagePath, response)
+				end)
 
-			if not success then
-				warn("[ Window.Background ] Failed to download image: " .. tostring(result))
+				if not success then
+					warn("[ Window.Background ] Failed to download image: " .. tostring(result))
+				end
 			end
-		end
 
-		local success, customAsset = pcall(function()
-			return getcustomasset(imagePath)
-		end)
-
-		if not success then
-			warn("[ Window.Background ] Failed to load custom asset: " .. tostring(customAsset))
+			if isfile(imagePath) then
+				local success, customAsset = pcall(function()
+					return getcustomasset(imagePath)
+				end)
+				if success and typeof(customAsset) == "string" then
+					resolvedAsset = customAsset
+				else
+					warn("[ Window.Background ] Failed to load custom asset: " .. tostring(customAsset))
+				end
+			end
 		end
 
 		BGImage = New("ImageLabel", {
 			BackgroundTransparency = 1,
 			Size = UDim2.new(1, 0, 1, 0),
-			Image = customAsset,
+			Image = resolvedAsset,
 			ImageTransparency = 0,
 			ScaleType = "Crop",
 		}, {
@@ -864,21 +947,22 @@ return function(Config)
 	})
 
 	Creator.AddSignal(Window.UIElements.Main.Main.Topbar.Left:GetPropertyChangedSignal("AbsoluteSize"), function()
+		local liveScale = GetLiveScale(Config.ArkxiUI)
 		local LeftWidth = 0
 		local RightWidth = Window.UIElements.Main.Main.Topbar.Right.UIListLayout.AbsoluteContentSize.X
-			/ Config.ArkxiUI.UIScale
+			/ liveScale
 
-		LeftWidth = Window.UIElements.Main.Main.Topbar.Left.AbsoluteSize.X / Config.ArkxiUI.UIScale
+		LeftWidth = Window.UIElements.Main.Main.Topbar.Left.AbsoluteSize.X / liveScale
 		if Window.Topbar.ButtonsType ~= "Default" then
 			LeftWidth = LeftWidth + RightWidth + Window.UIPadding - 4
 		end
 
 		Window.UIElements.Main.Main.Topbar.Center.Position =
-			UDim2.new(0, LeftWidth + (Window.UIPadding / Config.ArkxiUI.UIScale), 0.5, 0)
+			UDim2.new(0, LeftWidth + (Window.UIPadding / liveScale), 0.5, 0)
 		Window.UIElements.Main.Main.Topbar.Center.Size = UDim2.new(
 			1,
 			-LeftWidth
-				- (Window.UIPadding / Config.ArkxiUI.UIScale)
+				- (Window.UIPadding / liveScale)
 				- (Window.Topbar.ButtonsType == "Default" and RightWidth + Window.UIPadding or 0),
 			1,
 			0
@@ -887,70 +971,167 @@ return function(Config)
 
 	if Window.Topbar.ButtonsType ~= "Default" then
 		Creator.AddSignal(Window.UIElements.Main.Main.Topbar.Right:GetPropertyChangedSignal("AbsoluteSize"), function()
+			local liveScale = GetLiveScale(Config.ArkxiUI)
 			Window.UIElements.Main.Main.Topbar.Left.Position = UDim2.new(
 				0,
-				(Window.UIElements.Main.Main.Topbar.Right.AbsoluteSize.X / Config.ArkxiUI.UIScale) + Window.UIPadding - 4,
+				(Window.UIElements.Main.Main.Topbar.Right.AbsoluteSize.X / liveScale) + Window.UIPadding - 4,
 				0,
 				0
 			)
 		end)
 	end
 
+	local function buildTopbarFallbackGlyph(iconName, color3, isMac)
+		local sz = isMac and 7 or 12
+		if iconName == "minus" then
+			return New("Frame", {
+				Size = UDim2.new(0, sz, 0, isMac and 1.5 or 2),
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.new(0.5, 0, 0.5, 0),
+				BorderSizePixel = 0,
+				BackgroundColor3 = color3,
+				ThemeTag = not isMac and { BackgroundColor3 = "WindowTopbarButtonIcon" } or nil,
+				Name = "FallbackGlyph",
+			}, {
+				New("UICorner", { CornerRadius = UDim.new(1, 0) }),
+			})
+		elseif iconName == "x" then
+			local g = New("Frame", {
+				Size = UDim2.new(0, sz, 0, sz),
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.new(0.5, 0, 0.5, 0),
+				BackgroundTransparency = 1,
+				Name = "FallbackGlyph",
+			}, {
+				New("Frame", {
+					Size = UDim2.new(0, sz + 1, 0, isMac and 1.5 or 1.8),
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Position = UDim2.new(0.5, 0, 0.5, 0),
+					Rotation = 45,
+					BorderSizePixel = 0,
+					BackgroundColor3 = color3,
+					ThemeTag = not isMac and { BackgroundColor3 = "WindowTopbarButtonIcon" } or nil,
+				}, { New("UICorner", { CornerRadius = UDim.new(1, 0) }) }),
+				New("Frame", {
+					Size = UDim2.new(0, sz + 1, 0, isMac and 1.5 or 1.8),
+					AnchorPoint = Vector2.new(0.5, 0.5),
+					Position = UDim2.new(0.5, 0, 0.5, 0),
+					Rotation = -45,
+					BorderSizePixel = 0,
+					BackgroundColor3 = color3,
+					ThemeTag = not isMac and { BackgroundColor3 = "WindowTopbarButtonIcon" } or nil,
+				}, { New("UICorner", { CornerRadius = UDim.new(1, 0) }) }),
+			})
+			return g
+		elseif iconName == "maximize" or iconName == "minimize" then
+			local sq = isMac and 6 or 10
+			return New("Frame", {
+				Size = UDim2.new(0, sq, 0, sq),
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.new(0.5, 0, 0.5, 0),
+				BackgroundTransparency = 1,
+				Name = "FallbackGlyph",
+			}, {
+				New("UICorner", { CornerRadius = UDim.new(0, 2) }),
+				New("UIStroke", {
+					Thickness = isMac and 1.2 or 1.6,
+					Color = color3,
+					ThemeTag = not isMac and { Color = "WindowTopbarButtonIcon" } or nil,
+				}),
+			})
+		elseif iconName == "search" then
+			return New("Frame", {
+				Size = UDim2.new(0, 14, 0, 14),
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.new(0.5, 0, 0.5, 0),
+				BackgroundTransparency = 1,
+				Name = "FallbackGlyph",
+			}, {
+				New("Frame", {
+					Size = UDim2.new(0, 9, 0, 9),
+					Position = UDim2.new(0, 1, 0, 1),
+					BackgroundTransparency = 1,
+				}, {
+					New("UICorner", { CornerRadius = UDim.new(1, 0) }),
+					New("UIStroke", {
+						Thickness = 1.6,
+						Color = color3,
+						ThemeTag = not isMac and { Color = "WindowTopbarButtonIcon" } or nil,
+					}),
+				}),
+				New("Frame", {
+					Size = UDim2.new(0, 5, 0, 1.6),
+					Position = UDim2.new(0, 8, 0, 10),
+					Rotation = 45,
+					BorderSizePixel = 0,
+					BackgroundColor3 = color3,
+					ThemeTag = not isMac and { BackgroundColor3 = "WindowTopbarButtonIcon" } or nil,
+				}, { New("UICorner", { CornerRadius = UDim.new(1, 0) }) }),
+			})
+		end
+		return nil
+	end
+
 	function Window:CreateTopbarButton(Name, Icon, Callback, LayoutOrder, IconThemed, Color, IconSize)
+		local isDefault = Window.Topbar.ButtonsType == "Default"
 		local IconFrame = Creator.Image(
 			Icon,
 			Icon,
 			0,
 			Window.Folder,
 			"WindowTopbarIcon",
-			Window.Topbar.ButtonsType == "Default" and true or false,
+			isDefault and true or false,
 			IconThemed,
 			"WindowTopbarButtonIcon"
 		)
-		IconFrame.Size = Window.Topbar.ButtonsType == "Default"
+		IconFrame.Size = isDefault
 				and UDim2.new(0, IconSize or Window.TopBarButtonIconSize, 0, IconSize or Window.TopBarButtonIconSize)
 			or UDim2.new(0, 0, 0, 0)
 		IconFrame.AnchorPoint = Vector2.new(0.5, 0.5)
 		IconFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
-		IconFrame.ImageLabel.ImageTransparency = Window.Topbar.ButtonsType == "Default" and 0 or 1
-
-		if Window.Topbar.ButtonsType ~= "Default" then
-			IconFrame.ImageLabel.ImageColor3 = Creator.GetTextColorForHSB(Color)
+		if IconFrame:FindFirstChild("ImageLabel") then
+			IconFrame.ImageLabel.ImageTransparency = isDefault and 0 or 1
+			if not isDefault then
+				IconFrame.ImageLabel.ImageColor3 = Creator.GetTextColorForHSB(Color or Color3.fromHex("#A1A1AA"))
+			end
 		end
 
+		local imgLbl = IconFrame:FindFirstChild("ImageLabel")
+		local needsFallback = (not imgLbl) or (imgLbl.Image == nil) or (imgLbl.Image == "")
+		local fallbackGlyph = nil
+		if needsFallback then
+			fallbackGlyph = buildTopbarFallbackGlyph(
+				Icon,
+				isDefault and Color3.fromHex("#F5F5F7") or Creator.GetTextColorForHSB(Color or Color3.fromHex("#A1A1AA")),
+				not isDefault
+			)
+			if fallbackGlyph then
+				fallbackGlyph.ZIndex = 10000
+				IconFrame.Visible = false
+			end
+		end
+
+		local visualSize = isDefault and math.min(math.max(Window.Topbar.Height - 16, 32), 38) or 14
+		local hitSize = isDefault and 44 or 24
+
 		local Button = Creator.NewRoundFrame(
-			Window.Topbar.ButtonsType == "Default" and Window.UICorner - (Window.UIPadding / 2) or 999,
+			isDefault and math.max(8, Window.UICorner - (Window.UIPadding / 2) - 4) or 999,
 			"Squircle",
 			{
-				Size = Window.Topbar.ButtonsType == "Default"
-						and UDim2.new(0, Window.Topbar.Height - 16, 0, Window.Topbar.Height - 16)
-					or UDim2.new(0, 14, 0, 14),
+				Size = UDim2.new(0, visualSize, 0, visualSize),
 				LayoutOrder = LayoutOrder or 999,
-				--Parent = Window.Topbar.ButtonsType == "Default" and Window.UIElements.Main.Main.Topbar.Right or nil,
-				--Active = true,
 				ZIndex = 9999,
 				AnchorPoint = Vector2.new(0.5, 0.5),
 				Position = UDim2.new(0.5, 0, 0.5, 0),
-				ImageColor3 = Window.Topbar.ButtonsType ~= "Default" and (Color or Color3.fromHex("#ff3030")) or nil,
-				ThemeTag = Window.Topbar.ButtonsType == "Default" and {
+				ImageColor3 = not isDefault and (Color or Color3.fromHex("#A1A1AA")) or nil,
+				ThemeTag = isDefault and {
 					ImageColor3 = "Text",
 				} or nil,
-				ImageTransparency = Window.Topbar.ButtonsType == "Default" and 1 or 0, -- .93
+				ImageTransparency = isDefault and 1 or 0,
 			},
 			{
-				--[[Creator.NewRoundFrame(
-					Window.Topbar.ButtonsType == "Default" and Window.UICorner - (Window.UIPadding / 2) or 999,
-					"Glass-1",
-					{
-						Size = UDim2.new(1, 0, 1, 0),
-						ThemeTag = {
-							ImageColor3 = "Outline",
-						},
-						ImageTransparency = Window.Topbar.ButtonsType == "Default" and 1 or 0.5, -- .75
-						Name = "Outline",
-					}
-				),]]
 				IconFrame,
+				fallbackGlyph,
 				New("UIScale", {
 					Scale = 1,
 				}),
@@ -958,42 +1139,47 @@ return function(Config)
 			true
 		)
 
+		local HitProxy = isDefault and New("TextButton", {
+			Size = UDim2.new(0, hitSize, 0, hitSize),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0.5, 0),
+			BackgroundTransparency = 1,
+			Text = "",
+			ZIndex = 10000,
+			AutoButtonColor = false,
+		}) or nil
+
 		local ButtonContainer = New("Frame", {
-			Size = Window.Topbar.ButtonsType ~= "Default" and UDim2.new(0, 24, 0, 24)
-				or UDim2.new(0, Window.Topbar.Height - 16, 0, Window.Topbar.Height - 16),
+			Size = UDim2.new(0, isDefault and 38 or 24, 0, isDefault and 38 or 24),
 			BackgroundTransparency = 1,
 			Parent = Window.UIElements.Main.Main.Topbar.Right,
 			LayoutOrder = LayoutOrder or 999,
 		}, {
 			Button,
+			HitProxy,
 		})
-
-		-- shhh
 
 		Window.TopBarButtons[100 - LayoutOrder] = {
 			Name = Name,
 			Object = ButtonContainer,
 		}
 
-		Creator.AddSignal(Button.MouseButton1Click, function()
+		local clickTarget = HitProxy or Button
+		Creator.AddSignal(clickTarget.MouseButton1Click, function()
 			if Callback then
 				Callback()
 			end
 		end)
-		Creator.AddSignal(Button.MouseEnter, function()
-			if Window.Topbar.ButtonsType == "Default" then
-				Tween(Button, 0.15, { ImageTransparency = 0.93 }):Play()
-				--Tween(Button.Outline, 0.15, { ImageTransparency = 0.75 }):Play()
-				--Tween(IconFrame.ImageLabel, .15, {ImageTransparency = 0}):Play()
+		Creator.AddSignal(clickTarget.MouseEnter, function()
+			if isDefault then
+				Tween(Button, 0.14, { ImageTransparency = 0.90 }):Play()
 			else
-				--Tween(Button, .1, {Size = UDim2.new(0,14+8,0,14+8)}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-				Tween(
-					IconFrame.ImageLabel,
-					0.1,
-					{ ImageTransparency = 0 },
-					Enum.EasingStyle.Quint,
-					Enum.EasingDirection.Out
-				):Play()
+				if fallbackGlyph then
+					fallbackGlyph.Visible = true
+				end
+				if imgLbl then
+					Tween(imgLbl, 0.1, { ImageTransparency = 0 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+				end
 				Tween(IconFrame, 0.1, {
 					Size = UDim2.new(
 						0,
@@ -1005,24 +1191,17 @@ return function(Config)
 			end
 		end)
 
-		Creator.AddSignal(Button.MouseButton1Down, function()
-			Tween(Button.UIScale, 0.2, { Scale = 0.9 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		Creator.AddSignal(clickTarget.MouseButton1Down, function()
+			Tween(Button.UIScale, 0.16, { Scale = 0.9 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 		end)
 
-		Creator.AddSignal(Button.MouseLeave, function()
-			if Window.Topbar.ButtonsType == "Default" then
+		Creator.AddSignal(clickTarget.MouseLeave, function()
+			if isDefault then
 				Tween(Button, 0.1, { ImageTransparency = 1 }):Play()
-				--Tween(Button.Outline, 0.1, { ImageTransparency = 1 }):Play()
-				--Tween(IconFrame.ImageLabel, .1, {ImageTransparency = .2}):Play()
 			else
-				--Tween(Button, .1, {Size = UDim2.new(0,14,0,14)}, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut):Play()
-				Tween(
-					IconFrame.ImageLabel,
-					0.1,
-					{ ImageTransparency = 1 },
-					Enum.EasingStyle.Quint,
-					Enum.EasingDirection.Out
-				):Play()
+				if imgLbl then
+					Tween(imgLbl, 0.1, { ImageTransparency = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+				end
 				Tween(
 					IconFrame,
 					0.1,
@@ -1033,22 +1212,14 @@ return function(Config)
 			end
 		end)
 
-		Creator.AddSignal(Button.InputEnded, function()
-			Tween(Button.UIScale, 0.2, { Scale = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut):Play()
+		Creator.AddSignal(clickTarget.InputEnded, function()
+			Tween(Button.UIScale, 0.16, { Scale = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut):Play()
 		end)
 
 		return Button
 	end
 
-	function Window.Topbar:Button(ButtonConfig: {
-		Name: string,
-		Icon: string,
-		Callback: any,
-		LayoutOrder: number,
-		IconThemed: boolean,
-		Color: Color3,
-		IconSize: number,
-	})
+	function Window.Topbar:Button(ButtonConfig)
 		return Window:CreateTopbarButton(
 			ButtonConfig.Name,
 			ButtonConfig.Icon,
@@ -1061,6 +1232,12 @@ return function(Config)
 	end
 
 	-- local Dragged = false
+
+	pcall(function()
+		BottomDragFrame:SetAttribute("NoDragFade", true)
+		if BottomDragFrame.Frame then BottomDragFrame.Frame:SetAttribute("NoDragFade", true) end
+		ResizeHandle:SetAttribute("NoDragFade", true)
+	end)
 
 	local WindowDragModule = Creator.Drag(
 		Window.UIElements.Main,
@@ -1075,7 +1252,8 @@ return function(Config)
 				Window.Position = Window.UIElements.Main.Position
 				Window.Dragging = dragging
 			end
-		end
+		end,
+		{ Enabled = true, BackgroundAlpha = 0.56, ContentAlpha = 0.44, Duration = 0.16, RestoreDuration = 0.22 }
 	)
 
 	if not IsVideoBG and Window.Background and typeof(Window.Background) == "table" then
@@ -1176,7 +1354,11 @@ return function(Config)
 	end
 
 	function Window:SetBackgroundImage(id)
-		Window.UIElements.Main.Background.ImageLabel.Image = id
+		if BGImage and BGImage:IsA("ImageLabel") then
+			BGImage.Image = id
+		elseif Window.UIElements.Main and Window.UIElements.Main.Background:FindFirstChildOfClass("ImageLabel") then
+			Window.UIElements.Main.Background:FindFirstChildOfClass("ImageLabel").Image = id
+		end
 	end
 	function Window:SetBackgroundImageTransparency(v)
 		if BGImage and BGImage:IsA("ImageLabel") then
@@ -1204,24 +1386,28 @@ return function(Config)
 		end,
 		(Window.Topbar.ButtonsType == "Default" and 998 or 999),
 		true,
-		Color3.fromHex("#60C762"),
+		Color3.fromHex("#A1A1AA"),
 		Window.Topbar.ButtonsType == "Mac" and 9 or nil
 	)
 
 	local function SetSize(isAnimation)
-		Tween(Window.UIElements.Main, 0.45, {
+		local liveScale = GetLiveScale(Config.ArkxiUI)
+		local topInset = GetGuiTopInset()
+		local screenSize = Config.ArkxiUI.ScreenGui.AbsoluteSize
+		local dur = (Config.ArkxiUI and (Config.ArkxiUI.ReducedMotion or Config.ArkxiUI.ReducedMotionEnabled)) and 0 or 0.35
+		Tween(Window.UIElements.Main, dur, {
 			Size = not Window.IsFullscreen and CurrentSize or UDim2.new(
 				0,
-				(Config.ArkxiUI.ScreenGui.AbsoluteSize.X - 20) / Config.ArkxiUI.UIScale,
+				math.max(240, (screenSize.X - 20) / liveScale),
 				0,
-				(Config.ArkxiUI.ScreenGui.AbsoluteSize.Y - 20 - 52) / Config.ArkxiUI.UIScale
+				math.max(200, (screenSize.Y - topInset - 24) / liveScale)
 			),
 		}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 
 		Tween(
 			Window.UIElements.Main,
-			0.45,
-			{ Position = not Window.IsFullscreen and CurrentPos or UDim2.new(0.5, 0, 0.5, 52 / 2) },
+			dur,
+			{ Position = not Window.IsFullscreen and CurrentPos or UDim2.new(0.5, 0, 0.5, topInset * 0.5) },
 			Enum.EasingStyle.Quint,
 			Enum.EasingDirection.Out
 		):Play()
@@ -1254,6 +1440,12 @@ return function(Config)
 		end
 	end)
 
+	Window:CreateTopbarButton("Search", "search", function()
+		if Window.OpenCommandPalette then
+			Window:OpenCommandPalette()
+		end
+	end, (Window.Topbar.ButtonsType == "Default" and 996 or 997), true, Color3.fromHex("#A1A1AA"))
+
 	Window:CreateTopbarButton("Minimize", "minus", function()
 		if Window.Close then
 			Window:Close()
@@ -1280,7 +1472,7 @@ return function(Config)
 		--         Duration = 5,
 		--     })
 		-- end
-	end, (Window.Topbar.ButtonsType == "Default" and 997 or 998), nil, Color3.fromHex("#F4C948"))
+	end, (Window.Topbar.ButtonsType == "Default" and 997 or 998), nil, Color3.fromHex("#D4D4D8"))
 
 	function Window:OnOpen(func)
 		Window.OnOpenCallback = func
@@ -1311,10 +1503,24 @@ return function(Config)
 		end
 	end
 
+	local openToken = 0
+	local resizeEndConn = nil
+	local destroyedExecuted = false
+
+	function Window:SetMaterialProfile(name)
+		Window.MaterialProfile = name
+		if Config.ArkxiUI and Config.ArkxiUI.SetMaterialProfile then
+			return Config.ArkxiUI:SetMaterialProfile(name)
+		end
+		return nil
+	end
+
 	function Window:Open()
 		if Window.Destroyed then
 			return
 		end
+		openToken = openToken + 1
+		local myToken = openToken
 		task.spawn(function()
 			if Window.OnOpenCallback then
 				task.spawn(function()
@@ -1322,15 +1528,20 @@ return function(Config)
 				end)
 			end
 
-			task.wait(0.06)
+			task.wait(0.04)
+			if Window.Destroyed or myToken ~= openToken then
+				return
+			end
 			Window.Closed = false
 
-			Window.UIElements.Main.Size = UDim2.new(Window.Size.X.Scale, Window.Size.X.Offset, 0, 100)
-
-			Tween(Window.UIElements.Main, 0.8, {
-				--GroupTransparency = 0,
-				Size = Window.Size,
-			}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			local dur = (Config.ArkxiUI and (Config.ArkxiUI.ReducedMotion or Config.ArkxiUI.ReducedMotionEnabled)) and 0 or 0.26
+			local winScale = Window.UIElements.Main:FindFirstChildOfClass("UIScale")
+			if not winScale then
+				winScale = New("UIScale", { Parent = Window.UIElements.Main, Scale = 1 })
+			end
+			Window.UIElements.Main.Size = Window.Size
+			winScale.Scale = dur == 0 and 1 or 0.94
+			Tween(winScale, dur, { Scale = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 
 			if Window.UIElements.BackgroundGradient then
 				Tween(Window.UIElements.BackgroundGradient, 0.2, {
@@ -1338,11 +1549,14 @@ return function(Config)
 				}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 			end
 
-			Window.UIElements.Main.Background.ImageTransparency = 1
-			Tween(Window.UIElements.Main.Background, 0.4, {
-				--Size = UDim2.new(1, 0, 1, 0),
-				ImageTransparency = Window.Transparent and Config.ArkxiUI.TransparencyValue or 0,
-			}, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out):Play()
+			-- Respect active MaterialProfile/AcrylicEngine GlassAlpha instead of competing TransparencyValue tween
+			if not (Config.ArkxiUI and Config.ArkxiUI.AcrylicEngine) then
+				Window.UIElements.Main.Background.ImageTransparency = 1
+				local targetBgAlpha = (Window.Transparent and Config.ArkxiUI and Config.ArkxiUI.TransparencyValue) or 0
+				Tween(Window.UIElements.Main.Background, 0.3, {
+					ImageTransparency = targetBgAlpha,
+				}, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out):Play()
+			end
 
 			if BGImage then
 				if BGImage:IsA("VideoFrame") then
@@ -1358,14 +1572,6 @@ return function(Config)
 				Window.OpenButtonMain:Visible(false)
 			end
 
-			--[[Config.ArkxiUI.UIScaleObj.Scale -= 1 - 0.85
-			Tween(
-				Config.ArkxiUI.UIScaleObj,
-				0.33,
-				{ Scale = Config.ArkxiUI.UIScale },
-				Enum.EasingStyle.Back,
-				Enum.EasingDirection.Out
-			):Play()]]
 			Tween(
 				Blur,
 				0.25,
@@ -1373,13 +1579,10 @@ return function(Config)
 				Enum.EasingStyle.Quint,
 				Enum.EasingDirection.Out
 			):Play()
-			--[[if UIStroke then
-				Tween(UIStroke, 0.25, { Transparency = 0.8 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-			end]]
 
 			Tween(
 				BottomDragFrame,
-				0.45,
+				0.35,
 				{ Size = UDim2.new(0, Window.DragFrameSize, 0, 4), ImageTransparency = 0.8 },
 				Enum.EasingStyle.Exponential,
 				Enum.EasingDirection.Out
@@ -1387,32 +1590,31 @@ return function(Config)
 			WindowDragModule:Set(true)
 
 			if Window.Resizable then
-				Tween(
-					ResizeHandle.ImageLabel,
-					0.45,
-					{ ImageTransparency = 0.8 },
-					Enum.EasingStyle.Exponential,
-					Enum.EasingDirection.Out
-				):Play()
-				Window.CanResize = true
+				local cam = GetCurrentCamera()
+				local vpX = (cam and cam.ViewportSize and cam.ViewportSize.X) or 1280
+				local compact = vpX < 640
+				ResizeHandle.Visible = not compact
+				setResizeGripTransparency(compact and 1 or 0.72)
+				Window.CanResize = not compact
 			end
 
 			Window.CanDropdown = true
 			Window.UIElements.Main.Visible = true
-			--task.spawn(function()
-			--task.wait(0.05)
-
 			Window.UIElements.Main:WaitForChild("Main").Visible = true
 
-			Config.ArkxiUI:ToggleAcrylic(true)
-			--end)
+			-- Respect user acrylic preference: only restore visibility, NEVER force-enable acrylic!
+			if Config.ArkxiUI and Config.ArkxiUI.AcrylicEngine and Window.Acrylic ~= false then
+				Config.ArkxiUI.AcrylicEngine:SetVisible(true)
+			end
 		end)
 	end
 	function Window:Close()
 		if Window.Destroyed then
-			return
+			return { Destroy = function() end }
 		end
 
+		openToken = openToken + 1
+		local myToken = openToken
 		local Close = {}
 
 		if Window.OnCloseCallback then
@@ -1421,106 +1623,126 @@ return function(Config)
 			end)
 		end
 
-		Config.ArkxiUI:ToggleAcrylic(false)
+		if Config.ArkxiUI and Config.ArkxiUI.AcrylicEngine then
+			Config.ArkxiUI.AcrylicEngine:SetVisible(false)
+		end
 
-		if Window.UIElements.Main and Window.UIElements.Main:WaitForChild("Main") then
+		if Window.UIElements.Main and Window.UIElements.Main:FindFirstChild("Main") then
 			Window.UIElements.Main.Main.Visible = false
 		end
 
 		Window.CanDropdown = false
 		Window.Closed = true
 
-		Tween(Window.UIElements.Main, 0.9, {
-			--GroupTransparency = 1,
-			Size = UDim2.new(Window.Size.X.Scale, Window.Size.X.Offset, 0, 0),
-		}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		local dur = (Config.ArkxiUI and (Config.ArkxiUI.ReducedMotion or Config.ArkxiUI.ReducedMotionEnabled)) and 0 or 0.20
+		local winScale = Window.UIElements.Main:FindFirstChildOfClass("UIScale")
+		if winScale then
+			Tween(winScale, dur, { Scale = 0.94 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		else
+			Tween(Window.UIElements.Main, dur, {
+				Size = UDim2.new(Window.Size.X.Scale, Window.Size.X.Offset, 0, 0),
+			}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		end
 		if Window.UIElements.BackgroundGradient then
-			Tween(Window.UIElements.BackgroundGradient, 0.2, {
+			Tween(Window.UIElements.BackgroundGradient, 0.18, {
 				ImageTransparency = 1,
 			}, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut):Play()
 		end
 
-		Tween(Window.UIElements.Main.Background, 0.3, {
-			--Size = UDim2.new(1, 0, 1, -240),
-			ImageTransparency = 1,
-		}, Enum.EasingStyle.Exponential, Enum.EasingDirection.InOut):Play()
+		if not (Config.ArkxiUI and Config.ArkxiUI.AcrylicEngine) then
+			Tween(Window.UIElements.Main.Background, 0.25, {
+				ImageTransparency = 1,
+			}, Enum.EasingStyle.Exponential, Enum.EasingDirection.InOut):Play()
+		end
 
-		--[[Tween(
-			Config.ArkxiUI.UIScaleObj,
-			0.28,
-			{ Scale = Config.ArkxiUI.UIScale - (1 - 0.85) },
-			Enum.EasingStyle.Quint,
-			Enum.EasingDirection.Out
-		):Play()]]
 		if BGImage then
 			if BGImage:IsA("VideoFrame") then
 				BGImage.Visible = false
 			else
-				Tween(BGImage, 0.3, {
+				Tween(BGImage, 0.25, {
 					ImageTransparency = 1,
 				}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 			end
 		end
-		Tween(Blur, 0.25, { ImageTransparency = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-		--[[if UIStroke then
-			Tween(UIStroke, 0.25, { Transparency = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-		end]]
+		Tween(Blur, 0.22, { ImageTransparency = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 
 		Tween(
 			BottomDragFrame,
-			0.3,
+			0.25,
 			{ Size = UDim2.new(0, 0, 0, 4), ImageTransparency = 1 },
 			Enum.EasingStyle.Exponential,
 			Enum.EasingDirection.InOut
 		):Play()
-		Tween(
-			ResizeHandle.ImageLabel,
-			0.3,
-			{ ImageTransparency = 1 },
-			Enum.EasingStyle.Exponential,
-			Enum.EasingDirection.Out
-		):Play()
+		setResizeGripTransparency(1)
 		WindowDragModule:Set(false)
 		Window.CanResize = false
 
-		task.spawn(function()
-			task.wait(0.4)
-
-			if not Window.Closed then
+		task.delay(dur + 0.02, function()
+			if not Window.Closed or Window.Destroyed or myToken ~= openToken then
 				return
 			end
 
 			Window.UIElements.Main.Visible = false
 
-			if Window.OpenButtonMain and not Window.Destroyed and not Window.IsPC and Window.IsOpenButtonEnabled then
+			-- Always show OpenPill if no ToggleKey is bound (even on PC) so user can reopen
+			if Window.OpenButtonMain and Window.IsOpenButtonEnabled and (not Window.IsPC or not Window.ToggleKey) then
 				Window.OpenButtonMain:Visible(true)
 			end
 		end)
 
 		function Close:Destroy()
-			task.spawn(function()
-				if Window.OnDestroyCallback then
-					task.spawn(function()
-						Creator.SafeCallback(Window.OnDestroyCallback)
-					end)
-				end
-
-				if Window.AcrylicPaint and Window.AcrylicPaint.Model then
-					Window.AcrylicPaint.Model:Destroy()
-				end
-
-				Window.Destroyed = true
-
-				task.wait(0.4)
-
-				Config.ArkxiUI.ScreenGui:Destroy()
-				Config.ArkxiUI.NotificationGui:Destroy()
-				Config.ArkxiUI.DropdownGui:Destroy()
-				Config.ArkxiUI.TooltipGui:Destroy()
-
-				Creator.DisconnectAll()
-
+			if destroyedExecuted then
 				return
+			end
+			destroyedExecuted = true
+			Window.Destroyed = true
+			openToken = openToken + 1
+
+			if resizeEndConn then
+				pcall(function()
+					resizeEndConn:Disconnect()
+				end)
+				resizeEndConn = nil
+			end
+
+			if Window.OnDestroyCallback then
+				Creator.SafeCallback(Window.OnDestroyCallback)
+			end
+
+			if Window.OpenButtonMain and Window.OpenButtonMain.Destroy then
+				pcall(function()
+					Window.OpenButtonMain:Destroy()
+				end)
+			end
+
+			if WindowDragModule and WindowDragModule.Destroy then
+				pcall(function()
+					WindowDragModule:Destroy()
+				end)
+			end
+
+			if Window.AcrylicPaint and Window.AcrylicPaint.Model then
+				pcall(function()
+					Window.AcrylicPaint.Model:Destroy()
+				end)
+			end
+
+			task.delay(0.05, function()
+				if Config.ArkxiUI then
+					if Config.ArkxiUI.ScreenGui then
+						pcall(function() Config.ArkxiUI.ScreenGui:Destroy() end)
+					end
+					if Config.ArkxiUI.NotificationGui then
+						pcall(function() Config.ArkxiUI.NotificationGui:Destroy() end)
+					end
+					if Config.ArkxiUI.DropdownGui then
+						pcall(function() Config.ArkxiUI.DropdownGui:Destroy() end)
+					end
+					if Config.ArkxiUI.TooltipGui then
+						pcall(function() Config.ArkxiUI.TooltipGui:Destroy() end)
+					end
+				end
+				Creator.DisconnectAll()
 			end)
 		end
 
@@ -1589,8 +1811,17 @@ return function(Config)
 	end
 
 	function Window:SetUIScale(v)
-		Config.ArkxiUI.UIScale = v
-		Tween(Config.ArkxiUI.UIScaleObj, 0.2, { Scale = v }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		local clamped = math.clamp(tonumber(v) or 1, 0.3, 2)
+		Config.ArkxiUI.UIScale = clamped
+		if Creator.SetUIScale then
+			Creator.SetUIScale(clamped)
+		else
+			Creator.UIScale = clamped
+		end
+		Tween(Config.ArkxiUI.UIScaleObj, 0.2, { Scale = clamped }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		if Config.ArkxiUI.DropdownScaleObj then
+			Config.ArkxiUI.DropdownScaleObj.Scale = clamped
+		end
 		return Window
 	end
 
@@ -1610,31 +1841,51 @@ return function(Config)
 	end
 
 	do
-		local Margin = 40
-		local ViewportSize = CurrentCamera.ViewportSize
-		local WindowSize = Vector2.new(Window.Size.X.Offset, Window.Size.Y.Offset)
+		local vpConn = nil
+		local function applyAutoScale()
+			local cam = GetCurrentCamera()
+			if not cam or Window.Destroyed then
+				return
+			end
+			local ViewportSize = cam.ViewportSize
+			local compact = ViewportSize.X < 640
+			ResizeHandle.Visible = Window.Resizable and not compact
+			if Window.Resizable and not Window.IsFullscreen then
+				Window.CanResize = not compact
+			end
 
-		if not Window.IsFullscreen and Window.AutoScale then
-			local AvailableWidth = ViewportSize.X - (Margin * 2)
-			local AvailableHeight = ViewportSize.Y - (Margin * 2)
+			if not Window.IsFullscreen and Window.AutoScale then
+				local Margin = 32
+				local topInset = GetGuiTopInset()
+				local wSize = Vector2.new(Window.Size.X.Offset, Window.Size.Y.Offset)
+				if wSize.X <= 0 or wSize.Y <= 0 then
+					return
+				end
+				local AvailableWidth = math.max(200, ViewportSize.X - (Margin * 2))
+				local AvailableHeight = math.max(160, ViewportSize.Y - topInset - (Margin * 2))
 
-			local ScaleX = AvailableWidth / WindowSize.X
-			local ScaleY = AvailableHeight / WindowSize.Y
-
-			local RequiredScale = math.min(ScaleX, ScaleY)
-
-			local MinScale = 0.3
-			local MaxScale = 1.0
-
-			local FinalScale = math.clamp(RequiredScale, MinScale, MaxScale)
-
-			local CurrentScale = Window:GetUIScale() or 1
-			local Tolerance = 0.05
-
-			if math.abs(FinalScale - CurrentScale) > Tolerance then
-				Window:SetUIScale(FinalScale)
+				local FinalScale = math.clamp(math.min(AvailableWidth / wSize.X, AvailableHeight / wSize.Y), 0.3, 1.0)
+				local CurrentScale = Window:GetUIScale() or 1
+				if math.abs(FinalScale - CurrentScale) > 0.04 then
+					Window:SetUIScale(FinalScale)
+				end
 			end
 		end
+
+		local function bindCamera()
+			if vpConn then
+				pcall(function() vpConn:Disconnect() end)
+				vpConn = nil
+			end
+			local cam = GetCurrentCamera()
+			if cam then
+				vpConn = Creator.AddSignal(cam:GetPropertyChangedSignal("ViewportSize"), applyAutoScale)
+			end
+			applyAutoScale()
+		end
+
+		bindCamera()
+		Creator.AddSignal(workspace:GetPropertyChangedSignal("CurrentCamera"), bindCamera)
 	end
 
 	if Window.OpenButtonMain and Window.OpenButtonMain.Button then
@@ -1683,6 +1934,7 @@ return function(Config)
 		TabConfig.Parent = Window.UIElements.SideBar.Frame
 		return TabModule.New(TabConfig, Config.ArkxiUI.UIScale)
 	end
+	Window.ArkxiTab = Window.Tab
 
 	function Window:SelectTab(Tab)
 		TabModule:SelectTab(Tab)
@@ -1705,19 +1957,20 @@ return function(Config)
 
 	function Window:SetPanelBackground(v)
 		if typeof(v) == "boolean" then
-			Window.HidePanelBackground = v
-
+			Window.HidePanelBackground = not v
 			Window.UIElements.MainBar.Background.Visible = v
 
-			if TabModule then
+			if TabModule and TabModule.Containers then
 				for _, Container in next, TabModule.Containers do
-					Container.ScrollingFrame.UIPadding.PaddingTop = UDim.new(0, Window.HidePanelBackground and 20 or 10)
-					Container.ScrollingFrame.UIPadding.PaddingLeft =
-						UDim.new(0, Window.HidePanelBackground and 20 or 10)
-					Container.ScrollingFrame.UIPadding.PaddingRight =
-						UDim.new(0, Window.HidePanelBackground and 20 or 10)
-					Container.ScrollingFrame.UIPadding.PaddingBottom =
-						UDim.new(0, Window.HidePanelBackground and 20 or 10)
+					local sf = Container:FindFirstChildOfClass("ScrollingFrame")
+					local pad = sf and sf:FindFirstChildOfClass("UIPadding")
+					if pad then
+						local p = not Window.HidePanelBackground and 16 or 10
+						pad.PaddingTop = UDim.new(0, p)
+						pad.PaddingLeft = UDim.new(0, p)
+						pad.PaddingRight = UDim.new(0, p)
+						pad.PaddingBottom = UDim.new(0, p)
+					end
 				end
 			end
 		end
@@ -1868,19 +2121,13 @@ return function(Config)
 		})
 
 		local ButtonsContent = New("Frame", {
-			Size = UDim2.new(1, 0, 0, 36),
+			Size = UDim2.new(1, 0, 0, 44),
 			AutomaticSize = "None",
 			BackgroundTransparency = 1,
 			Parent = Dialog.UIElements.Main,
 			LayoutOrder = 4,
 		}, {
 			ButtonsLayout,
-			-- New("UIPadding", {
-			--     PaddingTop = UDim.new(0, DialogTable.TextPadding/2),
-			--     PaddingLeft = UDim.new(0, DialogTable.TextPadding/2),
-			--     PaddingRight = UDim.new(0, DialogTable.TextPadding/2),
-			--     PaddingBottom = UDim.new(0, DialogTable.TextPadding/2),
-			-- })
 		})
 
 		local Buttons = {}
@@ -1984,7 +2231,7 @@ return function(Config)
 				Window:Destroy()
 			end
 		end
-	end, (Window.Topbar.ButtonsType == "Default" and 999 or 997), nil, Color3.fromHex("#F4695F"))
+	end, (Window.Topbar.ButtonsType == "Default" and 999 or 997), nil, Color3.fromHex("#F5F5F7"))
 
 	function Window:Tag(TagConfig)
 		if Window.UIElements.Main.Main.Topbar.Center.Visible == false then
@@ -1995,6 +2242,9 @@ return function(Config)
 	end
 
 	local CurResizeInput = Config.ArkxiUI.GenerateGUID()
+	local isResizing = false
+	local initialSize = nil
+	local initialInputPosition = nil
 
 	local function startResizing(input)
 		if Window.CanResize then
@@ -2002,23 +2252,26 @@ return function(Config)
 			FullScreenIcon.Active = true
 			initialSize = Window.UIElements.Main.Size
 			initialInputPosition = input.Position
-			--Tween(FullScreenIcon, 0.12, {ImageTransparency = .65}):Play()
-			--Tween(FullScreenIcon.ImageLabel, 0.12, {ImageTransparency = 0}):Play()
-			Tween(ResizeHandle.ImageLabel, 0.1, { ImageTransparency = 0.35 }):Play()
+			setResizeGripTransparency(0.25)
 
-			Creator.AddSignal(input.Changed, function()
+			if resizeEndConn then
+				pcall(function() resizeEndConn:Disconnect() end)
+				resizeEndConn = nil
+			end
+
+			resizeEndConn = input.Changed:Connect(function()
 				if input.UserInputState == Enum.UserInputState.End then
+					if resizeEndConn then
+						pcall(function() resizeEndConn:Disconnect() end)
+						resizeEndConn = nil
+					end
 					if Config.ArkxiUI.CurrentInput and Config.ArkxiUI.CurrentInput ~= CurResizeInput then
 						return
 					end
-
 					Config.ArkxiUI.CurrentInput = nil
-
 					isResizing = false
 					FullScreenIcon.Active = false
-					--Tween(FullScreenIcon, 0.2, {ImageTransparency = 1}):Play()
-					--Tween(FullScreenIcon.ImageLabel, 0.17, {ImageTransparency = 1}):Play()
-					Tween(ResizeHandle.ImageLabel, 0.17, { ImageTransparency = 0.8 }):Play()
+					setResizeGripTransparency(0.72)
 				end
 			end)
 		end
@@ -2045,9 +2298,15 @@ return function(Config)
 			input.UserInputType == Enum.UserInputType.MouseMovement
 			or input.UserInputType == Enum.UserInputType.Touch
 		then
-			if isResizing and Window.CanResize then
+			if isResizing and Window.CanResize and initialSize and initialInputPosition then
+				local liveScale = GetLiveScale(Config.ArkxiUI)
 				local delta = input.Position - initialInputPosition
-				local newSize = UDim2.new(0, initialSize.X.Offset + delta.X * 2, 0, initialSize.Y.Offset + delta.Y * 2)
+				local newSize = UDim2.new(
+					0,
+					initialSize.X.Offset + (delta.X * 2 / liveScale),
+					0,
+					initialSize.Y.Offset + (delta.Y * 2 / liveScale)
+				)
 
 				newSize = UDim2.new(
 					newSize.X.Scale,
@@ -2056,7 +2315,7 @@ return function(Config)
 					math.clamp(newSize.Y.Offset, Window.MinSize.Y, Window.MaxSize.Y)
 				)
 
-				Tween(Window.UIElements.Main, 0.08, {
+				Tween(Window.UIElements.Main, 0.06, {
 					Size = newSize,
 				}, Enum.EasingStyle.Quad, Enum.EasingDirection.Out):Play()
 
@@ -2070,7 +2329,7 @@ return function(Config)
 			return
 		end
 		if not isResizing then
-			Tween(ResizeHandle.ImageLabel, 0.1, { ImageTransparency = 0.35 }):Play()
+			setResizeGripTransparency(0.25)
 		end
 	end)
 	Creator.AddSignal(ResizeHandle.MouseLeave, function()
@@ -2078,7 +2337,7 @@ return function(Config)
 			return
 		end
 		if not isResizing then
-			Tween(ResizeHandle.ImageLabel, 0.17, { ImageTransparency = 0.8 }):Play()
+			setResizeGripTransparency(0.72)
 		end
 	end)
 
@@ -2125,56 +2384,50 @@ return function(Config)
 		end
 	end)
 
-	-- / Search Bar /
+	-- / Command Palette (Ctrl+K) & Search Bar /
+
+	local SearchBar = require("../search/Init")
+	local isPaletteOpen = false
+
+	function Window:OpenCommandPalette()
+		if isPaletteOpen or Window.Destroyed or Window.Closed then
+			return
+		end
+		isPaletteOpen = true
+		Window.CanResize = false
+		Tween(FullScreenBlur, 0.12, { ImageTransparency = 0.65 }):Play()
+		FullScreenBlur.Active = true
+
+		SearchBar.new(Window.TabModule, Window.UIElements.Main, function()
+			isPaletteOpen = false
+			if Window.Resizable and not Window.IsFullscreen then
+				Window.CanResize = true
+			end
+			Tween(FullScreenBlur, 0.1, { ImageTransparency = 1 }):Play()
+			FullScreenBlur.Active = false
+		end, Window)
+	end
+
+	Creator.AddSignal(UserInputService.InputBegan, function(input, isProcessed)
+		if isProcessed or not input then
+			return
+		end
+		local okCtrl, ctrlHeld = pcall(function()
+			return UserInputService:IsKeyDown(Enum.KeyCode.LeftControl)
+				or UserInputService:IsKeyDown(Enum.KeyCode.RightControl)
+		end)
+		if okCtrl and ctrlHeld and input.KeyCode == Enum.KeyCode.K then
+			Window:OpenCommandPalette()
+		end
+	end)
 
 	if not Window.HideSearchBar then
-		local SearchBar = require("../search/Init")
-		local IsOpen = false
-		local CurrentSearchBar
-
-		-- local SearchButton
-		-- SearchButton = Window:CreateTopbarButton("search", function()
-		--     if IsOpen then return end
-
-		--     SearchBar.new(Window.TabModule, Window.UIElements.Main, function()
-		--         -- OnClose
-		--         IsOpen = false
-		--         Window.CanResize = true
-
-		--         Tween(FullScreenBlur, 0.1, {ImageTransparency = 1}):Play()
-		--         FullScreenBlur.Active = false
-		--     end)
-		--     Tween(FullScreenBlur, 0.1, {ImageTransparency = .65}):Play()
-		--     FullScreenBlur.Active = true
-
-		--     IsOpen = true
-		--     Window.CanResize = false
-		-- end, 996)
-
-		local SearchLabel = CreateLabel("Search", "search", Window.UIElements.SideBarContainer, true)
-		SearchLabel.Size = UDim2.new(1, -Window.UIPadding, 0, 38)
+		local SearchLabel = CreateLabel("Search...", "search", Window.UIElements.SideBarContainer, true)
+		SearchLabel.Size = UDim2.new(1, -Window.UIPadding, 0, 44)
 		SearchLabel.Position = UDim2.new(0, Window.UIPadding / 2, 0, 2)
 
 		Creator.AddSignal(SearchLabel.MouseButton1Click, function()
-			if IsOpen then
-				return
-			end
-
-			SearchBar.new(Window.TabModule, Window.UIElements.Main, function()
-				-- OnClose
-				IsOpen = false
-				if Window.Resizable then
-					Window.CanResize = true
-				end
-
-				Tween(FullScreenBlur, 0.1, { ImageTransparency = 1 }):Play()
-				FullScreenBlur.Active = false
-			end)
-			Tween(FullScreenBlur, 0.1, { ImageTransparency = 0.65 }):Play()
-			FullScreenBlur.Active = true
-
-			IsOpen = true
-			Window.CanResize = false
+			Window:OpenCommandPalette()
 		end)
 	end
 

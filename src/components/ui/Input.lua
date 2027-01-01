@@ -1,15 +1,23 @@
 local Input = {}
 
 local Creator = require("../../modules/Creator")
+local Motion = require("../../modules/Motion")
 local New = Creator.New
-local Tween = Creator.Tween
+
+local function GetThemeColor(key, fallbackHex)
+	local val = Creator.GetThemeProperty and Creator.GetThemeProperty(key, Creator.Theme)
+	if typeof(val) == "Color3" then
+		return val
+	end
+	return Color3.fromHex(fallbackHex)
+end
 
 function Input.New(Placeholder, Icon, Parent, Type, Callback, OnChange, Radius, ClearTextOnFocus, RemoveGlass)
 	Type = Type or "Input"
-	local Radius = Radius or 10
+	local CornerRadius = Radius or 9
 	local IconInputFrame
-	local IconData = Creator.Icon(Icon)
-	if Icon and Icon ~= "" and IconData then
+	local IconData = (Icon and Icon ~= "") and Creator.Icon(Icon) or nil
+	if IconData and IconData[1] and IconData[1] ~= "" then
 		IconInputFrame = New("ImageLabel", {
 			Image = IconData[1],
 			ImageRectSize = (IconData[2] and IconData[2].ImageRectSize) or Vector2.new(0, 0),
@@ -19,6 +27,8 @@ function Input.New(Placeholder, Icon, Parent, Type, Callback, OnChange, Radius, 
 			ThemeTag = {
 				ImageColor3 = "Icon",
 			},
+			ImageColor3 = GetThemeColor("Icon", "#A1A1AA"),
+			ZIndex = 3,
 		})
 	end
 
@@ -28,91 +38,96 @@ function Input.New(Placeholder, Icon, Parent, Type, Callback, OnChange, Radius, 
 		BackgroundTransparency = 1,
 		TextSize = 13.5,
 		FontFace = Font.new(Creator.Font, Enum.FontWeight.Regular),
-		Size = UDim2.new(1, IconInputFrame and -29 or 0, 1, 0),
-		PlaceholderText = Placeholder,
+		Size = UDim2.new(1, IconInputFrame and -24 or 0, 1, 0),
+		PlaceholderText = Placeholder or "",
+		Text = "",
 		ClearTextOnFocus = ClearTextOnFocus or false,
 		ClipsDescendants = true,
 		TextWrapped = isMulti,
 		MultiLine = isMulti,
 		TextXAlignment = "Left",
-		TextYAlignment = Type ~= "Textarea" and "Center" or "Top",
-		--AutomaticSize = "XY",
+		TextYAlignment = isMulti and "Top" or "Center",
 		ThemeTag = {
 			PlaceholderColor3 = "Placeholder",
 			TextColor3 = "Text",
 		},
+		PlaceholderColor3 = GetThemeColor("Placeholder", "#8A8A93"),
+		TextColor3 = GetThemeColor("Text", "#F5F5F7"),
+		ZIndex = 3,
+	})
+
+	-- Clean native Frame + UICorner + single UIStroke (fixes 9-slice Squircle + UICorner corner-circle blobs!)
+	local BorderStroke = New("UIStroke", {
+		Thickness = 1,
+		Transparency = RemoveGlass and 1 or 0,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+		ThemeTag = {
+			Color = "InputOutline",
+		},
+		Color = GetThemeColor("InputOutline", "#36363D"),
+		Name = "Outline",
+	})
+
+	local Surface = New("Frame", {
+		Size = UDim2.new(1, 0, 1, 0),
+		Name = "Frame",
+		BorderSizePixel = 0,
+		ClipsDescendants = true,
+		ThemeTag = {
+			BackgroundColor3 = "Control",
+		},
+		BackgroundColor3 = GetThemeColor("Control", "#222226"),
+		BackgroundTransparency = 0,
+		ZIndex = 1,
+	}, {
+		New("UICorner", {
+			CornerRadius = UDim.new(0, CornerRadius),
+		}),
+		BorderStroke,
+		New("UIPadding", {
+			PaddingTop = UDim.new(0, isMulti and 12 or 0),
+			PaddingLeft = UDim.new(0, 12),
+			PaddingRight = UDim.new(0, 12),
+			PaddingBottom = UDim.new(0, isMulti and 12 or 0),
+		}),
+		New("UIListLayout", {
+			FillDirection = "Horizontal",
+			Padding = UDim.new(0, 8),
+			VerticalAlignment = isMulti and "Top" or "Center",
+			HorizontalAlignment = "Left",
+		}),
+		IconInputFrame,
+		TextBox,
 	})
 
 	local InputFrame = New("Frame", {
-		Size = UDim2.new(1, 0, 0, 42),
+		Size = UDim2.new(1, 0, 0, 44),
 		Parent = Parent,
 		BackgroundTransparency = 1,
 	}, {
 		New("Frame", {
 			Size = UDim2.new(1, 0, 1, 0),
 			BackgroundTransparency = 1,
+			Name = "Frame",
 		}, {
-			Creator.NewRoundFrame(Radius, "Squircle", {
-				ThemeTag = {
-					ImageColor3 = "Placeholder",
-				},
-				Size = UDim2.new(1, 0, 1, 0),
-				ImageTransparency = 0.85,
-			}),
-			not RemoveGlass and Creator.NewRoundFrame(Radius - 1, "SquircleGlass", {
-				ThemeTag = {
-					ImageColor3 = "Outline",
-				},
-				Size = UDim2.new(1, 1, 1, 1),
-				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = UDim2.new(0.5, 0, 0.5, 0),
-				ImageTransparency = 0.8,
-			}) or nil,
-			Creator.NewRoundFrame(Radius, "Squircle", {
-				Size = UDim2.new(1, 0, 1, 0),
-				Name = "Frame",
-				ThemeTag = {
-					ImageColor3 = "LabelBackground",
-					ImageTransparency = "LabelBackgroundTransparency",
-				},
-				--[[ImageColor3 = Color3.new(1, 1, 1),
-				ImageTransparency = 1,]]
-			}, {
-				New("UIPadding", {
-					PaddingTop = UDim.new(0, Type ~= "Textarea" and 0 or 12),
-					PaddingLeft = UDim.new(0, 12),
-					PaddingRight = UDim.new(0, 12),
-					PaddingBottom = UDim.new(0, Type ~= "Textarea" and 0 or 12),
-				}),
-				New("UIListLayout", {
-					FillDirection = "Horizontal",
-					Padding = UDim.new(0, 8),
-					VerticalAlignment = Type ~= "Textarea" and "Center" or "Top",
-					HorizontalAlignment = "Left",
-				}),
-				IconInputFrame,
-				TextBox,
-			}),
+			Surface,
 		}),
 	})
 
-	-- InputFrame:GetPropertyChangedSignal("AbsoluteSize"), function()
-	--     TextBox.Size = UDim2.new(
-	--         0,
-	--         IconInputFrame and InputFrame.AbsoluteSize.X -29-12 or InputFrame.AbsoluteSize.X-12,
-	--         1,
-	--         0
-	--     )
-	-- end)
+	Creator.AddSignal(TextBox.Focused, function()
+		Motion.Spring(BorderStroke, "Color", GetThemeColor("Accent", "#F5F5F7"), "Snappy")
+		Motion.Spring(BorderStroke, "Thickness", 1.5, "Snappy")
+	end)
+	Creator.AddSignal(TextBox.FocusLost, function()
+		Motion.Spring(BorderStroke, "Color", GetThemeColor("InputOutline", "#36363D"), "Snappy")
+		Motion.Spring(BorderStroke, "Thickness", 1, "Snappy")
+		if not OnChange and Callback then
+			Creator.SafeCallback(Callback, TextBox.Text)
+		end
+	end)
 
 	if OnChange then
 		Creator.AddSignal(TextBox:GetPropertyChangedSignal("Text"), function()
-			if Callback then
-				Creator.SafeCallback(Callback, TextBox.Text)
-			end
-		end)
-	else
-		Creator.AddSignal(TextBox.FocusLost, function()
 			if Callback then
 				Creator.SafeCallback(Callback, TextBox.Text)
 			end

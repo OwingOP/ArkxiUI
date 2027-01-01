@@ -1,9 +1,22 @@
+local function RemoveByValue(tbl, target)
+	if not tbl then
+		return
+	end
+	for i = #tbl, 1, -1 do
+		if tbl[i] == target then
+			table.remove(tbl, i)
+			return
+		end
+	end
+end
+
 return {
 	Elements = {
 		Paragraph = require("./Paragraph"),
 		Button = require("./Button"),
 		Toggle = require("./Toggle"),
 		Slider = require("./Slider"),
+		ScrollWheel = require("./ScrollWheel"),
 		ProgressBar = require("./ProgressBar"),
 		Keybind = require("./Keybind"),
 		Input = require("./Input"),
@@ -21,10 +34,11 @@ return {
 		--Video       = require("./Video"),
 	},
 	Load = function(tbl, Container, Elements, Window, ArkxiUI, OnElementCreateFunction, ElementsModule, UIScale, Tab)
+		local targetTab = Tab or tbl
 		for name, module in next, Elements do
 			tbl[name] = function(self, config)
 				config = config or {}
-				config.Tab = Tab or tbl
+				config.Tab = targetTab
 				config.ParentType = tbl.__type
 				config.ParentTable = tbl
 				config.Index = #tbl.Elements + 1
@@ -45,7 +59,7 @@ return {
 							local data = Window.PendingConfigData[config.Flag]
 
 							local ConfigManager = Window.ConfigManager
-							if ConfigManager.Parser[data.__type] then
+							if ConfigManager and ConfigManager.Parser and ConfigManager.Parser[data.__type] then
 								task.defer(function()
 									local success, err = pcall(function()
 										ConfigManager.Parser[data.__type].Load(content, data)
@@ -70,6 +84,14 @@ return {
 					end
 				end
 
+				table.insert(Window.AllElements, content)
+				config.GlobalIndex = #Window.AllElements
+				table.insert(tbl.Elements, content)
+				config.Index = #tbl.Elements
+				if targetTab and targetTab ~= tbl and targetTab.Elements then
+					table.insert(targetTab.Elements, content)
+				end
+
 				local frame
 				for key, value in next, content do
 					if typeof(value) == "table" and key ~= "ElementFrame" and key:match("Frame$") then
@@ -78,7 +100,7 @@ return {
 					end
 				end
 
-				if frame then
+				if frame and frame.UIElements then
 					content.ElementFrame = frame.UIElements.Main
 					function content:SetTitle(title)
 						return frame.SetTitle and frame:SetTitle(title)
@@ -93,25 +115,31 @@ return {
 						return frame.SetThumbnail and frame:SetThumbnail(image, size)
 					end
 					function content:Highlight()
-						frame:Highlight()
+						if frame.Highlight then
+							frame:Highlight()
+						end
 					end
+
+					local origDestroy = content.Destroy
 					function content:Destroy()
-						frame:Destroy()
+						if origDestroy then
+							origDestroy(content)
+						elseif frame.Destroy then
+							frame:Destroy()
+						end
 
-						table.remove(Window.AllElements, config.GlobalIndex)
-						table.remove(tbl.Elements, config.Index)
-						table.remove(Tab.Elements, config.Index)
-						tbl:UpdateAllElementShapes(tbl)
+						RemoveByValue(Window.AllElements, content)
+						RemoveByValue(tbl.Elements, content)
+						if targetTab and targetTab ~= tbl and targetTab.Elements then
+							RemoveByValue(targetTab.Elements, content)
+						end
+						if tbl.UpdateAllElementShapes then
+							tbl:UpdateAllElementShapes(tbl)
+						end
 					end
 				end
 
-				Window.AllElements[config.Index] = content
-				tbl.Elements[config.Index] = content
-				if Tab then
-					Tab.Elements[config.Index] = content
-				end
-
-				if Window.NewElements then
+				if Window.NewElements and tbl.UpdateAllElementShapes then
 					tbl:UpdateAllElementShapes(tbl)
 				end
 
@@ -121,11 +149,15 @@ return {
 				return content
 			end
 		end
-		function tbl:UpdateAllElementShapes(bbb)
-			for i, element in next, bbb.Elements do
+
+		function tbl:UpdateAllElementShapes(containerTbl)
+			if not containerTbl or not containerTbl.Elements then
+				return
+			end
+			for i, element in ipairs(containerTbl.Elements) do
 				local frame
 				for key, value in pairs(element) do
-					if typeof(value) == "table" and key:match("Frame$") then
+					if typeof(value) == "table" and key ~= "ElementFrame" and key:match("Frame$") then
 						frame = value
 						break
 					end
@@ -136,11 +168,9 @@ return {
 				end
 
 				if frame then
-					--print("idx changed : " .. i .. " " .. (element.Title or "not found"))
 					frame.Index = i
 					if frame.UpdateShape then
-						--print(" .changed: " .. i)
-						frame.UpdateShape(bbb)
+						frame.UpdateShape(containerTbl)
 					end
 				end
 			end

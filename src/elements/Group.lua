@@ -3,83 +3,87 @@ local New = Creator.New
 
 local Element = {}
 
-function Element:New(Config)
-    local GroupModule = {
-        __type = "Group",
-        Elements = {},
-        ElementFrame = nil,
-    }
-    
-    local GroupFrame = New("Frame", {
-        Size = UDim2.new(1,0,0,0),
-        BackgroundTransparency = 1,
-        AutomaticSize = "Y",
-        Parent = Config.Parent,
-    }, {
-        New("UIListLayout", {
-            FillDirection = "Horizontal",
-            HorizontalAlignment = "Center",
-            --VerticalAlignment = "Center",
-            Padding = UDim.new(0, Config.Tab and Config.Tab.Gap or (Config.Window.NewElements and 1 or 6))
-        }),
-    })
+local function LayoutHorizontalRow(AllElements, Gap)
+	local StretchableElements = {}
+	local TotalFixedWidth = 0
+	local TotalCount = 0
 
-    GroupModule.ElementFrame = GroupFrame
-    
-    local ElementsModule = Config.ElementsModule
-    ElementsModule.Load(
-        GroupModule, 
-        GroupFrame, 
-        ElementsModule.Elements,
-        Config.Window, 
-        Config.ArkxiUI,
-        function(CurrentElement, AllElements)
-            local Gap = Config.Tab and Config.Tab.Gap or (Config.Window.NewElements and 1 or 6)
-            
-            local StretchableElements = {}
-            local TotalFixedWidth = 0
-            
-            for _, Element in next, AllElements do
-                if Element.__type == "Space" then
-                    TotalFixedWidth = TotalFixedWidth + (Element.ElementFrame.Size.X.Offset or 6)
-                elseif Element.__type == "Divider" then
-                    TotalFixedWidth = TotalFixedWidth + (Element.ElementFrame.Size.X.Offset or 1)
-                else
-                    table.insert(StretchableElements, Element)
-                end
-            end
-            
-            local StretchCount = #StretchableElements
-            if StretchCount == 0 then return end
-            
-            local ElementWidthScale = 1 / StretchCount
-            
-            local TotalGapWidth = Gap * (StretchCount - 1)
-            
-            local TotalOffset = -(TotalGapWidth + TotalFixedWidth)
-            
-            local BaseOffset = math.floor(TotalOffset / StretchCount)
-            local Remainder = TotalOffset - (BaseOffset * StretchCount)
-            
-            for i, Element in next, StretchableElements do
-                local Offset = BaseOffset
-                if i <= math.abs(Remainder) then
-                    Offset = Offset - 1
-                end
-                
-                if Element.ElementFrame then
-                    Element.ElementFrame.Size = UDim2.new(ElementWidthScale, Offset, 1, 0)
-                end
-            end
-        end,  
-        ElementsModule, 
-        Config.UIScale, 
-        Config.Tab
-    )
-    
-    
-    
-    return GroupModule.__type, GroupModule
+	for _, El in next, AllElements do
+		TotalCount = TotalCount + 1
+		if El.__type == "Space" then
+			TotalFixedWidth = TotalFixedWidth + ((El.ElementFrame and El.ElementFrame.Size.X.Offset) or 7)
+		elseif El.__type == "Divider" then
+			TotalFixedWidth = TotalFixedWidth + ((El.ElementFrame and El.ElementFrame.Size.X.Offset) or 7)
+		else
+			table.insert(StretchableElements, El)
+		end
+	end
+
+	local StretchCount = #StretchableElements
+	if StretchCount == 0 then
+		return
+	end
+
+	local ElementWidthScale = 1 / StretchCount
+	local TotalGapWidth = Gap * math.max(TotalCount - 1, 0)
+	local TotalOffset = -(TotalGapWidth + TotalFixedWidth)
+	local BaseOffset = math.floor(TotalOffset / StretchCount)
+	local Remainder = TotalOffset - (BaseOffset * StretchCount)
+
+	for i, El in ipairs(StretchableElements) do
+		local Offset = BaseOffset
+		if i <= Remainder then
+			Offset = Offset + 1
+		end
+		if El.ElementFrame then
+			local curY = El.ElementFrame.Size.Y
+			local nextYScale = (curY.Scale == 1) and 0 or curY.Scale
+			El.ElementFrame.Size = UDim2.new(ElementWidthScale, Offset, nextYScale, curY.Offset)
+		end
+	end
+end
+
+function Element:New(Config)
+	local Gap = (Config.Tab and Config.Tab.Gap) or (Config.Window.NewElements and 1 or 6)
+
+	local GroupModule = {
+		__type = "Group",
+		Elements = {},
+		ElementFrame = nil,
+	}
+
+	local GroupFrame = New("Frame", {
+		Size = UDim2.new(1, 0, 0, 0),
+		BackgroundTransparency = 1,
+		AutomaticSize = "Y",
+		Parent = Config.Parent,
+	}, {
+		New("UIListLayout", {
+			FillDirection = "Horizontal",
+			HorizontalAlignment = "Center",
+			VerticalAlignment = "Top",
+			Padding = UDim.new(0, Gap),
+		}),
+	})
+
+	GroupModule.ElementFrame = GroupFrame
+
+	local ElementsModule = Config.ElementsModule
+	ElementsModule.Load(
+		GroupModule,
+		GroupFrame,
+		ElementsModule.Elements,
+		Config.Window,
+		Config.ArkxiUI,
+		function(_CurrentElement, AllElements)
+			LayoutHorizontalRow(AllElements, Gap)
+		end,
+		ElementsModule,
+		Config.UIScale,
+		Config.Tab
+	)
+
+	return GroupModule.__type, GroupModule
 end
 
 return Element
