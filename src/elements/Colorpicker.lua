@@ -635,10 +635,14 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 
 	local CurInput = ArkxiUI.GenerateGUID()
 	local ScrollingFrameParent = Config.Tab and Config.Tab.UIElements and Config.Tab.UIElements.ContainerFrame
+	local prevScrollingEnabled = nil
 
 	local function RestoreTabScroll()
-		if ScrollingFrameParent and ScrollingFrameParent.Parent then
-			ScrollingFrameParent.ScrollingEnabled = true
+		if prevScrollingEnabled ~= nil then
+			if ScrollingFrameParent and ScrollingFrameParent.Parent then
+				ScrollingFrameParent.ScrollingEnabled = prevScrollingEnabled
+			end
+			prevScrollingEnabled = nil
 		end
 	end
 
@@ -659,6 +663,9 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		ActiveSlider = sliderName
 		activeInput = input
 		if ScrollingFrameParent and ScrollingFrameParent.Parent then
+			if prevScrollingEnabled == nil then
+				prevScrollingEnabled = ScrollingFrameParent.ScrollingEnabled
+			end
 			ScrollingFrameParent.ScrollingEnabled = false
 		end
 		updater(ToGuiPosition(input.Position, ArkxiUI.ScreenGui))
@@ -745,6 +752,7 @@ function Element:New(Config)
 		Callback = Config.Callback or function() end,
 		UIScale = Config.UIScale,
 		Transparency = Config.Transparency,
+		Tab = Config.Tab,
 		UIElements = {},
 		IsShowed = false,
 	}

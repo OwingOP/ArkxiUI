@@ -179,6 +179,7 @@ function Toggle.New(Value, Icon, IconSize, Parent, Callback, NewElement, Config)
 	local endConnection
 	local themeConnection
 	local isThisDragging = false
+	local activeOwnerToken = nil
 	local destroyed = false
 
 	local function CleanupDrag(resetWindowFlag)
@@ -195,9 +196,10 @@ function Toggle.New(Value, Icon, IconSize, Parent, Callback, NewElement, Config)
 			if resetWindowFlag ~= false and Window then
 				Window.IsToggleDragging = false
 			end
-			if resetWindowFlag ~= false and ArkxiUI then
+			if resetWindowFlag ~= false and ArkxiUI and (not activeOwnerToken or ArkxiUI.CurrentInput == activeOwnerToken) then
 				ArkxiUI.CurrentInput = nil
 			end
+			activeOwnerToken = nil
 		end
 	end
 
@@ -295,13 +297,14 @@ function Toggle.New(Value, Icon, IconSize, Parent, Callback, NewElement, Config)
 		end
 	end
 
-	function ToggleObj:Animate(input, OwnerToggle)
+	function ToggleObj:Animate(input, OwnerToggle, ownerToken)
 		if destroyed or (Window and Window.IsToggleDragging) then
 			return
 		end
 		if Window then
 			Window.IsToggleDragging = true
 		end
+		activeOwnerToken = ownerToken
 		isThisDragging = true
 
 		local activeInput = input

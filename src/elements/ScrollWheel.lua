@@ -114,10 +114,25 @@ function ScrollWheel.New(_, Config)
 	local dragging = false
 	local dragConn, endConn, inertiaConn
 	local destroyed = false
+	local ArkxiUI = Config.ArkxiUI
+	local CurInput = (ArkxiUI and ArkxiUI.GenerateGUID and ArkxiUI.GenerateGUID()) or tostring(WheelBox)
 	local ScrollingFrameParent = Config.Tab and Config.Tab.UIElements and Config.Tab.UIElements.ContainerFrame
+	local prevScrollingEnabled = nil
+	local function detachConn(c)
+		if not c then return nil end
+		if Creator.RemoveSignal then
+			Creator.RemoveSignal(c)
+		else
+			c:Disconnect()
+		end
+		return nil
+	end
 	local function restoreTabScroll()
-		if ScrollingFrameParent and ScrollingFrameParent.Parent then
-			ScrollingFrameParent.ScrollingEnabled = true
+		if prevScrollingEnabled ~= nil then
+			if ScrollingFrameParent and ScrollingFrameParent.Parent then
+				ScrollingFrameParent.ScrollingEnabled = prevScrollingEnabled
+			end
+			prevScrollingEnabled = nil
 		end
 	end
 
@@ -242,12 +257,24 @@ function ScrollWheel.New(_, Config)
 	renderWheel()
 
 	Creator.AddSignal(WheelBox.InputBegan, function(inp)
+		if destroyed or dragging then
+			return
+		end
 		if inp.UserInputType ~= Enum.UserInputType.MouseButton1 and inp.UserInputType ~= Enum.UserInputType.Touch then
 			return
+		end
+		if ArkxiUI and ArkxiUI.CurrentInput and ArkxiUI.CurrentInput ~= CurInput then
+			return
+		end
+		if ArkxiUI then
+			ArkxiUI.CurrentInput = CurInput
 		end
 		stopInertia()
 		dragging = true
 		if ScrollingFrameParent and ScrollingFrameParent.Parent then
+			if prevScrollingEnabled == nil then
+				prevScrollingEnabled = ScrollingFrameParent.ScrollingEnabled
+			end
 			ScrollingFrameParent.ScrollingEnabled = false
 		end
 		local lastY = inp.Position.Y
@@ -255,11 +282,11 @@ function ScrollWheel.New(_, Config)
 		local rawScroll = scrollPos
 		local activeInp = inp
 
-		if dragConn then dragConn:Disconnect() end
-		if endConn then endConn:Disconnect() end
+		dragConn = detachConn(dragConn)
+		endConn = detachConn(endConn)
 
-		dragConn = UserInputService.InputChanged:Connect(function(mv)
-			if not dragging then return end
+		dragConn = Creator.AddSignal(UserInputService.InputChanged, function(mv)
+			if destroyed or not dragging then return end
 			if activeInp.UserInputType == Enum.UserInputType.Touch then
 				if mv ~= activeInp then return end
 			elseif mv.UserInputType ~= Enum.UserInputType.MouseMovement then
@@ -279,17 +306,20 @@ function ScrollWheel.New(_, Config)
 			renderWheel()
 		end)
 
-		endConn = UserInputService.InputEnded:Connect(function(en)
-			if not dragging then return end
+		endConn = Creator.AddSignal(UserInputService.InputEnded, function(en)
+			if destroyed or not dragging then return end
 			if activeInp.UserInputType == Enum.UserInputType.Touch then
 				if en ~= activeInp then return end
 			elseif en.UserInputType ~= Enum.UserInputType.MouseButton1 then
 				return
 			end
 			dragging = false
+			if ArkxiUI and ArkxiUI.CurrentInput == CurInput then
+				ArkxiUI.CurrentInput = nil
+			end
 			restoreTabScroll()
-			if dragConn then dragConn:Disconnect(); dragConn = nil end
-			if endConn then endConn:Disconnect(); endConn = nil end
+			dragConn = detachConn(dragConn)
+			endConn = detachConn(endConn)
 			startMomentum()
 		end)
 	end)
@@ -323,10 +353,14 @@ function ScrollWheel.New(_, Config)
 
 	Creator.AddSignal(WheelBox.Destroying, function()
 		destroyed = true
+		dragging = false
+		if ArkxiUI and ArkxiUI.CurrentInput == CurInput then
+			ArkxiUI.CurrentInput = nil
+		end
 		restoreTabScroll()
 		stopInertia()
-		if dragConn then dragConn:Disconnect(); dragConn = nil end
-		if endConn then endConn:Disconnect(); endConn = nil end
+		dragConn = detachConn(dragConn)
+		endConn = detachConn(endConn)
 	end)
 
 	return FrameObj, Element

@@ -704,6 +704,9 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 
 		for idx, ContainerObject in next, TabModule.Containers do
 			if idx ~= TabIndex then
+				if Motion.Cancel then
+					Motion.Cancel(ContainerObject, "AnchorPoint")
+				end
 				ContainerObject.AnchorPoint = Vector2.new(0, 0.03)
 				ContainerObject.Visible = false
 			end

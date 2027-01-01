@@ -142,6 +142,7 @@ function Motion.Spring(obj, prop, target, opts)
 	opts = opts or Motion.Presets.Snappy
 	local preset = type(opts) == "string" and (Motion.Presets[opts] or Motion.Presets.Snappy) or opts
 	if Motion.IsReduced() or preset.instant then
+		Motion.Cancel(obj, prop)
 		pcall(function()
 			obj[prop] = target
 		end)
@@ -154,8 +155,12 @@ function Motion.Spring(obj, prop, target, opts)
 		return obj[prop]
 	end)
 	local kind, targetArr = readNumeric(target)
-	local curKind, curArr = okCur and readNumeric(curVal) or nil, nil
-	if not kind or curKind ~= kind then
+	local curKind, curArr
+	if okCur then
+		curKind, curArr = readNumeric(curVal)
+	end
+	if not kind or curKind ~= kind or not curArr then
+		Motion.Cancel(obj, prop)
 		pcall(function()
 			obj[prop] = target
 		end)

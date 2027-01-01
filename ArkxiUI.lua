@@ -2486,6 +2486,7 @@ function Motion.Spring(obj, prop, target, opts)
 	opts = opts or Motion.Presets.Snappy
 	local preset = type(opts) == "string" and (Motion.Presets[opts] or Motion.Presets.Snappy) or opts
 	if Motion.IsReduced() or preset.instant then
+		Motion.Cancel(obj, prop)
 		pcall(function()
 			obj[prop] = target
 		end)
@@ -2498,8 +2499,12 @@ function Motion.Spring(obj, prop, target, opts)
 		return obj[prop]
 	end)
 	local kind, targetArr = readNumeric(target)
-	local curKind, curArr = okCur and readNumeric(curVal) or nil, nil
-	if not kind or curKind ~= kind then
+	local curKind, curArr
+	if okCur then
+		curKind, curArr = readNumeric(curVal)
+	end
+	if not kind or curKind ~= kind or not curArr then
+		Motion.Cancel(obj, prop)
 		pcall(function()
 			obj[prop] = target
 		end)
@@ -8608,6 +8613,7 @@ function Toggle.New(Value, Icon, IconSize, Parent, Callback, NewElement, Config)
 	local endConnection
 	local themeConnection
 	local isThisDragging = false
+	local activeOwnerToken = nil
 	local destroyed = false
 
 	local function CleanupDrag(resetWindowFlag)
@@ -8624,9 +8630,10 @@ function Toggle.New(Value, Icon, IconSize, Parent, Callback, NewElement, Config)
 			if resetWindowFlag ~= false and Window then
 				Window.IsToggleDragging = false
 			end
-			if resetWindowFlag ~= false and ArkxiUI then
+			if resetWindowFlag ~= false and ArkxiUI and (not activeOwnerToken or ArkxiUI.CurrentInput == activeOwnerToken) then
 				ArkxiUI.CurrentInput = nil
 			end
+			activeOwnerToken = nil
 		end
 	end
 
@@ -8724,13 +8731,14 @@ function Toggle.New(Value, Icon, IconSize, Parent, Callback, NewElement, Config)
 		end
 	end
 
-	function ToggleObj:Animate(input, OwnerToggle)
+	function ToggleObj:Animate(input, OwnerToggle, ownerToken)
 		if destroyed or (Window and Window.IsToggleDragging) then
 			return
 		end
 		if Window then
 			Window.IsToggleDragging = true
 		end
+		activeOwnerToken = ownerToken
 		isThisDragging = true
 
 		local activeInput = input
@@ -9195,7 +9203,7 @@ function Element:New(Config)
 					end
 
 					Config.ArkxiUI.CurrentInput = CurInput
-					ToggleFunc:Animate(Input, Toggle)
+					ToggleFunc:Animate(Input, Toggle, CurInput)
 				end
 			end)
 		end
@@ -9804,10 +9812,25 @@ function ScrollWheel.New(_, Config)
 	local dragging = false
 	local dragConn, endConn, inertiaConn
 	local destroyed = false
+	local ArkxiUI = Config.ArkxiUI
+	local CurInput = (ArkxiUI and ArkxiUI.GenerateGUID and ArkxiUI.GenerateGUID()) or tostring(WheelBox)
 	local ScrollingFrameParent = Config.Tab and Config.Tab.UIElements and Config.Tab.UIElements.ContainerFrame
+	local prevScrollingEnabled = nil
+	local function detachConn(c)
+		if not c then return nil end
+		if Creator.RemoveSignal then
+			Creator.RemoveSignal(c)
+		else
+			c:Disconnect()
+		end
+		return nil
+	end
 	local function restoreTabScroll()
-		if ScrollingFrameParent and ScrollingFrameParent.Parent then
-			ScrollingFrameParent.ScrollingEnabled = true
+		if prevScrollingEnabled ~= nil then
+			if ScrollingFrameParent and ScrollingFrameParent.Parent then
+				ScrollingFrameParent.ScrollingEnabled = prevScrollingEnabled
+			end
+			prevScrollingEnabled = nil
 		end
 	end
 
@@ -9932,12 +9955,24 @@ function ScrollWheel.New(_, Config)
 	renderWheel()
 
 	Creator.AddSignal(WheelBox.InputBegan, function(inp)
+		if destroyed or dragging then
+			return
+		end
 		if inp.UserInputType ~= Enum.UserInputType.MouseButton1 and inp.UserInputType ~= Enum.UserInputType.Touch then
 			return
+		end
+		if ArkxiUI and ArkxiUI.CurrentInput and ArkxiUI.CurrentInput ~= CurInput then
+			return
+		end
+		if ArkxiUI then
+			ArkxiUI.CurrentInput = CurInput
 		end
 		stopInertia()
 		dragging = true
 		if ScrollingFrameParent and ScrollingFrameParent.Parent then
+			if prevScrollingEnabled == nil then
+				prevScrollingEnabled = ScrollingFrameParent.ScrollingEnabled
+			end
 			ScrollingFrameParent.ScrollingEnabled = false
 		end
 		local lastY = inp.Position.Y
@@ -9945,11 +9980,11 @@ function ScrollWheel.New(_, Config)
 		local rawScroll = scrollPos
 		local activeInp = inp
 
-		if dragConn then dragConn:Disconnect() end
-		if endConn then endConn:Disconnect() end
+		dragConn = detachConn(dragConn)
+		endConn = detachConn(endConn)
 
-		dragConn = UserInputService.InputChanged:Connect(function(mv)
-			if not dragging then return end
+		dragConn = Creator.AddSignal(UserInputService.InputChanged, function(mv)
+			if destroyed or not dragging then return end
 			if activeInp.UserInputType == Enum.UserInputType.Touch then
 				if mv ~= activeInp then return end
 			elseif mv.UserInputType ~= Enum.UserInputType.MouseMovement then
@@ -9969,17 +10004,20 @@ function ScrollWheel.New(_, Config)
 			renderWheel()
 		end)
 
-		endConn = UserInputService.InputEnded:Connect(function(en)
-			if not dragging then return end
+		endConn = Creator.AddSignal(UserInputService.InputEnded, function(en)
+			if destroyed or not dragging then return end
 			if activeInp.UserInputType == Enum.UserInputType.Touch then
 				if en ~= activeInp then return end
 			elseif en.UserInputType ~= Enum.UserInputType.MouseButton1 then
 				return
 			end
 			dragging = false
+			if ArkxiUI and ArkxiUI.CurrentInput == CurInput then
+				ArkxiUI.CurrentInput = nil
+			end
 			restoreTabScroll()
-			if dragConn then dragConn:Disconnect(); dragConn = nil end
-			if endConn then endConn:Disconnect(); endConn = nil end
+			dragConn = detachConn(dragConn)
+			endConn = detachConn(endConn)
 			startMomentum()
 		end)
 	end)
@@ -10013,10 +10051,14 @@ function ScrollWheel.New(_, Config)
 
 	Creator.AddSignal(WheelBox.Destroying, function()
 		destroyed = true
+		dragging = false
+		if ArkxiUI and ArkxiUI.CurrentInput == CurInput then
+			ArkxiUI.CurrentInput = nil
+		end
 		restoreTabScroll()
 		stopInertia()
-		if dragConn then dragConn:Disconnect(); dragConn = nil end
-		if endConn then endConn:Disconnect(); endConn = nil end
+		dragConn = detachConn(dragConn)
+		endConn = detachConn(endConn)
 	end)
 
 	return FrameObj, Element
@@ -13201,10 +13243,14 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 
 	local CurInput = ArkxiUI.GenerateGUID()
 	local ScrollingFrameParent = Config.Tab and Config.Tab.UIElements and Config.Tab.UIElements.ContainerFrame
+	local prevScrollingEnabled = nil
 
 	local function RestoreTabScroll()
-		if ScrollingFrameParent and ScrollingFrameParent.Parent then
-			ScrollingFrameParent.ScrollingEnabled = true
+		if prevScrollingEnabled ~= nil then
+			if ScrollingFrameParent and ScrollingFrameParent.Parent then
+				ScrollingFrameParent.ScrollingEnabled = prevScrollingEnabled
+			end
+			prevScrollingEnabled = nil
 		end
 	end
 
@@ -13225,6 +13271,9 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		ActiveSlider = sliderName
 		activeInput = input
 		if ScrollingFrameParent and ScrollingFrameParent.Parent then
+			if prevScrollingEnabled == nil then
+				prevScrollingEnabled = ScrollingFrameParent.ScrollingEnabled
+			end
 			ScrollingFrameParent.ScrollingEnabled = false
 		end
 		updater(ToGuiPosition(input.Position, ArkxiUI.ScreenGui))
@@ -13311,6 +13360,7 @@ function Element:New(Config)
 		Callback = Config.Callback or function() end,
 		UIScale = Config.UIScale,
 		Transparency = Config.Transparency,
+		Tab = Config.Tab,
 		UIElements = {},
 		IsShowed = false,
 	}
@@ -15378,6 +15428,9 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 
 		for idx, ContainerObject in next, TabModule.Containers do
 			if idx ~= TabIndex then
+				if Motion.Cancel then
+					Motion.Cancel(ContainerObject, "AnchorPoint")
+				end
 				ContainerObject.AnchorPoint = Vector2.new(0, 0.03)
 				ContainerObject.Visible = false
 			end

@@ -119,7 +119,7 @@ function Element:New(Config)
 					end
 
 					Config.ArkxiUI.CurrentInput = CurInput
-					ToggleFunc:Animate(Input, Toggle)
+					ToggleFunc:Animate(Input, Toggle, CurInput)
 				end
 			end)
 		end
