@@ -934,6 +934,20 @@ function Creator.Drag(mainFrame, dragFrames, ondrag, dragFadeOpts)
 		}):Play()
 	end
 
+	local function cancelDrag()
+		if not dragging then
+			return
+		end
+		dragging = false
+		activeInput = nil
+		currentDragFrame = nil
+		applyDragFade(false)
+
+		if ondrag and typeof(ondrag) == "function" then
+			ondrag(false, nil)
+		end
+	end
+
 	for _, dragFrame in pairs(dragFrames) do
 		if dragFrame then
 			trackDragConn(dragFrame.InputBegan, function(input)
@@ -945,11 +959,16 @@ function Creator.Drag(mainFrame, dragFrames, ondrag, dragFadeOpts)
 					input.UserInputType == Enum.UserInputType.MouseButton1
 					or input.UserInputType == Enum.UserInputType.Touch
 				then
-					if ArkxiUI and ArkxiUI.CurrentInput and ArkxiUI.CurrentInput ~= CurInput then
-						return
+					if ArkxiUI and type(ArkxiUI.ClaimInput) == "function" then
+						if not ArkxiUI:ClaimInput(CurInput, input, cancelDrag) then
+							return
+						end
+					elseif ArkxiUI then
+						if ArkxiUI.CurrentInput and ArkxiUI.CurrentInput ~= CurInput then
+							return
+						end
+						ArkxiUI.CurrentInput = CurInput
 					end
-
-					ArkxiUI.CurrentInput = CurInput
 
 					dragging = true
 					activeInput = input
@@ -997,7 +1016,11 @@ function Creator.Drag(mainFrame, dragFrames, ondrag, dragFadeOpts)
 				and input.UserInputType == Enum.UserInputType.MouseButton1
 			)
 		then
-			ArkxiUI.CurrentInput = nil
+			if ArkxiUI and type(ArkxiUI.ReleaseInput) == "function" then
+				ArkxiUI:ReleaseInput(CurInput)
+			elseif ArkxiUI and ArkxiUI.CurrentInput == CurInput then
+				ArkxiUI.CurrentInput = nil
+			end
 			dragging = false
 			activeInput = nil
 			currentDragFrame = nil
@@ -1018,7 +1041,9 @@ function Creator.Drag(mainFrame, dragFrames, ondrag, dragFadeOpts)
 			return
 		end
 		destroyed = true
-		if ArkxiUI and ArkxiUI.CurrentInput == CurInput then
+		if ArkxiUI and type(ArkxiUI.ReleaseInput) == "function" then
+			ArkxiUI:ReleaseInput(CurInput)
+		elseif ArkxiUI and ArkxiUI.CurrentInput == CurInput then
 			ArkxiUI.CurrentInput = nil
 		end
 		dragging = false

@@ -52,6 +52,44 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 		return base
 	end
 
+	local function supportsGroupTransparency(obj)
+		if not obj then
+			return false
+		end
+		local ok, isCg = pcall(function()
+			return obj:IsA("CanvasGroup")
+		end)
+		if ok and isCg then
+			return true
+		end
+		local okProp, val = pcall(function()
+			return obj.GroupTransparency
+		end)
+		return okProp and val ~= nil
+	end
+
+	local function setGroupTransparency(obj, val)
+		if obj then
+			pcall(function()
+				obj.GroupTransparency = val
+			end)
+		end
+	end
+
+	local function cancelContainerMotion(container)
+		if not container then
+			return
+		end
+		if Creator.CancelTweens then
+			Creator.CancelTweens(container)
+		end
+		if Motion.Cancel then
+			Motion.Cancel(container, "Position")
+			Motion.Cancel(container, "AnchorPoint")
+			Motion.Cancel(container, "GroupTransparency")
+		end
+	end
+
 	function TabModule.New(Config, UIScale)
 		local Tab = {
 			__type = "Tab",
@@ -267,13 +305,7 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 			}),
 		})
 
-		Tab.UIElements.ContainerFrameCanvas = New("Frame", {
-			Size = UDim2.new(1, 0, 1, 0),
-			BackgroundTransparency = 1,
-			Visible = false,
-			Parent = Window.UIElements.MainBar,
-			ZIndex = 5,
-		}, {
+		local canvasChildren = {
 			Tab.UIElements.ContainerFrame,
 			New("Frame", {
 				Name = "TopEdgeScrim",
@@ -364,7 +396,34 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 				Position = UDim2.new(0, 0, 0, ((Window.UIPadding * 2.4) + 12)),
 				Visible = Tab.ShowTabTitle or false,
 			}),
-		})
+		}
+
+		local okCanvas, canvasInst = pcall(function()
+			return New("CanvasGroup", {
+				Size = UDim2.new(1, 0, 1, 0),
+				Position = UDim2.new(0, 0, 0, 0),
+				AnchorPoint = Vector2.new(0, 0),
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+				Visible = false,
+				Parent = Window.UIElements.MainBar,
+				ZIndex = 5,
+			}, canvasChildren)
+		end)
+		if not okCanvas or not canvasInst then
+			canvasInst = New("Frame", {
+				Size = UDim2.new(1, 0, 1, 0),
+				Position = UDim2.new(0, 0, 0, 0),
+				AnchorPoint = Vector2.new(0, 0),
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+				Visible = false,
+				Parent = Window.UIElements.MainBar,
+				ZIndex = 5,
+			}, canvasChildren)
+		end
+		setGroupTransparency(canvasInst, 0)
+		Tab.UIElements.ContainerFrameCanvas = canvasInst
 
 		TabModule.Containers[TabIndex] = Tab.UIElements.ContainerFrameCanvas
 		TabModule.Tabs[TabIndex] = Tab
@@ -653,11 +712,15 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 		if not targetTab or targetTab.Locked then
 			return
 		end
+		local prevIdx = TabModule.SelectedTab
+		local isSame = (prevIdx == TabIndex)
+		local dir = (prevIdx and TabIndex < prevIdx) and -1 or 1
 		TabModule._tabGen = (TabModule._tabGen or 0) + 1
 		local myGen = TabModule._tabGen
 		TabModule.SelectedTab = TabIndex
 
 		local dur = getDur(0.18)
+		local isInstant = (dur <= 0) or Motion.IsReduced() or (prevIdx == nil)
 		for _, TabObject in next, TabModule.Tabs do
 			if not TabObject.Locked then
 				local isTarget = (TabObject == targetTab)
@@ -692,7 +755,7 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 				local targetY = mainPos.Y - (parentPos and parentPos.Y or 0)
 				local curX = bar.Position and bar.Position.X
 				local nextPos = UDim2.new(curX and curX.Scale or 0, curX and curX.Offset or 0, 0, targetY)
-				if dur <= 0 or Motion.IsReduced() then
+				if isInstant then
 					bar.Position = nextPos
 					bar.Visible = true
 				else
@@ -702,17 +765,65 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 			end
 		end
 
+		local prevContainer = (prevIdx and not isSame) and TabModule.Containers[prevIdx] or nil
 		for idx, ContainerObject in next, TabModule.Containers do
-			if idx ~= TabIndex then
-				if Motion.Cancel then
-					Motion.Cancel(ContainerObject, "AnchorPoint")
-				end
-				ContainerObject.AnchorPoint = Vector2.new(0, 0.03)
+			if idx ~= TabIndex and not (not isInstant and idx == prevIdx) then
+				cancelContainerMotion(ContainerObject)
+				setGroupTransparency(ContainerObject, 0)
+				ContainerObject.Position = UDim2.new(0, 0, 0, 0)
+				ContainerObject.AnchorPoint = Vector2.new(0, 0)
+				ContainerObject.ZIndex = 5
 				ContainerObject.Visible = false
 			end
 		end
+
+		if prevContainer and not isInstant then
+			cancelContainerMotion(prevContainer)
+			prevContainer.ZIndex = 5
+			local prevHasCg = supportsGroupTransparency(prevContainer)
+			local outProps = { Position = UDim2.new(0, 0, 0, -14 * dir) }
+			if prevHasCg then
+				outProps.GroupTransparency = 1
+			end
+			local outDone = false
+			local function hideOutgoing()
+				if outDone then
+					return
+				end
+				outDone = true
+				if TabModule._tabGen == myGen and prevContainer and prevContainer.Parent and TabModule.SelectedTab ~= prevIdx then
+					prevContainer.Visible = false
+					setGroupTransparency(prevContainer, 0)
+					prevContainer.Position = UDim2.new(0, 0, 0, 0)
+					prevContainer.AnchorPoint = Vector2.new(0, 0)
+				end
+			end
+			local twOut = Tween(prevContainer, 0.14, outProps, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+			local hooked = false
+			if twOut and twOut.Completed then
+				hooked = pcall(function()
+					local c
+					c = twOut.Completed:Connect(function()
+						if c then
+							pcall(function() c:Disconnect() end)
+							c = nil
+						end
+						hideOutgoing()
+					end)
+				end)
+			end
+			if twOut and twOut.Play then
+				twOut:Play()
+			end
+			if not hooked then
+				hideOutgoing()
+			end
+		end
+
 		local activeContainer = TabModule.Containers[TabIndex]
 		if activeContainer then
+			cancelContainerMotion(activeContainer)
+			activeContainer.ZIndex = 6
 			activeContainer.Visible = true
 			local topScrim = activeContainer:FindFirstChild("TopEdgeScrim")
 			local botScrim = activeContainer:FindFirstChild("BottomEdgeScrim")
@@ -723,16 +834,43 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 				local maxY = math.max(0, (scroller.AbsoluteCanvasSize and scroller.AbsoluteCanvasSize.Y or 0) - (scroller.AbsoluteSize and scroller.AbsoluteSize.Y or 0))
 				if botScrim then botScrim.BackgroundTransparency = (maxY > 4 and yPos < maxY - 4) and 0.20 or 1 end
 			end
-			if dur <= 0 or Motion.IsReduced() then
+			if isInstant or isSame then
+				setGroupTransparency(activeContainer, 0)
+				activeContainer.Position = UDim2.new(0, 0, 0, 0)
 				activeContainer.AnchorPoint = Vector2.new(0, 0)
 			else
-				activeContainer.AnchorPoint = Vector2.new(0, 0.028)
-				Motion.Spring(activeContainer, "AnchorPoint", Vector2.new(0, 0), {
-					response = 0.26,
-					damping = 0.85,
+				local hasCg = supportsGroupTransparency(activeContainer)
+				setGroupTransparency(activeContainer, hasCg and 1 or 0)
+				activeContainer.Position = UDim2.new(0, 0, 0, 16 * dir)
+				activeContainer.AnchorPoint = Vector2.new(0, 0)
+				if hasCg then
+					local twIn = Tween(activeContainer, 0.22, { GroupTransparency = 0 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+					if twIn and twIn.Completed then
+						pcall(function()
+							local c
+							c = twIn.Completed:Connect(function()
+								if c then
+									pcall(function() c:Disconnect() end)
+									c = nil
+								end
+								if TabModule._tabGen == myGen and activeContainer and activeContainer.Parent then
+									setGroupTransparency(activeContainer, 0)
+								end
+							end)
+						end)
+					end
+					if twIn and twIn.Play then
+						twIn:Play()
+					end
+				end
+				Motion.Spring(activeContainer, "Position", UDim2.new(0, 0, 0, 0), {
+					response = 0.28,
+					damping = 0.84,
 					onComplete = function()
 						if TabModule._tabGen == myGen and activeContainer and activeContainer.Parent then
+							activeContainer.Position = UDim2.new(0, 0, 0, 0)
 							activeContainer.AnchorPoint = Vector2.new(0, 0)
+							setGroupTransparency(activeContainer, 0)
 						end
 					end,
 				})

@@ -27,8 +27,8 @@ end
 function ScrollWheel.New(_, Config)
 	Config = Config or {}
 	local Values = (type(Config.Values) == "table" and Config.Values) or { "One", "Two", "Three" }
-	local RowH = math.max(tonumber(Config.RowHeight) or 34, 26)
-	local VisibleRows = 5
+	local RowH = math.max(tonumber(Config.RowHeight) or 28, 24)
+	local VisibleRows = math.max(tonumber(Config.VisibleRows) or 3, 1)
 	local WheelH = tonumber(Config.Height) or (RowH * VisibleRows)
 	local Callback = Config.Callback or function() end
 
@@ -106,7 +106,78 @@ function ScrollWheel.New(_, Config)
 				ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 			}),
 		}),
+		New("Frame", {
+			Name = "TopFade",
+			Size = UDim2.new(1, 0, 0, math.floor(WheelH * 0.34)),
+			Position = UDim2.new(0, 0, 0, 0),
+			BackgroundColor3 = Color3.fromHex("#1E1E22"),
+			ThemeTag = {
+				BackgroundColor3 = "Control",
+			},
+			BorderSizePixel = 0,
+			Active = false,
+			ZIndex = 4,
+		}, {
+			New("UICorner", { CornerRadius = UDim.new(0, 9) }),
+			New("UIGradient", {
+				Rotation = 90,
+				Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0),
+					NumberSequenceKeypoint.new(1, 1),
+				}),
+			}),
+		}),
+		New("Frame", {
+			Name = "BottomFade",
+			Size = UDim2.new(1, 0, 0, math.floor(WheelH * 0.34)),
+			AnchorPoint = Vector2.new(0, 1),
+			Position = UDim2.new(0, 0, 1, 0),
+			BackgroundColor3 = Color3.fromHex("#1E1E22"),
+			ThemeTag = {
+				BackgroundColor3 = "Control",
+			},
+			BorderSizePixel = 0,
+			Active = false,
+			ZIndex = 4,
+		}, {
+			New("UICorner", { CornerRadius = UDim.new(0, 9) }),
+			New("UIGradient", {
+				Rotation = 90,
+				Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 1),
+					NumberSequenceKeypoint.new(1, 0),
+				}),
+			}),
+		}),
 	})
+	Element.UIElements.WheelBox = WheelBox
+
+	if FrameObj and FrameObj.UIElements and FrameObj.UIElements.Main then
+		local mainCard = FrameObj.UIElements.Main
+		local padY = 20
+		if mainCard.FindFirstChildOfClass then
+			local uiPad = mainCard:FindFirstChildOfClass("UIPadding")
+			if uiPad then
+				local pt = (uiPad.PaddingTop and uiPad.PaddingTop.Offset) or 0
+				local pb = (uiPad.PaddingBottom and uiPad.PaddingBottom.Offset) or 0
+				padY = math.max(pt + pb, 18)
+			end
+		end
+		local minCardH = WheelH + padY
+		mainCard.Size = UDim2.new(1, 0, 0, minCardH)
+		local sizeConstraint = mainCard.FindFirstChildOfClass and mainCard:FindFirstChildOfClass("UISizeConstraint")
+		if sizeConstraint then
+			local curMinX = (sizeConstraint.MinSize and sizeConstraint.MinSize.X) or 0
+			local curMinY = (sizeConstraint.MinSize and sizeConstraint.MinSize.Y) or 0
+			sizeConstraint.MinSize = Vector2.new(curMinX, math.max(curMinY, minCardH))
+		else
+			New("UISizeConstraint", {
+				Name = "WheelSizeConstraint",
+				MinSize = Vector2.new(0, minCardH),
+				Parent = mainCard,
+			})
+		end
+	end
 
 	local Items = {}
 	local scrollPos = (SelectedIdx - 1) * RowH
@@ -162,13 +233,14 @@ function ScrollWheel.New(_, Config)
 
 	local function renderWheel()
 		local radius = WheelH * 0.46
+		local spread = math.max(VisibleRows * 0.5 + 0.35, 1.85)
 		for i, lbl in ipairs(Items) do
 			local distRows = ((i - 1) * RowH - scrollPos) / RowH
-			local norm = math.clamp(distRows / 2.6, -1, 1)
+			local norm = math.clamp(distRows / spread, -1, 1)
 			local theta = norm * (math.pi * 0.5)
 			local yOffset = math.sin(theta) * radius
 			local cosT = math.max(math.cos(theta), 0)
-			lbl.Visible = math.abs(distRows) < 2.8
+			lbl.Visible = math.abs(distRows) < (spread + 0.2)
 			lbl.Position = UDim2.new(0.5, 0, 0.5, yOffset)
 			lbl.TextSize = math.floor(9.5 + 4.5 * cosT + 0.5)
 			lbl.TextTransparency = 1 - (cosT ^ 1.6)

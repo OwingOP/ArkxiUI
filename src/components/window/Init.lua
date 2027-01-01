@@ -128,6 +128,11 @@ return function(Config)
 		PendingFlags = {},
 
 		IsToggleDragging = false,
+
+		_userScale = (Config.ArkxiUI and typeof(Config.ArkxiUI.UIScale) == "number" and Config.ArkxiUI.UIScale > 0) and Config.ArkxiUI.UIScale or 1,
+		_fitScale = 1,
+		_userPositioned = false,
+		FitScale = 1,
 	}
 
 	Window.UICorner = Window.Radius
@@ -146,6 +151,77 @@ return function(Config)
 		WindowSize.Y.Scale,
 		math.clamp(WindowSize.Y.Offset, Window.MinSize.Y, Window.MaxSize.Y)
 	)
+
+	local function IsIgnoreGuiInset()
+		local sg = Config.ArkxiUI and Config.ArkxiUI.ScreenGui
+		if sg then
+			local ok, val = pcall(function()
+				return sg.IgnoreGuiInset
+			end)
+			if ok then
+				return val == true
+			end
+		end
+		return false
+	end
+
+	local function GetCenterPosition()
+		local insetTop = IsIgnoreGuiInset() and GetGuiTopInset() or 0
+		return UDim2.new(0.5, 0, 0.5, math.floor(insetTop * 0.5 + 0.5))
+	end
+
+	local function ComputeFitScale()
+		if not Window.AutoScale then
+			return 1
+		end
+		local cam = GetCurrentCamera()
+		local vp = cam and cam.ViewportSize
+		if not vp or vp.X <= 0 or vp.Y <= 0 then
+			return 1
+		end
+		local winW = (Window.Size and Window.Size.X and Window.Size.X.Offset) or 0
+		local winH = (Window.Size and Window.Size.Y and Window.Size.Y.Offset) or 0
+		if winW <= 0 or winH <= 0 then
+			return 1
+		end
+		local insetTop = GetGuiTopInset()
+		local usableW = math.max(vp.X - 32, 260)
+		local usableH = math.max(vp.Y - insetTop - 20, 220)
+		return math.clamp(math.min(1, usableW / winW, usableH / winH), 0.55, 1)
+	end
+
+	local function GetTargetScale()
+		return math.clamp((Window._userScale or 1) * (Window._fitScale or 1), 0.3, 2)
+	end
+
+	local function ApplyEffectiveScale(instant)
+		local effective = GetTargetScale()
+		Config.ArkxiUI.UIScale = effective
+		Window.FitScale = Window._fitScale or 1
+		if Creator.SetUIScale then
+			Creator.SetUIScale(effective)
+		else
+			Creator.UIScale = effective
+		end
+		if Config.ArkxiUI.UIScaleObj then
+			local reduced = Config.ArkxiUI and (Config.ArkxiUI.ReducedMotion or Config.ArkxiUI.ReducedMotionEnabled)
+			local dur = (instant or reduced) and 0 or 0.2
+			if dur == 0 then
+				if Creator.CancelTweens then
+					Creator.CancelTweens(Config.ArkxiUI.UIScaleObj)
+				end
+				Config.ArkxiUI.UIScaleObj.Scale = effective
+			else
+				Tween(Config.ArkxiUI.UIScaleObj, dur, { Scale = effective }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			end
+		end
+		if Config.ArkxiUI.DropdownScaleObj then
+			Config.ArkxiUI.DropdownScaleObj.Scale = effective
+		end
+		return effective
+	end
+
+	Window.Position = GetCenterPosition()
 
 	if typeof(Window.Topbar) ~= "table" or next(Window.Topbar) == nil then
 		Window.Topbar = { Height = 52, ButtonsType = "Default" }
@@ -1244,6 +1320,9 @@ return function(Config)
 		{ Window.UIElements.Main.Main.Topbar, BottomDragFrame.Frame },
 		function(dragging, frame) -- On drag
 			if not Window.Closed then
+				if dragging then
+					Window._userPositioned = true
+				end
 				if dragging and frame == BottomDragFrame.Frame then
 					Tween(BottomDragFrame, 0.1, { ImageTransparency = 0.35 }):Play()
 				else
@@ -1350,6 +1429,10 @@ return function(Config)
 			Window.Size = size
 
 			Tween(Window.UIElements.Main, 0.08, { Size = size }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			if not Window.IsFullscreen and Window.AutoScale then
+				Window._fitScale = ComputeFitScale()
+				ApplyEffectiveScale(false)
+			end
 		end
 	end
 
@@ -1535,13 +1618,32 @@ return function(Config)
 			Window.Closed = false
 
 			local dur = (Config.ArkxiUI and (Config.ArkxiUI.ReducedMotion or Config.ArkxiUI.ReducedMotionEnabled)) and 0 or 0.26
-			local winScale = Window.UIElements.Main:FindFirstChildOfClass("UIScale")
+			if not Window.IsFullscreen and Window.AutoScale then
+				Window._fitScale = ComputeFitScale()
+				Window.FitScale = Window._fitScale
+			end
+			local targetScale = GetTargetScale()
+			Config.ArkxiUI.UIScale = targetScale
+			if Creator.SetUIScale then
+				Creator.SetUIScale(targetScale)
+			else
+				Creator.UIScale = targetScale
+			end
+			if Config.ArkxiUI.DropdownScaleObj then
+				Config.ArkxiUI.DropdownScaleObj.Scale = targetScale
+			end
+			local winScale = Config.ArkxiUI.UIScaleObj or Window.UIElements.Main:FindFirstChildOfClass("UIScale")
 			if not winScale then
-				winScale = New("UIScale", { Parent = Window.UIElements.Main, Scale = 1 })
+				winScale = New("UIScale", { Parent = Window.UIElements.Main, Scale = targetScale })
 			end
 			Window.UIElements.Main.Size = Window.Size
-			winScale.Scale = dur == 0 and 1 or 0.94
-			Tween(winScale, dur, { Scale = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			if not Window.IsFullscreen and not Window._userPositioned then
+				local centerPos = GetCenterPosition()
+				Window.Position = centerPos
+				Window.UIElements.Main.Position = centerPos
+			end
+			winScale.Scale = dur == 0 and targetScale or (targetScale * 0.94)
+			Tween(winScale, dur, { Scale = targetScale }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 
 			if Window.UIElements.BackgroundGradient then
 				Tween(Window.UIElements.BackgroundGradient, 0.2, {
@@ -1635,9 +1737,10 @@ return function(Config)
 		Window.Closed = true
 
 		local dur = (Config.ArkxiUI and (Config.ArkxiUI.ReducedMotion or Config.ArkxiUI.ReducedMotionEnabled)) and 0 or 0.20
-		local winScale = Window.UIElements.Main:FindFirstChildOfClass("UIScale")
+		local targetScale = GetTargetScale()
+		local winScale = Config.ArkxiUI.UIScaleObj or Window.UIElements.Main:FindFirstChildOfClass("UIScale")
 		if winScale then
-			Tween(winScale, dur, { Scale = 0.94 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			Tween(winScale, dur, { Scale = targetScale * 0.94 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 		else
 			Tween(Window.UIElements.Main, dur, {
 				Size = UDim2.new(Window.Size.X.Scale, Window.Size.X.Offset, 0, 0),
@@ -1811,25 +1914,19 @@ return function(Config)
 	end
 
 	function Window:SetUIScale(v)
-		local clamped = math.clamp(tonumber(v) or 1, 0.3, 2)
-		Config.ArkxiUI.UIScale = clamped
-		if Creator.SetUIScale then
-			Creator.SetUIScale(clamped)
-		else
-			Creator.UIScale = clamped
-		end
-		Tween(Config.ArkxiUI.UIScaleObj, 0.2, { Scale = clamped }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-		if Config.ArkxiUI.DropdownScaleObj then
-			Config.ArkxiUI.DropdownScaleObj.Scale = clamped
-		end
+		Window._userScale = math.clamp(tonumber(v) or 1, 0.3, 2)
+		ApplyEffectiveScale(false)
 		return Window
 	end
 
 	function Window:SetToTheCenter()
+		Window._userPositioned = false
+		local centerPos = GetCenterPosition()
+		Window.Position = centerPos
 		Tween(
 			Window.UIElements.Main,
 			0.45,
-			{ Position = UDim2.new(0.5, 0, 0.5, 0) },
+			{ Position = centerPos },
 			Enum.EasingStyle.Quint,
 			Enum.EasingDirection.Out
 		):Play()
@@ -1842,7 +1939,7 @@ return function(Config)
 
 	do
 		local vpConn = nil
-		local function applyAutoScale()
+		local function applyAutoScale(instant)
 			local cam = GetCurrentCamera()
 			if not cam or Window.Destroyed then
 				return
@@ -1854,20 +1951,20 @@ return function(Config)
 				Window.CanResize = not compact
 			end
 
-			if not Window.IsFullscreen and Window.AutoScale then
-				local Margin = 32
-				local topInset = GetGuiTopInset()
-				local wSize = Vector2.new(Window.Size.X.Offset, Window.Size.Y.Offset)
-				if wSize.X <= 0 or wSize.Y <= 0 then
-					return
+			if not Window.IsFullscreen then
+				local newFit = ComputeFitScale()
+				local prevFit = Window._fitScale or 1
+				Window._fitScale = newFit
+				Window.FitScale = newFit
+				local targetEffective = GetTargetScale()
+				local currentScale = Window:GetUIScale() or 1
+				if instant or math.abs(newFit - prevFit) > 0.005 or math.abs(targetEffective - currentScale) > 0.005 then
+					ApplyEffectiveScale(instant == true)
 				end
-				local AvailableWidth = math.max(200, ViewportSize.X - (Margin * 2))
-				local AvailableHeight = math.max(160, ViewportSize.Y - topInset - (Margin * 2))
-
-				local FinalScale = math.clamp(math.min(AvailableWidth / wSize.X, AvailableHeight / wSize.Y), 0.3, 1.0)
-				local CurrentScale = Window:GetUIScale() or 1
-				if math.abs(FinalScale - CurrentScale) > 0.04 then
-					Window:SetUIScale(FinalScale)
+				if not Window._userPositioned then
+					local centerPos = GetCenterPosition()
+					Window.Position = centerPos
+					Window.UIElements.Main.Position = centerPos
 				end
 			end
 		end
@@ -1879,9 +1976,11 @@ return function(Config)
 			end
 			local cam = GetCurrentCamera()
 			if cam then
-				vpConn = Creator.AddSignal(cam:GetPropertyChangedSignal("ViewportSize"), applyAutoScale)
+				vpConn = Creator.AddSignal(cam:GetPropertyChangedSignal("ViewportSize"), function()
+					applyAutoScale(false)
+				end)
 			end
-			applyAutoScale()
+			applyAutoScale(true)
 		end
 
 		bindCamera()

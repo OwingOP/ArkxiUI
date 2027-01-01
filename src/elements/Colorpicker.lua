@@ -35,6 +35,16 @@ local function ToGuiPosition(inputPos, screenGui)
 	return Vector2.new(inputPos.X, y)
 end
 
+local function ResolveScreenGui(inst, fallback)
+	local sg = nil
+	if inst and inst.FindFirstAncestorOfClass then
+		pcall(function()
+			sg = inst:FindFirstAncestorOfClass("ScreenGui")
+		end)
+	end
+	return sg or fallback
+end
+
 local function ClampNumber(val, min, max)
 	return math.clamp(tonumber(val) or 0, min, max)
 end
@@ -75,6 +85,18 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 	local activeInput = nil
 	local cleanedUp = false
 	local IsTransparency = Colorpicker.Transparency ~= nil
+	local CurInput = ArkxiUI.GenerateGUID()
+	local ScrollingFrameParent = Config.Tab and Config.Tab.UIElements and Config.Tab.UIElements.ContainerFrame
+	local prevScrollingEnabled = nil
+
+	local function RestoreTabScroll()
+		if prevScrollingEnabled ~= nil then
+			if ScrollingFrameParent and ScrollingFrameParent.Parent then
+				ScrollingFrameParent.ScrollingEnabled = prevScrollingEnabled
+			end
+			prevScrollingEnabled = nil
+		end
+	end
 
 	local function ResolveAlpha(transparencyOverride)
 		local alpha = Colorpicker.Transparency
@@ -95,6 +117,10 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		ActiveSlider = nil
 		activeInput = nil
 		Config.IsShowed = false
+		RestoreTabScroll()
+		if ArkxiUI.CurrentInput == CurInput then
+			ArkxiUI.CurrentInput = nil
+		end
 		for i = #Connections, 1, -1 do
 			local conn = Connections[i]
 			Connections[i] = nil
@@ -126,29 +152,40 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 	local ColorpickerFrame = ColorpickerModule.Create(nil, "Dialog", Window, ArkxiUI, Window.UIElements.Main.Main)
 
 	Colorpicker.ColorpickerFrame = ColorpickerFrame
-	ColorpickerFrame.UIElements.Main.Size = UDim2.new(1, 0, 0, 0)
+
+	local padding = ColorpickerFrame.UIPadding or 14
+	local dialogW = IsTransparency and 372 or 342
+	local contentH = 216
+	local buttonsY = 222
+	local buttonsH = 36
+	local outerW = dialogW + padding * 2
+	local outerH = buttonsY + buttonsH + padding * 2
+	local inputsX = IsTransparency and 204 or 182
+	local inputsW = dialogW - inputsX
+
+	ColorpickerFrame.UIElements.Main.AutomaticSize = "None"
+	ColorpickerFrame.UIElements.Main.Size = UDim2.fromOffset(outerW, outerH)
+	if ColorpickerFrame.UIElements.MainContainer then
+		ColorpickerFrame.UIElements.MainContainer.AutomaticSize = "None"
+		ColorpickerFrame.UIElements.MainContainer.Size = UDim2.fromOffset(outerW, outerH)
+	end
 
 	local Hue, Sat, Vib = Colorpicker.Hue, Colorpicker.Sat, Colorpicker.Vib
 
 	Colorpicker.UIElements.Title = New("TextLabel", {
 		Text = Colorpicker.Title or "Colorpicker",
-		TextSize = 18,
+		TextSize = 16,
 		FontFace = Font.new(Creator.Font, Enum.FontWeight.SemiBold),
 		TextXAlignment = "Left",
-		Size = UDim2.new(0, 0, 0, 0),
-		AutomaticSize = "Y",
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		Size = UDim2.fromOffset(dialogW, 24),
+		Position = UDim2.fromOffset(0, 0),
+		AutomaticSize = "None",
 		ThemeTag = {
 			TextColor3 = "Text",
 		},
 		BackgroundTransparency = 1,
 		Parent = ColorpickerFrame.UIElements.Main,
-	}, {
-		New("UIPadding", {
-			PaddingTop = UDim.new(0, Colorpicker.TextPadding / 2),
-			PaddingLeft = UDim.new(0, Colorpicker.TextPadding / 2),
-			PaddingRight = UDim.new(0, Colorpicker.TextPadding / 2),
-			PaddingBottom = UDim.new(0, Colorpicker.TextPadding / 2),
-		}),
 	})
 
 	local SatCursor = New("Frame", {
@@ -171,8 +208,8 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 	})
 
 	local SatVibMap = New("ImageLabel", {
-		Size = UDim2.fromOffset(160, 158),
-		Position = UDim2.fromOffset(0, 40 + Colorpicker.TextPadding),
+		Size = UDim2.fromOffset(148, 148),
+		Position = UDim2.fromOffset(0, 32),
 		Image = "rbxassetid://4155801252",
 		BackgroundColor3 = Color3.fromHSV(Hue, 1, 1),
 		BackgroundTransparency = 0,
@@ -195,15 +232,15 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 	Colorpicker.UIElements.SatVibMap = SatVibMap
 
 	Colorpicker.UIElements.Inputs = New("Frame", {
-		AutomaticSize = "XY",
-		Size = UDim2.new(0, 0, 0, 0),
-		Position = UDim2.fromOffset(IsTransparency and 240 or 210, 40 + Colorpicker.TextPadding),
+		Size = UDim2.fromOffset(inputsW, contentH - 32),
+		Position = UDim2.fromOffset(inputsX, 32),
 		BackgroundTransparency = 1,
 		Parent = ColorpickerFrame.UIElements.Main,
 	}, {
 		New("UIListLayout", {
-			Padding = UDim.new(0, 6),
+			Padding = UDim.new(0, 5),
 			FillDirection = "Vertical",
+			SortOrder = Enum.SortOrder.LayoutOrder,
 		}),
 	})
 
@@ -215,7 +252,7 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		BackgroundTransparency = initialAlpha,
 	}, {
 		New("UICorner", {
-			CornerRadius = UDim.new(0, 8),
+			CornerRadius = UDim.new(0, 6),
 		}),
 	})
 
@@ -225,14 +262,14 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		ScaleType = Enum.ScaleType.Tile,
 		TileSize = UDim2.fromOffset(40, 40),
 		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(85, 208 + Colorpicker.TextPadding),
-		Size = UDim2.fromOffset(75, 24),
+		Position = UDim2.fromOffset(78, 188),
+		Size = UDim2.fromOffset(70, 22),
 		Parent = ColorpickerFrame.UIElements.Main,
 	}, {
 		New("UICorner", {
-			CornerRadius = UDim.new(0, 8),
+			CornerRadius = UDim.new(0, 6),
 		}),
-		Creator.NewRoundFrame(8, "SquircleOutline", {
+		Creator.NewRoundFrame(6, "SquircleOutline", {
 			ThemeTag = {
 				ImageColor3 = "Outline",
 			},
@@ -250,7 +287,7 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		ZIndex = 2,
 	}, {
 		New("UICorner", {
-			CornerRadius = UDim.new(0, 8),
+			CornerRadius = UDim.new(0, 6),
 		}),
 	})
 
@@ -260,14 +297,14 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		ScaleType = Enum.ScaleType.Tile,
 		TileSize = UDim2.fromOffset(40, 40),
 		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(0, 208 + Colorpicker.TextPadding),
-		Size = UDim2.fromOffset(75, 24),
+		Position = UDim2.fromOffset(0, 188),
+		Size = UDim2.fromOffset(70, 22),
 		Parent = ColorpickerFrame.UIElements.Main,
 	}, {
 		New("UICorner", {
-			CornerRadius = UDim.new(0, 8),
+			CornerRadius = UDim.new(0, 6),
 		}),
-		Creator.NewRoundFrame(8, "SquircleOutline", {
+		Creator.NewRoundFrame(6, "SquircleOutline", {
 			ThemeTag = {
 				ImageColor3 = "Outline",
 			},
@@ -309,7 +346,7 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 	})
 
 	local HueHitbox = New("Frame", {
-		Size = UDim2.new(0, 44, 1, 16),
+		Size = UDim2.new(0, 32, 1, 12),
 		Position = UDim2.new(0.5, 0, 0.5, 0),
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		BackgroundTransparency = 1,
@@ -319,12 +356,18 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 	})
 
 	local HueSlider = New("Frame", {
-		Size = UDim2.fromOffset(6, 192),
-		Position = UDim2.fromOffset(180, 40 + Colorpicker.TextPadding),
+		Size = UDim2.fromOffset(10, 148),
+		Position = UDim2.fromOffset(158, 32),
 		Parent = ColorpickerFrame.UIElements.Main,
 	}, {
 		New("UICorner", {
 			CornerRadius = UDim.new(1, 0),
+		}),
+		New("UIStroke", {
+			Thickness = 1,
+			Transparency = 0.35,
+			Color = Color3.fromHex("#2E2E33"),
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 		}),
 		New("UIGradient", {
 			Color = ColorSequence.new(SequenceTable),
@@ -333,27 +376,47 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		HueDragHolder,
 		HueHitbox,
 	})
+	Colorpicker.UIElements.Hue = HueSlider
 
 	local function CreateNewInput(Title, Value)
-		local InputFrame = CreateInput(Title, nil, Colorpicker.UIElements.Inputs, nil, nil, nil, nil, nil, true)
+		local InputFrame = CreateInput(Title, nil, Colorpicker.UIElements.Inputs, nil, nil, nil, 7, nil, true)
 
 		New("TextLabel", {
 			BackgroundTransparency = 1,
 			TextTransparency = 0.3,
-			TextSize = 12,
+			TextSize = 11,
 			FontFace = Font.new(Creator.Font, Enum.FontWeight.Medium),
 			AutomaticSize = "XY",
 			ThemeTag = {
 				TextColor3 = "Placeholder",
 			},
 			AnchorPoint = Vector2.new(1, 0.5),
-			Position = UDim2.new(1, -12, 0.5, 0),
+			Position = UDim2.new(1, -10, 0.5, 0),
+			ZIndex = 3,
 			Parent = InputFrame.Frame,
 			Text = Title,
 		})
 
-		InputFrame.Frame.Frame.TextBox.Text = tostring(Value)
-		InputFrame.Size = UDim2.new(0, 148, 0, 44)
+		local surface = InputFrame.Frame and InputFrame.Frame.Frame
+		if surface and surface.FindFirstChild then
+			local outline = surface:FindFirstChild("Outline")
+			if outline then
+				outline.Transparency = 0
+				outline.Color = Color3.fromHex("#2E2E33")
+			end
+		end
+		if surface and surface.FindFirstChildOfClass then
+			local inPad = surface:FindFirstChildOfClass("UIPadding")
+			if inPad then
+				inPad.PaddingLeft = UDim.new(0, 10)
+				inPad.PaddingRight = UDim.new(0, 28)
+			end
+		end
+
+		local textBox = InputFrame.Frame.Frame.TextBox
+		textBox.TextSize = 12
+		textBox.Text = tostring(Value)
+		InputFrame.Size = UDim2.fromOffset(inputsW, 28)
 
 		return InputFrame
 	end
@@ -369,9 +432,9 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 	end
 
 	local ButtonsContent = New("Frame", {
-		Size = UDim2.new(0, 0, 0, 44),
-		AutomaticSize = "Y",
-		Position = UDim2.new(0, 0, 0, 260 + Colorpicker.TextPadding),
+		Size = UDim2.fromOffset(dialogW, buttonsH),
+		AutomaticSize = "None",
+		Position = UDim2.fromOffset(0, buttonsY),
 		BackgroundTransparency = 1,
 		Parent = ColorpickerFrame.UIElements.Main,
 		LayoutOrder = 4,
@@ -379,16 +442,11 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		New("UIListLayout", {
 			Padding = UDim.new(0, 8),
 			FillDirection = "Horizontal",
-			HorizontalAlignment = "Right",
+			HorizontalAlignment = "Center",
+			VerticalAlignment = "Center",
 		}),
 	})
-
-	Track(Creator.AddSignal(ColorpickerFrame.UIElements.Main:GetPropertyChangedSignal("AbsoluteSize"), function()
-		local scale = GetUIScale()
-		local innerW = math.max(ColorpickerFrame.UIElements.Main.AbsoluteSize.X / scale - (ColorpickerFrame.UIPadding * 2), 180)
-		Colorpicker.UIElements.Title.Size = UDim2.new(0, innerW, 0, 0)
-		ButtonsContent.Size = UDim2.new(0, innerW, 0, 44)
-	end))
+	Colorpicker.UIElements.Buttons = ButtonsContent
 
 	local Buttons = {
 		{
@@ -422,8 +480,14 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 			ColorpickerFrame,
 			true
 		)
-		ButtonFrame.Size = UDim2.new(0.5, -4, 0, 44)
+		ButtonFrame.Size = UDim2.new(0.5, -4, 0, buttonsH)
 		ButtonFrame.AutomaticSize = "None"
+		if ButtonFrame.FindFirstChildOfClass then
+			local constraint = ButtonFrame:FindFirstChildOfClass("UISizeConstraint")
+			if constraint then
+				constraint.MinSize = Vector2.new(44, buttonsH)
+			end
+		end
 	end
 
 	local TransparencySlider, TransparencyDrag, TransparencyColor, TransparencyHitbox
@@ -469,7 +533,7 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		})
 
 		TransparencyHitbox = New("Frame", {
-			Size = UDim2.new(0, 44, 1, 16),
+			Size = UDim2.new(0, 32, 1, 12),
 			Position = UDim2.new(0.5, 0, 0.5, 0),
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			BackgroundTransparency = 1,
@@ -479,13 +543,19 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		})
 
 		TransparencySlider = New("Frame", {
-			Size = UDim2.fromOffset(6, 192),
-			Position = UDim2.fromOffset(212, 40 + Colorpicker.TextPadding),
+			Size = UDim2.fromOffset(10, 148),
+			Position = UDim2.fromOffset(180, 32),
 			Parent = ColorpickerFrame.UIElements.Main,
 			BackgroundTransparency = 1,
 		}, {
 			New("UICorner", {
 				CornerRadius = UDim.new(1, 0),
+			}),
+			New("UIStroke", {
+				Thickness = 1,
+				Transparency = 0.35,
+				Color = Color3.fromHex("#2E2E33"),
+				ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 			}),
 			New("ImageLabel", {
 				Image = "rbxassetid://14204231522",
@@ -503,6 +573,7 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 			TransparencyDragHolder,
 			TransparencyHitbox,
 		})
+		Colorpicker.UIElements.Transparency = TransparencySlider
 	end
 
 	function Colorpicker:Round(Number, Factor)
@@ -633,19 +704,6 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		Colorpicker:Update()
 	end
 
-	local CurInput = ArkxiUI.GenerateGUID()
-	local ScrollingFrameParent = Config.Tab and Config.Tab.UIElements and Config.Tab.UIElements.ContainerFrame
-	local prevScrollingEnabled = nil
-
-	local function RestoreTabScroll()
-		if prevScrollingEnabled ~= nil then
-			if ScrollingFrameParent and ScrollingFrameParent.Parent then
-				ScrollingFrameParent.ScrollingEnabled = prevScrollingEnabled
-			end
-			prevScrollingEnabled = nil
-		end
-	end
-
 	local function BeginSliderDrag(sliderName, input, updater)
 		if
 			input.UserInputType ~= Enum.UserInputType.MouseButton1
@@ -668,7 +726,8 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 			end
 			ScrollingFrameParent.ScrollingEnabled = false
 		end
-		updater(ToGuiPosition(input.Position, ArkxiUI.ScreenGui))
+		local sg = ResolveScreenGui(ColorpickerFrame.UIElements.Main, ArkxiUI.ScreenGui)
+		updater(ToGuiPosition(input.Position, sg))
 	end
 
 	Track(Creator.AddSignal(UserInputService.InputChanged, function(input)
@@ -686,7 +745,8 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 			end
 		end
 
-		local guiPos = ToGuiPosition(input.Position, ArkxiUI.ScreenGui)
+		local sg = ResolveScreenGui(ColorpickerFrame.UIElements.Main, ArkxiUI.ScreenGui)
+		local guiPos = ToGuiPosition(input.Position, sg)
 		if ActiveSlider == "SatVib" then
 			UpdateSatVib(guiPos)
 		elseif ActiveSlider == "Hue" then

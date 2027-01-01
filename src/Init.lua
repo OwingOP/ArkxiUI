@@ -24,6 +24,7 @@ local ArkxiUI = {
 	CreateWindow = nil,
 
 	CurrentInput = nil,
+	_inputLock = nil,
 }
 
 local cloneref = (cloneref or clonereference or function(instance)
@@ -44,6 +45,47 @@ end
 
 local CurInput = ArkxiUI.GenerateGUID()
 
+function ArkxiUI:ClaimInput(token, inputObj, onForceRelease)
+	local lock = self._inputLock
+	if lock and lock.token ~= token then
+		local state = nil
+		if lock.input ~= nil then
+			local ok, s = pcall(function()
+				return lock.input.UserInputState
+			end)
+			if ok then
+				state = s
+			end
+		end
+		local isDead = (lock.input == nil)
+			or (state == Enum.UserInputState.End)
+			or (state == Enum.UserInputState.Cancel)
+		if not isDead then
+			return false
+		end
+		if type(lock.release) == "function" then
+			pcall(lock.release)
+		end
+	end
+	self._inputLock = {
+		token = token,
+		input = inputObj,
+		release = onForceRelease,
+		startedAt = os.clock(),
+	}
+	self.CurrentInput = token
+	return true
+end
+
+function ArkxiUI:ReleaseInput(token)
+	if self._inputLock and self._inputLock.token == token then
+		self._inputLock = nil
+	end
+	if self.CurrentInput == token then
+		self.CurrentInput = nil
+	end
+end
+
 ArkxiUI.Creator.AddSignal(UserInputService.InputBegan, function(Input, GameProcessed)
 	--[[if GameProcessed then
 		return
@@ -54,23 +96,28 @@ ArkxiUI.Creator.AddSignal(UserInputService.InputBegan, function(Input, GameProce
 			Input.UserInputType == Enum.UserInputType.MouseButton1
 			or Input.UserInputType == Enum.UserInputType.Touch
 		then
-			if ArkxiUI.CurrentInput and ArkxiUI.CurrentInput ~= CurInput then
-				return
+			local state = Input.UserInputState
+			if state ~= Enum.UserInputState.End and state ~= Enum.UserInputState.Cancel then
+				ArkxiUI:ClaimInput(CurInput, Input)
 			end
-
-			ArkxiUI.CurrentInput = CurInput
 		end
 	end)
 end)
 ArkxiUI.Creator.AddSignal(UserInputService.InputEnded, function(Input, GameProcessed)
 	if Input.UserInputType == Enum.UserInputType.MouseButton1 or Input.UserInputType == Enum.UserInputType.Touch then
-		if ArkxiUI.CurrentInput and ArkxiUI.CurrentInput ~= CurInput then
-			return
-		end
-
-		ArkxiUI.CurrentInput = nil
+		ArkxiUI:ReleaseInput(CurInput)
 	end
 end)
+if UserInputService.WindowFocusReleased then
+	ArkxiUI.Creator.AddSignal(UserInputService.WindowFocusReleased, function()
+		local lock = ArkxiUI._inputLock
+		ArkxiUI._inputLock = nil
+		ArkxiUI.CurrentInput = nil
+		if lock and type(lock.release) == "function" then
+			pcall(lock.release)
+		end
+	end)
+end
 
 local LocalPlayer = Players.LocalPlayer or nil
 

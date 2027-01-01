@@ -1909,6 +1909,20 @@ function Creator.Drag(mainFrame, dragFrames, ondrag, dragFadeOpts)
 		}):Play()
 	end
 
+	local function cancelDrag()
+		if not dragging then
+			return
+		end
+		dragging = false
+		activeInput = nil
+		currentDragFrame = nil
+		applyDragFade(false)
+
+		if ondrag and typeof(ondrag) == "function" then
+			ondrag(false, nil)
+		end
+	end
+
 	for _, dragFrame in pairs(dragFrames) do
 		if dragFrame then
 			trackDragConn(dragFrame.InputBegan, function(input)
@@ -1920,11 +1934,16 @@ function Creator.Drag(mainFrame, dragFrames, ondrag, dragFadeOpts)
 					input.UserInputType == Enum.UserInputType.MouseButton1
 					or input.UserInputType == Enum.UserInputType.Touch
 				then
-					if ArkxiUI and ArkxiUI.CurrentInput and ArkxiUI.CurrentInput ~= CurInput then
-						return
+					if ArkxiUI and type(ArkxiUI.ClaimInput) == "function" then
+						if not ArkxiUI:ClaimInput(CurInput, input, cancelDrag) then
+							return
+						end
+					elseif ArkxiUI then
+						if ArkxiUI.CurrentInput and ArkxiUI.CurrentInput ~= CurInput then
+							return
+						end
+						ArkxiUI.CurrentInput = CurInput
 					end
-
-					ArkxiUI.CurrentInput = CurInput
 
 					dragging = true
 					activeInput = input
@@ -1972,7 +1991,11 @@ function Creator.Drag(mainFrame, dragFrames, ondrag, dragFadeOpts)
 				and input.UserInputType == Enum.UserInputType.MouseButton1
 			)
 		then
-			ArkxiUI.CurrentInput = nil
+			if ArkxiUI and type(ArkxiUI.ReleaseInput) == "function" then
+				ArkxiUI:ReleaseInput(CurInput)
+			elseif ArkxiUI and ArkxiUI.CurrentInput == CurInput then
+				ArkxiUI.CurrentInput = nil
+			end
 			dragging = false
 			activeInput = nil
 			currentDragFrame = nil
@@ -1993,7 +2016,9 @@ function Creator.Drag(mainFrame, dragFrames, ondrag, dragFadeOpts)
 			return
 		end
 		destroyed = true
-		if ArkxiUI and ArkxiUI.CurrentInput == CurInput then
+		if ArkxiUI and type(ArkxiUI.ReleaseInput) == "function" then
+			ArkxiUI:ReleaseInput(CurInput)
+		elseif ArkxiUI and ArkxiUI.CurrentInput == CurInput then
 			ArkxiUI.CurrentInput = nil
 		end
 		dragging = false
@@ -3902,6 +3927,7 @@ local cloneref = (cloneref or clonereference or function(instance)
 end)
 
 local UserInputService = cloneref(game:GetService("UserInputService"))
+local GuiService = cloneref(game:GetService("GuiService"))
 
 local Creator = __arkxi_mods.load("src/modules/Creator.lua")
 local New = Creator.New
@@ -3911,6 +3937,28 @@ local DialogModule = {
 	Holder = nil,
 	Parent = nil,
 }
+
+local function GetViewportSize()
+	local vp = Vector2.new(1280, 720)
+	pcall(function()
+		local cam = workspace.CurrentCamera
+		if cam and cam.ViewportSize and cam.ViewportSize.X > 0 and cam.ViewportSize.Y > 0 then
+			vp = cam.ViewportSize
+		end
+	end)
+	return vp
+end
+
+local function GetGuiInsetTop()
+	local top = 0
+	pcall(function()
+		local inset = GuiService:GetGuiInset()
+		if inset and typeof(inset.Y) == "number" then
+			top = inset.Y
+		end
+	end)
+	return top
+end
 
 function DialogModule.Create(Key, Type, Window, ArkxiUI, Parent)
 	local Dialog = {
@@ -3992,11 +4040,14 @@ function DialogModule.Create(Key, Type, Window, ArkxiUI, Parent)
 	local DialogScale = New("UIScale", {
 		Scale = 0.96,
 	})
+	Dialog.UIElements.Scale = DialogScale
+
+	local targetScale = 1
 
 	Dialog.UIElements.MainContainer = Creator.NewRoundFrame(Dialog.UICorner, "Squircle", {
 		Visible = false,
 		ImageTransparency = Key and 0 or 1,
-		Parent = Parent or Dialog.UIElements.FullScreen,
+		Parent = (not Key and Dialog.UIElements.FullScreen) or Parent,
 		Position = UDim2.new(0.5, 0, 0.5, 0),
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		AutomaticSize = "XY",
@@ -4019,12 +4070,89 @@ function DialogModule.Create(Key, Type, Window, ArkxiUI, Parent)
 		Dialog.UIElements.Main,
 	})
 
+	local function getHostScale()
+		local winMain = Window and Window.UIElements and Window.UIElements.Main and Window.UIElements.Main.Main
+		local host = (not Key and Dialog.UIElements.FullScreen and Dialog.UIElements.FullScreen.Parent)
+			or (Dialog.UIElements.MainContainer and Dialog.UIElements.MainContainer.Parent)
+		if winMain and host == winMain and Window.GetUIScale then
+			local ok, s = pcall(function()
+				return Window:GetUIScale()
+			end)
+			if ok and typeof(s) == "number" and s > 0 then
+				return s
+			end
+		end
+		return 1
+	end
+
+	local function guardAutoSizeFeedback()
+		local m = Dialog.UIElements.Main
+		local mc = Dialog.UIElements.MainContainer
+		if not (m and mc and m.Size) then
+			return
+		end
+		local mcAuto = mc.AutomaticSize
+		if m.Size.X.Scale > 0 and (mcAuto == Enum.AutomaticSize.XY or mcAuto == "XY" or mcAuto == Enum.AutomaticSize.X or mcAuto == "X") then
+			local vp = GetViewportSize()
+			local fallbackW = math.min(math.max(vp.X - 48, 260), 380)
+			m.Size = UDim2.new(0, fallbackW, 0, m.Size.Y.Offset)
+		end
+	end
+
+	local function computeFitScale()
+		guardAutoSizeFeedback()
+		local vp = GetViewportSize()
+		local insetTop = GetGuiInsetTop()
+		local maxW = math.max(vp.X - 32, 200)
+		local maxH = math.max(vp.Y - insetTop - 24, 180)
+		local mc = Dialog.UIElements.MainContainer
+		local m = Dialog.UIElements.Main
+		local dw, dh = 0, 0
+
+		if mc and mc.Size and mc.Size.X.Scale == 0 and mc.Size.Y.Scale == 0 and mc.Size.X.Offset > 0 and mc.Size.Y.Offset > 0 then
+			dw, dh = mc.Size.X.Offset, mc.Size.Y.Offset
+		elseif m and m.Size and m.Size.X.Scale == 0 and m.Size.Y.Scale == 0 and m.Size.X.Offset > 0 and m.Size.Y.Offset > 0 then
+			dw, dh = m.Size.X.Offset, m.Size.Y.Offset
+		else
+			local curScale = (DialogScale and DialogScale.Scale and DialogScale.Scale > 0.05) and DialogScale.Scale or 1
+			if mc and mc.AbsoluteSize and mc.AbsoluteSize.X > 0 and mc.AbsoluteSize.Y > 0 then
+				dw, dh = mc.AbsoluteSize.X / curScale, mc.AbsoluteSize.Y / curScale
+			elseif m and m.AbsoluteSize and m.AbsoluteSize.X > 0 and m.AbsoluteSize.Y > 0 then
+				dw, dh = m.AbsoluteSize.X / curScale, m.AbsoluteSize.Y / curScale
+			end
+		end
+
+		if dw > 0 and dh > 0 then
+			local hostScale = getHostScale()
+			targetScale = math.clamp(math.min(1, maxW / math.max(dw * hostScale, 1), maxH / math.max(dh * hostScale, 1)), 0.45, 1)
+		else
+			targetScale = 1
+		end
+		return targetScale
+	end
+
+	function Dialog:FitToViewport()
+		local s = computeFitScale()
+		if DialogScale and not Dialog.Closed then
+			DialogScale.Scale = s
+		end
+		return s
+	end
+
+	function Dialog:GetTargetScale()
+		return targetScale
+	end
+
 	function Dialog:OnClose(fn)
 		Dialog.OnCloseCallback = fn
 	end
 
 	function Dialog:Open()
 		Dialog.Closed = false
+		computeFitScale()
+		if DialogScale then
+			DialogScale.Scale = targetScale * 0.96
+		end
 		if not Key and Dialog.UIElements.FullScreen then
 			Dialog.UIElements.FullScreen.Visible = true
 			Dialog.UIElements.FullScreen.Active = true
@@ -4045,6 +4173,19 @@ function DialogModule.Create(Key, Type, Window, ArkxiUI, Parent)
 				end
 			end))
 		end
+		pcall(function()
+			local cam = workspace.CurrentCamera
+			if cam and cam.GetPropertyChangedSignal then
+				table.insert(dismissConns, Creator.AddSignal(cam:GetPropertyChangedSignal("ViewportSize"), function()
+					if not Dialog.Closed then
+						Dialog:FitToViewport()
+					end
+				end))
+			end
+		end)
+		if Dialog.UIElements.MainContainer and Dialog.UIElements.MainContainer.Destroying then
+			table.insert(dismissConns, Creator.AddSignal(Dialog.UIElements.MainContainer.Destroying, cleanupDismiss))
+		end
 
 		local openDur = getDur(0.14)
 		task.spawn(function()
@@ -4060,10 +4201,19 @@ function DialogModule.Create(Key, Type, Window, ArkxiUI, Parent)
 				targetAlpha = 0
 			end
 			Tween(Dialog.UIElements.MainContainer, openDur, { ImageTransparency = targetAlpha }):Play()
-			Tween(DialogScale, openDur, { Scale = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			Tween(DialogScale, openDur, { Scale = targetScale }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 			task.delay(getDur(0.03), function()
 				if not Dialog.Closed and Dialog.UIElements.Main then
 					Dialog.UIElements.Main.Visible = true
+					task.defer(function()
+						if not Dialog.Closed then
+							local prev = targetScale
+							local updated = computeFitScale()
+							if math.abs(updated - prev) > 0.005 then
+								Tween(DialogScale, getDur(0.12), { Scale = updated }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+							end
+						end
+					end)
 				end
 			end)
 		end)
@@ -4092,13 +4242,16 @@ function DialogModule.Create(Key, Type, Window, ArkxiUI, Parent)
 		end
 		if Dialog.UIElements.MainContainer then
 			Tween(Dialog.UIElements.MainContainer, closeDur, { ImageTransparency = 1 }):Play()
-			Tween(DialogScale, closeDur, { Scale = 0.96 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			Tween(DialogScale, closeDur, { Scale = targetScale * 0.96 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 		end
 
 		task.delay(closeDur + 0.02, function()
 			if not Key then
 				if Dialog.UIElements.FullScreen then
 					Dialog.UIElements.FullScreen:Destroy()
+				end
+				if Dialog.UIElements.MainContainer and Dialog.UIElements.MainContainer.Parent then
+					Dialog.UIElements.MainContainer:Destroy()
 				end
 			else
 				if Dialog.UIElements.MainContainer then
@@ -8630,14 +8783,39 @@ function Toggle.New(Value, Icon, IconSize, Parent, Callback, NewElement, Config)
 			if resetWindowFlag ~= false and Window then
 				Window.IsToggleDragging = false
 			end
-			if resetWindowFlag ~= false and ArkxiUI and (not activeOwnerToken or ArkxiUI.CurrentInput == activeOwnerToken) then
-				ArkxiUI.CurrentInput = nil
+			if resetWindowFlag ~= false and ArkxiUI then
+				if type(ArkxiUI.ReleaseInput) == "function" then
+					if activeOwnerToken then
+						ArkxiUI:ReleaseInput(activeOwnerToken)
+					end
+				elseif not activeOwnerToken or ArkxiUI.CurrentInput == activeOwnerToken then
+					ArkxiUI.CurrentInput = nil
+				end
 			end
-			activeOwnerToken = nil
+			if resetWindowFlag ~= false then
+				activeOwnerToken = nil
+			end
 		end
 	end
 
-	local function ApplyVisualState(toggled, instant)
+	local ApplyVisualState
+
+	function ToggleObj:ForceCancelDrag()
+		if not isThisDragging and not dragConnection and not endConnection then
+			return
+		end
+		CleanupDrag(true)
+		if not destroyed then
+			if not ReducedMotion() then
+				Tween(ThumbBar.UIScale, 0.2, { Scale = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			else
+				ThumbBar.UIScale.Scale = 1
+			end
+			ApplyVisualState(CurrentValue, false)
+		end
+	end
+
+	ApplyVisualState = function(toggled, instant)
 		local trackOn, thumbOn = GetOnColors()
 		local trackOff, thumbOff = GetOffColors()
 		local targetX = toggled and (TrackWidth - ThumbWidth - ThumbPadding) or ThumbPadding
@@ -8760,6 +8938,7 @@ function Toggle.New(Value, Icon, IconSize, Parent, Callback, NewElement, Config)
 		end
 
 		CleanupDrag(false)
+		activeOwnerToken = ownerToken
 		isThisDragging = true
 
 		dragConnection = UserInputService.InputChanged:Connect(function(inputChanged)
@@ -9197,12 +9376,23 @@ function Element:New(Config)
 						or Input.UserInputType == Enum.UserInputType.Touch
 					)
 				then
-					if Config.ArkxiUI.CurrentInput and Config.ArkxiUI.CurrentInput ~= CurInput then
-						-- Prevent permanently stuck CurrentInput from locking all toggles
-						Config.ArkxiUI.CurrentInput = nil
+					local ui = Config.ArkxiUI
+					if type(ui.ClaimInput) == "function" then
+						local claimed = ui:ClaimInput(CurInput, Input, function()
+							if ToggleFunc.ForceCancelDrag then
+								ToggleFunc:ForceCancelDrag()
+							end
+						end)
+						if not claimed then
+							return
+						end
+					else
+						if ui.CurrentInput and ui.CurrentInput ~= CurInput then
+							return
+						end
+						ui.CurrentInput = CurInput
 					end
 
-					Config.ArkxiUI.CurrentInput = CurInput
 					ToggleFunc:Animate(Input, Toggle, CurInput)
 				end
 			end)
@@ -9725,8 +9915,8 @@ end
 function ScrollWheel.New(_, Config)
 	Config = Config or {}
 	local Values = (type(Config.Values) == "table" and Config.Values) or { "One", "Two", "Three" }
-	local RowH = math.max(tonumber(Config.RowHeight) or 34, 26)
-	local VisibleRows = 5
+	local RowH = math.max(tonumber(Config.RowHeight) or 28, 24)
+	local VisibleRows = math.max(tonumber(Config.VisibleRows) or 3, 1)
 	local WheelH = tonumber(Config.Height) or (RowH * VisibleRows)
 	local Callback = Config.Callback or function() end
 
@@ -9804,7 +9994,78 @@ function ScrollWheel.New(_, Config)
 				ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 			}),
 		}),
+		New("Frame", {
+			Name = "TopFade",
+			Size = UDim2.new(1, 0, 0, math.floor(WheelH * 0.34)),
+			Position = UDim2.new(0, 0, 0, 0),
+			BackgroundColor3 = Color3.fromHex("#1E1E22"),
+			ThemeTag = {
+				BackgroundColor3 = "Control",
+			},
+			BorderSizePixel = 0,
+			Active = false,
+			ZIndex = 4,
+		}, {
+			New("UICorner", { CornerRadius = UDim.new(0, 9) }),
+			New("UIGradient", {
+				Rotation = 90,
+				Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0),
+					NumberSequenceKeypoint.new(1, 1),
+				}),
+			}),
+		}),
+		New("Frame", {
+			Name = "BottomFade",
+			Size = UDim2.new(1, 0, 0, math.floor(WheelH * 0.34)),
+			AnchorPoint = Vector2.new(0, 1),
+			Position = UDim2.new(0, 0, 1, 0),
+			BackgroundColor3 = Color3.fromHex("#1E1E22"),
+			ThemeTag = {
+				BackgroundColor3 = "Control",
+			},
+			BorderSizePixel = 0,
+			Active = false,
+			ZIndex = 4,
+		}, {
+			New("UICorner", { CornerRadius = UDim.new(0, 9) }),
+			New("UIGradient", {
+				Rotation = 90,
+				Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 1),
+					NumberSequenceKeypoint.new(1, 0),
+				}),
+			}),
+		}),
 	})
+	Element.UIElements.WheelBox = WheelBox
+
+	if FrameObj and FrameObj.UIElements and FrameObj.UIElements.Main then
+		local mainCard = FrameObj.UIElements.Main
+		local padY = 20
+		if mainCard.FindFirstChildOfClass then
+			local uiPad = mainCard:FindFirstChildOfClass("UIPadding")
+			if uiPad then
+				local pt = (uiPad.PaddingTop and uiPad.PaddingTop.Offset) or 0
+				local pb = (uiPad.PaddingBottom and uiPad.PaddingBottom.Offset) or 0
+				padY = math.max(pt + pb, 18)
+			end
+		end
+		local minCardH = WheelH + padY
+		mainCard.Size = UDim2.new(1, 0, 0, minCardH)
+		local sizeConstraint = mainCard.FindFirstChildOfClass and mainCard:FindFirstChildOfClass("UISizeConstraint")
+		if sizeConstraint then
+			local curMinX = (sizeConstraint.MinSize and sizeConstraint.MinSize.X) or 0
+			local curMinY = (sizeConstraint.MinSize and sizeConstraint.MinSize.Y) or 0
+			sizeConstraint.MinSize = Vector2.new(curMinX, math.max(curMinY, minCardH))
+		else
+			New("UISizeConstraint", {
+				Name = "WheelSizeConstraint",
+				MinSize = Vector2.new(0, minCardH),
+				Parent = mainCard,
+			})
+		end
+	end
 
 	local Items = {}
 	local scrollPos = (SelectedIdx - 1) * RowH
@@ -9860,13 +10121,14 @@ function ScrollWheel.New(_, Config)
 
 	local function renderWheel()
 		local radius = WheelH * 0.46
+		local spread = math.max(VisibleRows * 0.5 + 0.35, 1.85)
 		for i, lbl in ipairs(Items) do
 			local distRows = ((i - 1) * RowH - scrollPos) / RowH
-			local norm = math.clamp(distRows / 2.6, -1, 1)
+			local norm = math.clamp(distRows / spread, -1, 1)
 			local theta = norm * (math.pi * 0.5)
 			local yOffset = math.sin(theta) * radius
 			local cosT = math.max(math.cos(theta), 0)
-			lbl.Visible = math.abs(distRows) < 2.8
+			lbl.Visible = math.abs(distRows) < (spread + 0.2)
 			lbl.Position = UDim2.new(0.5, 0, 0.5, yOffset)
 			lbl.TextSize = math.floor(9.5 + 4.5 * cosT + 0.5)
 			lbl.TextTransparency = 1 - (cosT ^ 1.6)
@@ -12643,6 +12905,16 @@ local function ToGuiPosition(inputPos, screenGui)
 	return Vector2.new(inputPos.X, y)
 end
 
+local function ResolveScreenGui(inst, fallback)
+	local sg = nil
+	if inst and inst.FindFirstAncestorOfClass then
+		pcall(function()
+			sg = inst:FindFirstAncestorOfClass("ScreenGui")
+		end)
+	end
+	return sg or fallback
+end
+
 local function ClampNumber(val, min, max)
 	return math.clamp(tonumber(val) or 0, min, max)
 end
@@ -12683,6 +12955,18 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 	local activeInput = nil
 	local cleanedUp = false
 	local IsTransparency = Colorpicker.Transparency ~= nil
+	local CurInput = ArkxiUI.GenerateGUID()
+	local ScrollingFrameParent = Config.Tab and Config.Tab.UIElements and Config.Tab.UIElements.ContainerFrame
+	local prevScrollingEnabled = nil
+
+	local function RestoreTabScroll()
+		if prevScrollingEnabled ~= nil then
+			if ScrollingFrameParent and ScrollingFrameParent.Parent then
+				ScrollingFrameParent.ScrollingEnabled = prevScrollingEnabled
+			end
+			prevScrollingEnabled = nil
+		end
+	end
 
 	local function ResolveAlpha(transparencyOverride)
 		local alpha = Colorpicker.Transparency
@@ -12703,6 +12987,10 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		ActiveSlider = nil
 		activeInput = nil
 		Config.IsShowed = false
+		RestoreTabScroll()
+		if ArkxiUI.CurrentInput == CurInput then
+			ArkxiUI.CurrentInput = nil
+		end
 		for i = #Connections, 1, -1 do
 			local conn = Connections[i]
 			Connections[i] = nil
@@ -12734,29 +13022,40 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 	local ColorpickerFrame = ColorpickerModule.Create(nil, "Dialog", Window, ArkxiUI, Window.UIElements.Main.Main)
 
 	Colorpicker.ColorpickerFrame = ColorpickerFrame
-	ColorpickerFrame.UIElements.Main.Size = UDim2.new(1, 0, 0, 0)
+
+	local padding = ColorpickerFrame.UIPadding or 14
+	local dialogW = IsTransparency and 372 or 342
+	local contentH = 216
+	local buttonsY = 222
+	local buttonsH = 36
+	local outerW = dialogW + padding * 2
+	local outerH = buttonsY + buttonsH + padding * 2
+	local inputsX = IsTransparency and 204 or 182
+	local inputsW = dialogW - inputsX
+
+	ColorpickerFrame.UIElements.Main.AutomaticSize = "None"
+	ColorpickerFrame.UIElements.Main.Size = UDim2.fromOffset(outerW, outerH)
+	if ColorpickerFrame.UIElements.MainContainer then
+		ColorpickerFrame.UIElements.MainContainer.AutomaticSize = "None"
+		ColorpickerFrame.UIElements.MainContainer.Size = UDim2.fromOffset(outerW, outerH)
+	end
 
 	local Hue, Sat, Vib = Colorpicker.Hue, Colorpicker.Sat, Colorpicker.Vib
 
 	Colorpicker.UIElements.Title = New("TextLabel", {
 		Text = Colorpicker.Title or "Colorpicker",
-		TextSize = 18,
+		TextSize = 16,
 		FontFace = Font.new(Creator.Font, Enum.FontWeight.SemiBold),
 		TextXAlignment = "Left",
-		Size = UDim2.new(0, 0, 0, 0),
-		AutomaticSize = "Y",
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		Size = UDim2.fromOffset(dialogW, 24),
+		Position = UDim2.fromOffset(0, 0),
+		AutomaticSize = "None",
 		ThemeTag = {
 			TextColor3 = "Text",
 		},
 		BackgroundTransparency = 1,
 		Parent = ColorpickerFrame.UIElements.Main,
-	}, {
-		New("UIPadding", {
-			PaddingTop = UDim.new(0, Colorpicker.TextPadding / 2),
-			PaddingLeft = UDim.new(0, Colorpicker.TextPadding / 2),
-			PaddingRight = UDim.new(0, Colorpicker.TextPadding / 2),
-			PaddingBottom = UDim.new(0, Colorpicker.TextPadding / 2),
-		}),
 	})
 
 	local SatCursor = New("Frame", {
@@ -12779,8 +13078,8 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 	})
 
 	local SatVibMap = New("ImageLabel", {
-		Size = UDim2.fromOffset(160, 158),
-		Position = UDim2.fromOffset(0, 40 + Colorpicker.TextPadding),
+		Size = UDim2.fromOffset(148, 148),
+		Position = UDim2.fromOffset(0, 32),
 		Image = "rbxassetid://4155801252",
 		BackgroundColor3 = Color3.fromHSV(Hue, 1, 1),
 		BackgroundTransparency = 0,
@@ -12803,15 +13102,15 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 	Colorpicker.UIElements.SatVibMap = SatVibMap
 
 	Colorpicker.UIElements.Inputs = New("Frame", {
-		AutomaticSize = "XY",
-		Size = UDim2.new(0, 0, 0, 0),
-		Position = UDim2.fromOffset(IsTransparency and 240 or 210, 40 + Colorpicker.TextPadding),
+		Size = UDim2.fromOffset(inputsW, contentH - 32),
+		Position = UDim2.fromOffset(inputsX, 32),
 		BackgroundTransparency = 1,
 		Parent = ColorpickerFrame.UIElements.Main,
 	}, {
 		New("UIListLayout", {
-			Padding = UDim.new(0, 6),
+			Padding = UDim.new(0, 5),
 			FillDirection = "Vertical",
+			SortOrder = Enum.SortOrder.LayoutOrder,
 		}),
 	})
 
@@ -12823,7 +13122,7 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		BackgroundTransparency = initialAlpha,
 	}, {
 		New("UICorner", {
-			CornerRadius = UDim.new(0, 8),
+			CornerRadius = UDim.new(0, 6),
 		}),
 	})
 
@@ -12833,14 +13132,14 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		ScaleType = Enum.ScaleType.Tile,
 		TileSize = UDim2.fromOffset(40, 40),
 		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(85, 208 + Colorpicker.TextPadding),
-		Size = UDim2.fromOffset(75, 24),
+		Position = UDim2.fromOffset(78, 188),
+		Size = UDim2.fromOffset(70, 22),
 		Parent = ColorpickerFrame.UIElements.Main,
 	}, {
 		New("UICorner", {
-			CornerRadius = UDim.new(0, 8),
+			CornerRadius = UDim.new(0, 6),
 		}),
-		Creator.NewRoundFrame(8, "SquircleOutline", {
+		Creator.NewRoundFrame(6, "SquircleOutline", {
 			ThemeTag = {
 				ImageColor3 = "Outline",
 			},
@@ -12858,7 +13157,7 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		ZIndex = 2,
 	}, {
 		New("UICorner", {
-			CornerRadius = UDim.new(0, 8),
+			CornerRadius = UDim.new(0, 6),
 		}),
 	})
 
@@ -12868,14 +13167,14 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		ScaleType = Enum.ScaleType.Tile,
 		TileSize = UDim2.fromOffset(40, 40),
 		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(0, 208 + Colorpicker.TextPadding),
-		Size = UDim2.fromOffset(75, 24),
+		Position = UDim2.fromOffset(0, 188),
+		Size = UDim2.fromOffset(70, 22),
 		Parent = ColorpickerFrame.UIElements.Main,
 	}, {
 		New("UICorner", {
-			CornerRadius = UDim.new(0, 8),
+			CornerRadius = UDim.new(0, 6),
 		}),
-		Creator.NewRoundFrame(8, "SquircleOutline", {
+		Creator.NewRoundFrame(6, "SquircleOutline", {
 			ThemeTag = {
 				ImageColor3 = "Outline",
 			},
@@ -12917,7 +13216,7 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 	})
 
 	local HueHitbox = New("Frame", {
-		Size = UDim2.new(0, 44, 1, 16),
+		Size = UDim2.new(0, 32, 1, 12),
 		Position = UDim2.new(0.5, 0, 0.5, 0),
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		BackgroundTransparency = 1,
@@ -12927,12 +13226,18 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 	})
 
 	local HueSlider = New("Frame", {
-		Size = UDim2.fromOffset(6, 192),
-		Position = UDim2.fromOffset(180, 40 + Colorpicker.TextPadding),
+		Size = UDim2.fromOffset(10, 148),
+		Position = UDim2.fromOffset(158, 32),
 		Parent = ColorpickerFrame.UIElements.Main,
 	}, {
 		New("UICorner", {
 			CornerRadius = UDim.new(1, 0),
+		}),
+		New("UIStroke", {
+			Thickness = 1,
+			Transparency = 0.35,
+			Color = Color3.fromHex("#2E2E33"),
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 		}),
 		New("UIGradient", {
 			Color = ColorSequence.new(SequenceTable),
@@ -12941,27 +13246,47 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		HueDragHolder,
 		HueHitbox,
 	})
+	Colorpicker.UIElements.Hue = HueSlider
 
 	local function CreateNewInput(Title, Value)
-		local InputFrame = CreateInput(Title, nil, Colorpicker.UIElements.Inputs, nil, nil, nil, nil, nil, true)
+		local InputFrame = CreateInput(Title, nil, Colorpicker.UIElements.Inputs, nil, nil, nil, 7, nil, true)
 
 		New("TextLabel", {
 			BackgroundTransparency = 1,
 			TextTransparency = 0.3,
-			TextSize = 12,
+			TextSize = 11,
 			FontFace = Font.new(Creator.Font, Enum.FontWeight.Medium),
 			AutomaticSize = "XY",
 			ThemeTag = {
 				TextColor3 = "Placeholder",
 			},
 			AnchorPoint = Vector2.new(1, 0.5),
-			Position = UDim2.new(1, -12, 0.5, 0),
+			Position = UDim2.new(1, -10, 0.5, 0),
+			ZIndex = 3,
 			Parent = InputFrame.Frame,
 			Text = Title,
 		})
 
-		InputFrame.Frame.Frame.TextBox.Text = tostring(Value)
-		InputFrame.Size = UDim2.new(0, 148, 0, 44)
+		local surface = InputFrame.Frame and InputFrame.Frame.Frame
+		if surface and surface.FindFirstChild then
+			local outline = surface:FindFirstChild("Outline")
+			if outline then
+				outline.Transparency = 0
+				outline.Color = Color3.fromHex("#2E2E33")
+			end
+		end
+		if surface and surface.FindFirstChildOfClass then
+			local inPad = surface:FindFirstChildOfClass("UIPadding")
+			if inPad then
+				inPad.PaddingLeft = UDim.new(0, 10)
+				inPad.PaddingRight = UDim.new(0, 28)
+			end
+		end
+
+		local textBox = InputFrame.Frame.Frame.TextBox
+		textBox.TextSize = 12
+		textBox.Text = tostring(Value)
+		InputFrame.Size = UDim2.fromOffset(inputsW, 28)
 
 		return InputFrame
 	end
@@ -12977,9 +13302,9 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 	end
 
 	local ButtonsContent = New("Frame", {
-		Size = UDim2.new(0, 0, 0, 44),
-		AutomaticSize = "Y",
-		Position = UDim2.new(0, 0, 0, 260 + Colorpicker.TextPadding),
+		Size = UDim2.fromOffset(dialogW, buttonsH),
+		AutomaticSize = "None",
+		Position = UDim2.fromOffset(0, buttonsY),
 		BackgroundTransparency = 1,
 		Parent = ColorpickerFrame.UIElements.Main,
 		LayoutOrder = 4,
@@ -12987,16 +13312,11 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		New("UIListLayout", {
 			Padding = UDim.new(0, 8),
 			FillDirection = "Horizontal",
-			HorizontalAlignment = "Right",
+			HorizontalAlignment = "Center",
+			VerticalAlignment = "Center",
 		}),
 	})
-
-	Track(Creator.AddSignal(ColorpickerFrame.UIElements.Main:GetPropertyChangedSignal("AbsoluteSize"), function()
-		local scale = GetUIScale()
-		local innerW = math.max(ColorpickerFrame.UIElements.Main.AbsoluteSize.X / scale - (ColorpickerFrame.UIPadding * 2), 180)
-		Colorpicker.UIElements.Title.Size = UDim2.new(0, innerW, 0, 0)
-		ButtonsContent.Size = UDim2.new(0, innerW, 0, 44)
-	end))
+	Colorpicker.UIElements.Buttons = ButtonsContent
 
 	local Buttons = {
 		{
@@ -13030,8 +13350,14 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 			ColorpickerFrame,
 			true
 		)
-		ButtonFrame.Size = UDim2.new(0.5, -4, 0, 44)
+		ButtonFrame.Size = UDim2.new(0.5, -4, 0, buttonsH)
 		ButtonFrame.AutomaticSize = "None"
+		if ButtonFrame.FindFirstChildOfClass then
+			local constraint = ButtonFrame:FindFirstChildOfClass("UISizeConstraint")
+			if constraint then
+				constraint.MinSize = Vector2.new(44, buttonsH)
+			end
+		end
 	end
 
 	local TransparencySlider, TransparencyDrag, TransparencyColor, TransparencyHitbox
@@ -13077,7 +13403,7 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		})
 
 		TransparencyHitbox = New("Frame", {
-			Size = UDim2.new(0, 44, 1, 16),
+			Size = UDim2.new(0, 32, 1, 12),
 			Position = UDim2.new(0.5, 0, 0.5, 0),
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			BackgroundTransparency = 1,
@@ -13087,13 +13413,19 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		})
 
 		TransparencySlider = New("Frame", {
-			Size = UDim2.fromOffset(6, 192),
-			Position = UDim2.fromOffset(212, 40 + Colorpicker.TextPadding),
+			Size = UDim2.fromOffset(10, 148),
+			Position = UDim2.fromOffset(180, 32),
 			Parent = ColorpickerFrame.UIElements.Main,
 			BackgroundTransparency = 1,
 		}, {
 			New("UICorner", {
 				CornerRadius = UDim.new(1, 0),
+			}),
+			New("UIStroke", {
+				Thickness = 1,
+				Transparency = 0.35,
+				Color = Color3.fromHex("#2E2E33"),
+				ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 			}),
 			New("ImageLabel", {
 				Image = "rbxassetid://14204231522",
@@ -13111,6 +13443,7 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 			TransparencyDragHolder,
 			TransparencyHitbox,
 		})
+		Colorpicker.UIElements.Transparency = TransparencySlider
 	end
 
 	function Colorpicker:Round(Number, Factor)
@@ -13241,19 +13574,6 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		Colorpicker:Update()
 	end
 
-	local CurInput = ArkxiUI.GenerateGUID()
-	local ScrollingFrameParent = Config.Tab and Config.Tab.UIElements and Config.Tab.UIElements.ContainerFrame
-	local prevScrollingEnabled = nil
-
-	local function RestoreTabScroll()
-		if prevScrollingEnabled ~= nil then
-			if ScrollingFrameParent and ScrollingFrameParent.Parent then
-				ScrollingFrameParent.ScrollingEnabled = prevScrollingEnabled
-			end
-			prevScrollingEnabled = nil
-		end
-	end
-
 	local function BeginSliderDrag(sliderName, input, updater)
 		if
 			input.UserInputType ~= Enum.UserInputType.MouseButton1
@@ -13276,7 +13596,8 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 			end
 			ScrollingFrameParent.ScrollingEnabled = false
 		end
-		updater(ToGuiPosition(input.Position, ArkxiUI.ScreenGui))
+		local sg = ResolveScreenGui(ColorpickerFrame.UIElements.Main, ArkxiUI.ScreenGui)
+		updater(ToGuiPosition(input.Position, sg))
 	end
 
 	Track(Creator.AddSignal(UserInputService.InputChanged, function(input)
@@ -13294,7 +13615,8 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 			end
 		end
 
-		local guiPos = ToGuiPosition(input.Position, ArkxiUI.ScreenGui)
+		local sg = ResolveScreenGui(ColorpickerFrame.UIElements.Main, ArkxiUI.ScreenGui)
+		local guiPos = ToGuiPosition(input.Position, sg)
 		if ActiveSlider == "SatVib" then
 			UpdateSatVib(guiPos)
 		elseif ActiveSlider == "Hue" then
@@ -14776,6 +15098,44 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 		return base
 	end
 
+	local function supportsGroupTransparency(obj)
+		if not obj then
+			return false
+		end
+		local ok, isCg = pcall(function()
+			return obj:IsA("CanvasGroup")
+		end)
+		if ok and isCg then
+			return true
+		end
+		local okProp, val = pcall(function()
+			return obj.GroupTransparency
+		end)
+		return okProp and val ~= nil
+	end
+
+	local function setGroupTransparency(obj, val)
+		if obj then
+			pcall(function()
+				obj.GroupTransparency = val
+			end)
+		end
+	end
+
+	local function cancelContainerMotion(container)
+		if not container then
+			return
+		end
+		if Creator.CancelTweens then
+			Creator.CancelTweens(container)
+		end
+		if Motion.Cancel then
+			Motion.Cancel(container, "Position")
+			Motion.Cancel(container, "AnchorPoint")
+			Motion.Cancel(container, "GroupTransparency")
+		end
+	end
+
 	function TabModule.New(Config, UIScale)
 		local Tab = {
 			__type = "Tab",
@@ -14991,13 +15351,7 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 			}),
 		})
 
-		Tab.UIElements.ContainerFrameCanvas = New("Frame", {
-			Size = UDim2.new(1, 0, 1, 0),
-			BackgroundTransparency = 1,
-			Visible = false,
-			Parent = Window.UIElements.MainBar,
-			ZIndex = 5,
-		}, {
+		local canvasChildren = {
 			Tab.UIElements.ContainerFrame,
 			New("Frame", {
 				Name = "TopEdgeScrim",
@@ -15088,7 +15442,34 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 				Position = UDim2.new(0, 0, 0, ((Window.UIPadding * 2.4) + 12)),
 				Visible = Tab.ShowTabTitle or false,
 			}),
-		})
+		}
+
+		local okCanvas, canvasInst = pcall(function()
+			return New("CanvasGroup", {
+				Size = UDim2.new(1, 0, 1, 0),
+				Position = UDim2.new(0, 0, 0, 0),
+				AnchorPoint = Vector2.new(0, 0),
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+				Visible = false,
+				Parent = Window.UIElements.MainBar,
+				ZIndex = 5,
+			}, canvasChildren)
+		end)
+		if not okCanvas or not canvasInst then
+			canvasInst = New("Frame", {
+				Size = UDim2.new(1, 0, 1, 0),
+				Position = UDim2.new(0, 0, 0, 0),
+				AnchorPoint = Vector2.new(0, 0),
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+				Visible = false,
+				Parent = Window.UIElements.MainBar,
+				ZIndex = 5,
+			}, canvasChildren)
+		end
+		setGroupTransparency(canvasInst, 0)
+		Tab.UIElements.ContainerFrameCanvas = canvasInst
 
 		TabModule.Containers[TabIndex] = Tab.UIElements.ContainerFrameCanvas
 		TabModule.Tabs[TabIndex] = Tab
@@ -15377,11 +15758,15 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 		if not targetTab or targetTab.Locked then
 			return
 		end
+		local prevIdx = TabModule.SelectedTab
+		local isSame = (prevIdx == TabIndex)
+		local dir = (prevIdx and TabIndex < prevIdx) and -1 or 1
 		TabModule._tabGen = (TabModule._tabGen or 0) + 1
 		local myGen = TabModule._tabGen
 		TabModule.SelectedTab = TabIndex
 
 		local dur = getDur(0.18)
+		local isInstant = (dur <= 0) or Motion.IsReduced() or (prevIdx == nil)
 		for _, TabObject in next, TabModule.Tabs do
 			if not TabObject.Locked then
 				local isTarget = (TabObject == targetTab)
@@ -15416,7 +15801,7 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 				local targetY = mainPos.Y - (parentPos and parentPos.Y or 0)
 				local curX = bar.Position and bar.Position.X
 				local nextPos = UDim2.new(curX and curX.Scale or 0, curX and curX.Offset or 0, 0, targetY)
-				if dur <= 0 or Motion.IsReduced() then
+				if isInstant then
 					bar.Position = nextPos
 					bar.Visible = true
 				else
@@ -15426,17 +15811,65 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 			end
 		end
 
+		local prevContainer = (prevIdx and not isSame) and TabModule.Containers[prevIdx] or nil
 		for idx, ContainerObject in next, TabModule.Containers do
-			if idx ~= TabIndex then
-				if Motion.Cancel then
-					Motion.Cancel(ContainerObject, "AnchorPoint")
-				end
-				ContainerObject.AnchorPoint = Vector2.new(0, 0.03)
+			if idx ~= TabIndex and not (not isInstant and idx == prevIdx) then
+				cancelContainerMotion(ContainerObject)
+				setGroupTransparency(ContainerObject, 0)
+				ContainerObject.Position = UDim2.new(0, 0, 0, 0)
+				ContainerObject.AnchorPoint = Vector2.new(0, 0)
+				ContainerObject.ZIndex = 5
 				ContainerObject.Visible = false
 			end
 		end
+
+		if prevContainer and not isInstant then
+			cancelContainerMotion(prevContainer)
+			prevContainer.ZIndex = 5
+			local prevHasCg = supportsGroupTransparency(prevContainer)
+			local outProps = { Position = UDim2.new(0, 0, 0, -14 * dir) }
+			if prevHasCg then
+				outProps.GroupTransparency = 1
+			end
+			local outDone = false
+			local function hideOutgoing()
+				if outDone then
+					return
+				end
+				outDone = true
+				if TabModule._tabGen == myGen and prevContainer and prevContainer.Parent and TabModule.SelectedTab ~= prevIdx then
+					prevContainer.Visible = false
+					setGroupTransparency(prevContainer, 0)
+					prevContainer.Position = UDim2.new(0, 0, 0, 0)
+					prevContainer.AnchorPoint = Vector2.new(0, 0)
+				end
+			end
+			local twOut = Tween(prevContainer, 0.14, outProps, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+			local hooked = false
+			if twOut and twOut.Completed then
+				hooked = pcall(function()
+					local c
+					c = twOut.Completed:Connect(function()
+						if c then
+							pcall(function() c:Disconnect() end)
+							c = nil
+						end
+						hideOutgoing()
+					end)
+				end)
+			end
+			if twOut and twOut.Play then
+				twOut:Play()
+			end
+			if not hooked then
+				hideOutgoing()
+			end
+		end
+
 		local activeContainer = TabModule.Containers[TabIndex]
 		if activeContainer then
+			cancelContainerMotion(activeContainer)
+			activeContainer.ZIndex = 6
 			activeContainer.Visible = true
 			local topScrim = activeContainer:FindFirstChild("TopEdgeScrim")
 			local botScrim = activeContainer:FindFirstChild("BottomEdgeScrim")
@@ -15447,16 +15880,43 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 				local maxY = math.max(0, (scroller.AbsoluteCanvasSize and scroller.AbsoluteCanvasSize.Y or 0) - (scroller.AbsoluteSize and scroller.AbsoluteSize.Y or 0))
 				if botScrim then botScrim.BackgroundTransparency = (maxY > 4 and yPos < maxY - 4) and 0.20 or 1 end
 			end
-			if dur <= 0 or Motion.IsReduced() then
+			if isInstant or isSame then
+				setGroupTransparency(activeContainer, 0)
+				activeContainer.Position = UDim2.new(0, 0, 0, 0)
 				activeContainer.AnchorPoint = Vector2.new(0, 0)
 			else
-				activeContainer.AnchorPoint = Vector2.new(0, 0.028)
-				Motion.Spring(activeContainer, "AnchorPoint", Vector2.new(0, 0), {
-					response = 0.26,
-					damping = 0.85,
+				local hasCg = supportsGroupTransparency(activeContainer)
+				setGroupTransparency(activeContainer, hasCg and 1 or 0)
+				activeContainer.Position = UDim2.new(0, 0, 0, 16 * dir)
+				activeContainer.AnchorPoint = Vector2.new(0, 0)
+				if hasCg then
+					local twIn = Tween(activeContainer, 0.22, { GroupTransparency = 0 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+					if twIn and twIn.Completed then
+						pcall(function()
+							local c
+							c = twIn.Completed:Connect(function()
+								if c then
+									pcall(function() c:Disconnect() end)
+									c = nil
+								end
+								if TabModule._tabGen == myGen and activeContainer and activeContainer.Parent then
+									setGroupTransparency(activeContainer, 0)
+								end
+							end)
+						end)
+					end
+					if twIn and twIn.Play then
+						twIn:Play()
+					end
+				end
+				Motion.Spring(activeContainer, "Position", UDim2.new(0, 0, 0, 0), {
+					response = 0.28,
+					damping = 0.84,
 					onComplete = function()
 						if TabModule._tabGen == myGen and activeContainer and activeContainer.Parent then
+							activeContainer.Position = UDim2.new(0, 0, 0, 0)
 							activeContainer.AnchorPoint = Vector2.new(0, 0)
+							setGroupTransparency(activeContainer, 0)
 						end
 					end,
 				})
@@ -16472,6 +16932,11 @@ return function(Config)
 		PendingFlags = {},
 
 		IsToggleDragging = false,
+
+		_userScale = (Config.ArkxiUI and typeof(Config.ArkxiUI.UIScale) == "number" and Config.ArkxiUI.UIScale > 0) and Config.ArkxiUI.UIScale or 1,
+		_fitScale = 1,
+		_userPositioned = false,
+		FitScale = 1,
 	}
 
 	Window.UICorner = Window.Radius
@@ -16490,6 +16955,77 @@ return function(Config)
 		WindowSize.Y.Scale,
 		math.clamp(WindowSize.Y.Offset, Window.MinSize.Y, Window.MaxSize.Y)
 	)
+
+	local function IsIgnoreGuiInset()
+		local sg = Config.ArkxiUI and Config.ArkxiUI.ScreenGui
+		if sg then
+			local ok, val = pcall(function()
+				return sg.IgnoreGuiInset
+			end)
+			if ok then
+				return val == true
+			end
+		end
+		return false
+	end
+
+	local function GetCenterPosition()
+		local insetTop = IsIgnoreGuiInset() and GetGuiTopInset() or 0
+		return UDim2.new(0.5, 0, 0.5, math.floor(insetTop * 0.5 + 0.5))
+	end
+
+	local function ComputeFitScale()
+		if not Window.AutoScale then
+			return 1
+		end
+		local cam = GetCurrentCamera()
+		local vp = cam and cam.ViewportSize
+		if not vp or vp.X <= 0 or vp.Y <= 0 then
+			return 1
+		end
+		local winW = (Window.Size and Window.Size.X and Window.Size.X.Offset) or 0
+		local winH = (Window.Size and Window.Size.Y and Window.Size.Y.Offset) or 0
+		if winW <= 0 or winH <= 0 then
+			return 1
+		end
+		local insetTop = GetGuiTopInset()
+		local usableW = math.max(vp.X - 32, 260)
+		local usableH = math.max(vp.Y - insetTop - 20, 220)
+		return math.clamp(math.min(1, usableW / winW, usableH / winH), 0.55, 1)
+	end
+
+	local function GetTargetScale()
+		return math.clamp((Window._userScale or 1) * (Window._fitScale or 1), 0.3, 2)
+	end
+
+	local function ApplyEffectiveScale(instant)
+		local effective = GetTargetScale()
+		Config.ArkxiUI.UIScale = effective
+		Window.FitScale = Window._fitScale or 1
+		if Creator.SetUIScale then
+			Creator.SetUIScale(effective)
+		else
+			Creator.UIScale = effective
+		end
+		if Config.ArkxiUI.UIScaleObj then
+			local reduced = Config.ArkxiUI and (Config.ArkxiUI.ReducedMotion or Config.ArkxiUI.ReducedMotionEnabled)
+			local dur = (instant or reduced) and 0 or 0.2
+			if dur == 0 then
+				if Creator.CancelTweens then
+					Creator.CancelTweens(Config.ArkxiUI.UIScaleObj)
+				end
+				Config.ArkxiUI.UIScaleObj.Scale = effective
+			else
+				Tween(Config.ArkxiUI.UIScaleObj, dur, { Scale = effective }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			end
+		end
+		if Config.ArkxiUI.DropdownScaleObj then
+			Config.ArkxiUI.DropdownScaleObj.Scale = effective
+		end
+		return effective
+	end
+
+	Window.Position = GetCenterPosition()
 
 	if typeof(Window.Topbar) ~= "table" or next(Window.Topbar) == nil then
 		Window.Topbar = { Height = 52, ButtonsType = "Default" }
@@ -17588,6 +18124,9 @@ return function(Config)
 		{ Window.UIElements.Main.Main.Topbar, BottomDragFrame.Frame },
 		function(dragging, frame) -- On drag
 			if not Window.Closed then
+				if dragging then
+					Window._userPositioned = true
+				end
 				if dragging and frame == BottomDragFrame.Frame then
 					Tween(BottomDragFrame, 0.1, { ImageTransparency = 0.35 }):Play()
 				else
@@ -17694,6 +18233,10 @@ return function(Config)
 			Window.Size = size
 
 			Tween(Window.UIElements.Main, 0.08, { Size = size }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			if not Window.IsFullscreen and Window.AutoScale then
+				Window._fitScale = ComputeFitScale()
+				ApplyEffectiveScale(false)
+			end
 		end
 	end
 
@@ -17879,13 +18422,32 @@ return function(Config)
 			Window.Closed = false
 
 			local dur = (Config.ArkxiUI and (Config.ArkxiUI.ReducedMotion or Config.ArkxiUI.ReducedMotionEnabled)) and 0 or 0.26
-			local winScale = Window.UIElements.Main:FindFirstChildOfClass("UIScale")
+			if not Window.IsFullscreen and Window.AutoScale then
+				Window._fitScale = ComputeFitScale()
+				Window.FitScale = Window._fitScale
+			end
+			local targetScale = GetTargetScale()
+			Config.ArkxiUI.UIScale = targetScale
+			if Creator.SetUIScale then
+				Creator.SetUIScale(targetScale)
+			else
+				Creator.UIScale = targetScale
+			end
+			if Config.ArkxiUI.DropdownScaleObj then
+				Config.ArkxiUI.DropdownScaleObj.Scale = targetScale
+			end
+			local winScale = Config.ArkxiUI.UIScaleObj or Window.UIElements.Main:FindFirstChildOfClass("UIScale")
 			if not winScale then
-				winScale = New("UIScale", { Parent = Window.UIElements.Main, Scale = 1 })
+				winScale = New("UIScale", { Parent = Window.UIElements.Main, Scale = targetScale })
 			end
 			Window.UIElements.Main.Size = Window.Size
-			winScale.Scale = dur == 0 and 1 or 0.94
-			Tween(winScale, dur, { Scale = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			if not Window.IsFullscreen and not Window._userPositioned then
+				local centerPos = GetCenterPosition()
+				Window.Position = centerPos
+				Window.UIElements.Main.Position = centerPos
+			end
+			winScale.Scale = dur == 0 and targetScale or (targetScale * 0.94)
+			Tween(winScale, dur, { Scale = targetScale }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 
 			if Window.UIElements.BackgroundGradient then
 				Tween(Window.UIElements.BackgroundGradient, 0.2, {
@@ -17979,9 +18541,10 @@ return function(Config)
 		Window.Closed = true
 
 		local dur = (Config.ArkxiUI and (Config.ArkxiUI.ReducedMotion or Config.ArkxiUI.ReducedMotionEnabled)) and 0 or 0.20
-		local winScale = Window.UIElements.Main:FindFirstChildOfClass("UIScale")
+		local targetScale = GetTargetScale()
+		local winScale = Config.ArkxiUI.UIScaleObj or Window.UIElements.Main:FindFirstChildOfClass("UIScale")
 		if winScale then
-			Tween(winScale, dur, { Scale = 0.94 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			Tween(winScale, dur, { Scale = targetScale * 0.94 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 		else
 			Tween(Window.UIElements.Main, dur, {
 				Size = UDim2.new(Window.Size.X.Scale, Window.Size.X.Offset, 0, 0),
@@ -18155,25 +18718,19 @@ return function(Config)
 	end
 
 	function Window:SetUIScale(v)
-		local clamped = math.clamp(tonumber(v) or 1, 0.3, 2)
-		Config.ArkxiUI.UIScale = clamped
-		if Creator.SetUIScale then
-			Creator.SetUIScale(clamped)
-		else
-			Creator.UIScale = clamped
-		end
-		Tween(Config.ArkxiUI.UIScaleObj, 0.2, { Scale = clamped }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-		if Config.ArkxiUI.DropdownScaleObj then
-			Config.ArkxiUI.DropdownScaleObj.Scale = clamped
-		end
+		Window._userScale = math.clamp(tonumber(v) or 1, 0.3, 2)
+		ApplyEffectiveScale(false)
 		return Window
 	end
 
 	function Window:SetToTheCenter()
+		Window._userPositioned = false
+		local centerPos = GetCenterPosition()
+		Window.Position = centerPos
 		Tween(
 			Window.UIElements.Main,
 			0.45,
-			{ Position = UDim2.new(0.5, 0, 0.5, 0) },
+			{ Position = centerPos },
 			Enum.EasingStyle.Quint,
 			Enum.EasingDirection.Out
 		):Play()
@@ -18186,7 +18743,7 @@ return function(Config)
 
 	do
 		local vpConn = nil
-		local function applyAutoScale()
+		local function applyAutoScale(instant)
 			local cam = GetCurrentCamera()
 			if not cam or Window.Destroyed then
 				return
@@ -18198,20 +18755,20 @@ return function(Config)
 				Window.CanResize = not compact
 			end
 
-			if not Window.IsFullscreen and Window.AutoScale then
-				local Margin = 32
-				local topInset = GetGuiTopInset()
-				local wSize = Vector2.new(Window.Size.X.Offset, Window.Size.Y.Offset)
-				if wSize.X <= 0 or wSize.Y <= 0 then
-					return
+			if not Window.IsFullscreen then
+				local newFit = ComputeFitScale()
+				local prevFit = Window._fitScale or 1
+				Window._fitScale = newFit
+				Window.FitScale = newFit
+				local targetEffective = GetTargetScale()
+				local currentScale = Window:GetUIScale() or 1
+				if instant or math.abs(newFit - prevFit) > 0.005 or math.abs(targetEffective - currentScale) > 0.005 then
+					ApplyEffectiveScale(instant == true)
 				end
-				local AvailableWidth = math.max(200, ViewportSize.X - (Margin * 2))
-				local AvailableHeight = math.max(160, ViewportSize.Y - topInset - (Margin * 2))
-
-				local FinalScale = math.clamp(math.min(AvailableWidth / wSize.X, AvailableHeight / wSize.Y), 0.3, 1.0)
-				local CurrentScale = Window:GetUIScale() or 1
-				if math.abs(FinalScale - CurrentScale) > 0.04 then
-					Window:SetUIScale(FinalScale)
+				if not Window._userPositioned then
+					local centerPos = GetCenterPosition()
+					Window.Position = centerPos
+					Window.UIElements.Main.Position = centerPos
 				end
 			end
 		end
@@ -18223,9 +18780,11 @@ return function(Config)
 			end
 			local cam = GetCurrentCamera()
 			if cam then
-				vpConn = Creator.AddSignal(cam:GetPropertyChangedSignal("ViewportSize"), applyAutoScale)
+				vpConn = Creator.AddSignal(cam:GetPropertyChangedSignal("ViewportSize"), function()
+					applyAutoScale(false)
+				end)
 			end
-			applyAutoScale()
+			applyAutoScale(true)
 		end
 
 		bindCamera()
@@ -20798,6 +21357,7 @@ local ArkxiUI = {
 	CreateWindow = nil,
 
 	CurrentInput = nil,
+	_inputLock = nil,
 }
 
 local cloneref = (cloneref or clonereference or function(instance)
@@ -20818,6 +21378,47 @@ end
 
 local CurInput = ArkxiUI.GenerateGUID()
 
+function ArkxiUI:ClaimInput(token, inputObj, onForceRelease)
+	local lock = self._inputLock
+	if lock and lock.token ~= token then
+		local state = nil
+		if lock.input ~= nil then
+			local ok, s = pcall(function()
+				return lock.input.UserInputState
+			end)
+			if ok then
+				state = s
+			end
+		end
+		local isDead = (lock.input == nil)
+			or (state == Enum.UserInputState.End)
+			or (state == Enum.UserInputState.Cancel)
+		if not isDead then
+			return false
+		end
+		if type(lock.release) == "function" then
+			pcall(lock.release)
+		end
+	end
+	self._inputLock = {
+		token = token,
+		input = inputObj,
+		release = onForceRelease,
+		startedAt = os.clock(),
+	}
+	self.CurrentInput = token
+	return true
+end
+
+function ArkxiUI:ReleaseInput(token)
+	if self._inputLock and self._inputLock.token == token then
+		self._inputLock = nil
+	end
+	if self.CurrentInput == token then
+		self.CurrentInput = nil
+	end
+end
+
 ArkxiUI.Creator.AddSignal(UserInputService.InputBegan, function(Input, GameProcessed)
 	--[[if GameProcessed then
 		return
@@ -20828,23 +21429,28 @@ ArkxiUI.Creator.AddSignal(UserInputService.InputBegan, function(Input, GameProce
 			Input.UserInputType == Enum.UserInputType.MouseButton1
 			or Input.UserInputType == Enum.UserInputType.Touch
 		then
-			if ArkxiUI.CurrentInput and ArkxiUI.CurrentInput ~= CurInput then
-				return
+			local state = Input.UserInputState
+			if state ~= Enum.UserInputState.End and state ~= Enum.UserInputState.Cancel then
+				ArkxiUI:ClaimInput(CurInput, Input)
 			end
-
-			ArkxiUI.CurrentInput = CurInput
 		end
 	end)
 end)
 ArkxiUI.Creator.AddSignal(UserInputService.InputEnded, function(Input, GameProcessed)
 	if Input.UserInputType == Enum.UserInputType.MouseButton1 or Input.UserInputType == Enum.UserInputType.Touch then
-		if ArkxiUI.CurrentInput and ArkxiUI.CurrentInput ~= CurInput then
-			return
-		end
-
-		ArkxiUI.CurrentInput = nil
+		ArkxiUI:ReleaseInput(CurInput)
 	end
 end)
+if UserInputService.WindowFocusReleased then
+	ArkxiUI.Creator.AddSignal(UserInputService.WindowFocusReleased, function()
+		local lock = ArkxiUI._inputLock
+		ArkxiUI._inputLock = nil
+		ArkxiUI.CurrentInput = nil
+		if lock and type(lock.release) == "function" then
+			pcall(lock.release)
+		end
+	end)
+end
 
 local LocalPlayer = Players.LocalPlayer or nil
 
