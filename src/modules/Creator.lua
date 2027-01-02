@@ -99,6 +99,7 @@ Creator = {
 		White = "#ffffff",
 		Grey = "#484848",
 	},
+	DragStyles = { "Outline", "Brackets", "Ghost", "Frame", "Off" },
 	ThemeFallbacks = nil,
 	--[[Shapes = {
 		["Square"] = "rbxassetid://82909646051652",
@@ -769,6 +770,67 @@ function Creator.SetDraggable(can)
 	Creator.CanDraggable = can
 end
 
+local function normalizeDragStyle(style)
+	if type(style) == "string" and type(Creator.DragStyles) == "table" then
+		for _, valid in ipairs(Creator.DragStyles) do
+			if valid == style then
+				return valid
+			end
+		end
+	end
+	return "Off"
+end
+
+local function addCornerBrackets(parent, len, inset, thickness, color, transparency, zIndex)
+	local corners = {
+		{ name = "BracketTL", anchor = Vector2.new(0, 0), pos = UDim2.new(0, inset, 0, inset), hAnchor = Vector2.new(0, 0), hPos = UDim2.new(0, 0, 0, 0), vAnchor = Vector2.new(0, 0), vPos = UDim2.new(0, 0, 0, 0) },
+		{ name = "BracketTR", anchor = Vector2.new(1, 0), pos = UDim2.new(1, -inset, 0, inset), hAnchor = Vector2.new(1, 0), hPos = UDim2.new(1, 0, 0, 0), vAnchor = Vector2.new(1, 0), vPos = UDim2.new(1, 0, 0, 0) },
+		{ name = "BracketBL", anchor = Vector2.new(0, 1), pos = UDim2.new(0, inset, 1, -inset), hAnchor = Vector2.new(0, 1), hPos = UDim2.new(0, 0, 1, 0), vAnchor = Vector2.new(0, 1), vPos = UDim2.new(0, 0, 1, 0) },
+		{ name = "BracketBR", anchor = Vector2.new(1, 1), pos = UDim2.new(1, -inset, 1, -inset), hAnchor = Vector2.new(1, 1), hPos = UDim2.new(1, 0, 1, 0), vAnchor = Vector2.new(1, 1), vPos = UDim2.new(1, 0, 1, 0) },
+	}
+	for _, cfg in ipairs(corners) do
+		local holder = New("Frame", {
+			Name = cfg.name,
+			Size = UDim2.fromOffset(len, len),
+			Position = cfg.pos,
+			AnchorPoint = cfg.anchor,
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Active = false,
+			ZIndex = zIndex,
+			Parent = parent,
+		})
+		New("Frame", {
+			Name = "H",
+			Size = UDim2.fromOffset(len, thickness),
+			Position = cfg.hPos,
+			AnchorPoint = cfg.hAnchor,
+			BackgroundColor3 = color,
+			BackgroundTransparency = transparency,
+			BorderSizePixel = 0,
+			Active = false,
+			ZIndex = zIndex,
+			Parent = holder,
+		}, {
+			New("UICorner", { CornerRadius = UDim.new(1, 0) }),
+		})
+		New("Frame", {
+			Name = "V",
+			Size = UDim2.fromOffset(thickness, len),
+			Position = cfg.vPos,
+			AnchorPoint = cfg.vAnchor,
+			BackgroundColor3 = color,
+			BackgroundTransparency = transparency,
+			BorderSizePixel = 0,
+			Active = false,
+			ZIndex = zIndex,
+			Parent = holder,
+		}, {
+			New("UICorner", { CornerRadius = UDim.new(1, 0) }),
+		})
+	end
+end
+
 function Creator.Drag(mainFrame, dragFrames, ondrag, dragFadeOpts)
 	local CurInput = ArkxiUI.GenerateGUID()
 
@@ -780,6 +842,210 @@ function Creator.Drag(mainFrame, dragFrames, ondrag, dragFadeOpts)
 	local destroyed = false
 	local dragSnapshot = nil
 	local fadeRestoreGen = 0
+	local dragStyle = normalizeDragStyle(dragFadeOpts and dragFadeOpts.DragStyle)
+	local activeDragStyle = "Off"
+	local previewFrame = nil
+	local fadingPreviews = {}
+	local overlayGen = 0
+	local lastTargetPos = nil
+
+	local function isReducedMotion()
+		return ArkxiUI and (ArkxiUI.ReducedMotion or ArkxiUI.ReducedMotionEnabled) or false
+	end
+
+	local function getPreviewSize()
+		local sz = mainFrame and mainFrame.AbsoluteSize
+		if sz and sz.X and sz.Y and sz.X > 0 and sz.Y > 0 then
+			return UDim2.fromOffset(sz.X, sz.Y)
+		end
+		return (mainFrame and mainFrame.Size) or UDim2.fromOffset(0, 0)
+	end
+
+	local function getPreviewCornerRadius()
+		local ok, corner = pcall(function()
+			return mainFrame and mainFrame:FindFirstChildOfClass("UICorner")
+		end)
+		if ok and corner and corner.CornerRadius then
+			return corner.CornerRadius
+		end
+		return UDim.new(0, 16)
+	end
+
+	local function cleanupFading(obj)
+		if not obj then
+			return
+		end
+		local onCancel = fadingPreviews[obj]
+		fadingPreviews[obj] = nil
+		if type(onCancel) == "function" then
+			pcall(onCancel)
+		end
+		Creator.CancelTweens(obj)
+		local okDesc, desc = pcall(function()
+			return obj:GetDescendants()
+		end)
+		if okDesc and type(desc) == "table" then
+			for _, d in ipairs(desc) do
+				Creator.CancelTweens(d)
+			end
+		end
+		pcall(function()
+			obj:Destroy()
+		end)
+	end
+
+	local function destroyPreview(immediate)
+		overlayGen = overlayGen + 1
+		local cur = previewFrame
+		previewFrame = nil
+		if cur then
+			cleanupFading(cur)
+		end
+		if immediate then
+			local toKill = {}
+			for obj in pairs(fadingPreviews) do
+				toKill[#toKill + 1] = obj
+			end
+			for _, obj in ipairs(toKill) do
+				cleanupFading(obj)
+			end
+		end
+	end
+
+	local function fadeAndDestroyPreview()
+		local target = previewFrame
+		previewFrame = nil
+		if not target then
+			return
+		end
+		overlayGen = overlayGen + 1
+		local myGen = overlayGen
+		if isReducedMotion() then
+			cleanupFading(target)
+			return
+		end
+		local fadeDur = 0.14
+		local cleaned = false
+		local completedConn = nil
+		local function disconnectConn()
+			if completedConn then
+				pcall(function()
+					completedConn:Disconnect()
+				end)
+				completedConn = nil
+			end
+		end
+		local function finish()
+			if cleaned then
+				return
+			end
+			cleaned = true
+			disconnectConn()
+			if fadingPreviews[target] then
+				cleanupFading(target)
+			end
+		end
+		fadingPreviews[target] = function()
+			cleaned = true
+			disconnectConn()
+		end
+		local okDesc, desc = pcall(function()
+			return target:GetDescendants()
+		end)
+		if okDesc and type(desc) == "table" then
+			for _, d in ipairs(desc) do
+				if d:IsA("UIStroke") then
+					Tween(d, fadeDur, { Transparency = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+				elseif d:IsA("Frame") and d.BackgroundTransparency < 0.99 then
+					Tween(d, fadeDur, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+				end
+			end
+		end
+		local masterTween = Tween(target, fadeDur, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+		pcall(function()
+			if masterTween and masterTween.Completed then
+				completedConn = masterTween.Completed:Connect(finish)
+			end
+		end)
+		masterTween:Play()
+		task.delay(fadeDur + 0.04, function()
+			if myGen == overlayGen or fadingPreviews[target] then
+				finish()
+			end
+		end)
+	end
+
+	local function createPreview(pos, styleName)
+		destroyPreview(true)
+		if not mainFrame or not mainFrame.Parent then
+			return false
+		end
+		local style = styleName or activeDragStyle
+		if style == "Off" then
+			return false
+		end
+		local strokeColor = (Creator.Theme and Creator.GetThemeProperty("Text", Creator.Theme)) or Color3.fromHex("#F5F5F7")
+		local ghostColor = (Creator.Theme and Creator.GetThemeProperty("Card", Creator.Theme)) or Color3.fromHex("#141417")
+		if typeof(strokeColor) ~= "Color3" then
+			strokeColor = Color3.fromHex("#F5F5F7")
+		end
+		if typeof(ghostColor) ~= "Color3" then
+			ghostColor = Color3.fromHex("#141417")
+		end
+
+		local overlay = New("Frame", {
+			Name = "ArkxiDragPreview",
+			Size = getPreviewSize(),
+			Position = pos or mainFrame.Position,
+			AnchorPoint = mainFrame.AnchorPoint or Vector2.new(0, 0),
+			BackgroundColor3 = style == "Ghost" and ghostColor or strokeColor,
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Active = false,
+			ZIndex = 40,
+			Parent = mainFrame.Parent,
+		}, {
+			New("UICorner", {
+				CornerRadius = getPreviewCornerRadius(),
+			}),
+		})
+
+		if style == "Outline" then
+			overlay.BackgroundTransparency = 0.92
+			New("UIStroke", {
+				Thickness = 1,
+				Transparency = 0.2,
+				Color = strokeColor,
+				ApplyStrokeMode = "Border",
+				Parent = overlay,
+			})
+			addCornerBrackets(overlay, 16, 6, 2, strokeColor, 0.15, 41)
+		elseif style == "Brackets" then
+			overlay.BackgroundTransparency = 1
+			addCornerBrackets(overlay, 22, 0, 2, strokeColor, 0.1, 41)
+		elseif style == "Ghost" then
+			overlay.BackgroundTransparency = 0.35
+			New("UIStroke", {
+				Thickness = 1,
+				Transparency = 0.45,
+				Color = strokeColor,
+				ApplyStrokeMode = "Border",
+				Parent = overlay,
+			})
+		elseif style == "Frame" then
+			overlay.BackgroundTransparency = 1
+			New("UIStroke", {
+				Thickness = 1,
+				Transparency = 0.25,
+				Color = strokeColor,
+				ApplyStrokeMode = "Border",
+				Parent = overlay,
+			})
+		end
+
+		previewFrame = overlay
+		return true
+	end
 
 	local function applyDragFade(active)
 		if not dragFadeOpts or dragFadeOpts.Enabled == false or not mainFrame then
@@ -872,6 +1138,7 @@ function Creator.Drag(mainFrame, dragFrames, ondrag, dragFadeOpts)
 
 	local DragModule = {
 		CanDraggable = true,
+		DragStyle = dragStyle,
 	}
 
 	if not dragFrames or typeof(dragFrames) ~= "table" then
@@ -929,9 +1196,42 @@ function Creator.Drag(mainFrame, dragFrames, ondrag, dragFadeOpts)
 			startPos.Y.Scale,
 			startPos.Y.Offset + delta.Y
 		))
-		Creator.Tween(mainFrame, 0.02, {
-			Position = targetPos,
-		}):Play()
+		lastTargetPos = targetPos
+		if activeDragStyle ~= "Off" and previewFrame and previewFrame.Parent then
+			if isReducedMotion() then
+				Creator.CancelTweens(previewFrame)
+				previewFrame.Position = targetPos
+			else
+				Creator.Tween(previewFrame, 0.02, {
+					Position = targetPos,
+				}):Play()
+			end
+		else
+			Creator.Tween(mainFrame, 0.02, {
+				Position = targetPos,
+			}):Play()
+		end
+	end
+
+	local function cancelDrag()
+		if not dragging then
+			destroyPreview(true)
+			return
+		end
+		local sessionStyle = activeDragStyle
+		activeDragStyle = "Off"
+		dragging = false
+		activeInput = nil
+		currentDragFrame = nil
+		lastTargetPos = nil
+		destroyPreview(true)
+		if sessionStyle == "Off" then
+			applyDragFade(false)
+		end
+
+		if ondrag and typeof(ondrag) == "function" then
+			ondrag(false, nil)
+		end
 	end
 
 	for _, dragFrame in pairs(dragFrames) do
@@ -945,18 +1245,32 @@ function Creator.Drag(mainFrame, dragFrames, ondrag, dragFadeOpts)
 					input.UserInputType == Enum.UserInputType.MouseButton1
 					or input.UserInputType == Enum.UserInputType.Touch
 				then
-					if ArkxiUI and ArkxiUI.CurrentInput and ArkxiUI.CurrentInput ~= CurInput then
-						return
+					if ArkxiUI and type(ArkxiUI.ClaimInput) == "function" then
+						if not ArkxiUI:ClaimInput(CurInput, input, cancelDrag) then
+							return
+						end
+					elseif ArkxiUI then
+						if ArkxiUI.CurrentInput and ArkxiUI.CurrentInput ~= CurInput then
+							return
+						end
+						ArkxiUI.CurrentInput = CurInput
 					end
-
-					ArkxiUI.CurrentInput = CurInput
 
 					dragging = true
 					activeInput = input
 					currentDragFrame = dragFrame
 					dragStart = input.Position
 					startPos = mainFrame.Position
-					applyDragFade(true)
+					lastTargetPos = startPos
+					activeDragStyle = dragStyle
+					if activeDragStyle ~= "Off" then
+						if not createPreview(startPos, activeDragStyle) then
+							activeDragStyle = "Off"
+							applyDragFade(true)
+						end
+					else
+						applyDragFade(true)
+					end
 
 					if ondrag and typeof(ondrag) == "function" then
 						ondrag(true, currentDragFrame)
@@ -997,20 +1311,73 @@ function Creator.Drag(mainFrame, dragFrames, ondrag, dragFadeOpts)
 				and input.UserInputType == Enum.UserInputType.MouseButton1
 			)
 		then
-			ArkxiUI.CurrentInput = nil
+			if ArkxiUI and type(ArkxiUI.ReleaseInput) == "function" then
+				ArkxiUI:ReleaseInput(CurInput)
+			elseif ArkxiUI and ArkxiUI.CurrentInput == CurInput then
+				ArkxiUI.CurrentInput = nil
+			end
+			local sessionStyle = activeDragStyle
+			local targetPos = lastTargetPos
+			activeDragStyle = "Off"
+			lastTargetPos = nil
 			dragging = false
 			activeInput = nil
 			currentDragFrame = nil
-			applyDragFade(false)
+
+			if sessionStyle ~= "Off" then
+				if targetPos and mainFrame then
+					if isReducedMotion() then
+						Creator.CancelTweens(mainFrame)
+						mainFrame.Position = targetPos
+					else
+						Creator.Tween(mainFrame, 0.18, {
+							Position = targetPos,
+						}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+					end
+				end
+				fadeAndDestroyPreview()
+			else
+				applyDragFade(false)
+			end
 
 			if ondrag and typeof(ondrag) == "function" then
-				ondrag(false, nil)
+				ondrag(false, nil, targetPos)
 			end
 		end
 	end)
 
+	function DragModule:SetStyle(style)
+		local normalized = normalizeDragStyle(style)
+		local prevStyle = dragStyle
+		dragStyle = normalized
+		DragModule.DragStyle = normalized
+		if dragging then
+			if activeDragStyle ~= normalized then
+				destroyPreview(true)
+				if activeDragStyle == "Off" then
+					applyDragFade(false)
+				end
+				activeDragStyle = normalized
+				if normalized == "Off" then
+					applyDragFade(true)
+				else
+					if not createPreview(lastTargetPos or mainFrame.Position, normalized) then
+						activeDragStyle = "Off"
+						applyDragFade(true)
+					end
+				end
+			end
+		elseif prevStyle ~= normalized then
+			destroyPreview(true)
+		end
+		return normalized
+	end
+
 	function DragModule:Set(v)
 		DragModule.CanDraggable = v
+		if not v and dragging then
+			cancelDrag()
+		end
 	end
 
 	function DragModule:Destroy()
@@ -1018,13 +1385,21 @@ function Creator.Drag(mainFrame, dragFrames, ondrag, dragFadeOpts)
 			return
 		end
 		destroyed = true
-		if ArkxiUI and ArkxiUI.CurrentInput == CurInput then
+		if ArkxiUI and type(ArkxiUI.ReleaseInput) == "function" then
+			ArkxiUI:ReleaseInput(CurInput)
+		elseif ArkxiUI and ArkxiUI.CurrentInput == CurInput then
 			ArkxiUI.CurrentInput = nil
 		end
+		local sessionStyle = activeDragStyle
+		activeDragStyle = "Off"
 		dragging = false
 		activeInput = nil
 		currentDragFrame = nil
-		applyDragFade(false)
+		lastTargetPos = nil
+		destroyPreview(true)
+		if sessionStyle == "Off" then
+			applyDragFade(false)
+		end
 		for i = #dragConns, 1, -1 do
 			local c = dragConns[i]
 			dragConns[i] = nil

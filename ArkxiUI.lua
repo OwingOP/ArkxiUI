@@ -30,6 +30,7 @@ local Creator
 local DynamicShapeModule = {
 	New = nil,
 	Init = nil,
+	Roundness = 1.0,
 	Radii = {
 		Window  = 24,
 		Panel   = 18,
@@ -148,24 +149,64 @@ local _autoShapes = setmetatable({}, { __mode = "k" })
 local _viewportConn = nil
 local _flushPending = false
 
+local function _isFiniteNumber(v)
+	return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+local function _isScalableRadius(r)
+	return _isFiniteNumber(r) and r > 0 and r < 99
+end
+
 local function _syncEntry(inst, entry)
 	if not inst or not inst.Parent or not entry then
 		return
 	end
+	local rawRadius = entry.radius
+	local isScalable = _isScalableRadius(rawRadius)
+	local targetRadius = isScalable and (rawRadius * DynamicShapeModule.Roundness) or rawRadius
 	local abs = inst.AbsoluteSize
-	if not abs then
-		return
-	end
 	local liveScale = math.max((Creator and Creator.UIScale) or 1, 0.05)
-	local X = math.round(abs.X / liveScale)
-	local Y = math.round(abs.Y / liveScale)
+	local X = abs and math.floor((abs.X / liveScale) + 0.5) or 0
+	local Y = abs and math.floor((abs.Y / liveScale) + 0.5) or 0
 	if X <= 0 or Y <= 0 then
+		if isScalable and entry.lastScaledRadius ~= targetRadius then
+			entry.lastScaledRadius = targetRadius
+			if entry.wrapper then
+				entry.wrapper:SetRadius(targetRadius)
+			else
+				local sp = DynamicShapeModule.Shapes[entry.lastType]
+				if sp then
+					inst.SliceScale = math.max(targetRadius / sp.Radius, 0.0001)
+				end
+			end
+		end
 		return
 	end
-	local radius = entry.radius
-	local effectiveRadius = (radius and radius ~= 0) and math.min(radius, math.min(X, Y) / 2) or (math.min(X, Y) / 2)
+	local minDim = math.min(X, Y)
+	local effectiveRadius
+	if isScalable then
+		effectiveRadius = math.min(targetRadius, minDim / 2)
+	else
+		effectiveRadius = (rawRadius and rawRadius ~= 0) and math.min(rawRadius, minDim / 2) or (minDim / 2)
+	end
+	local curType = (entry.wrapper and entry.wrapper:GetType()) or entry.lastType
+	local curShape = curType and DynamicShapeModule.Shapes[curType]
+	if curShape and curShape.AutoChange == false then
+		if isScalable then
+			if entry.wrapper then
+				if entry.lastScaledRadius ~= targetRadius then
+					entry.lastScaledRadius = targetRadius
+					entry.wrapper:SetRadius(targetRadius)
+				end
+			elseif entry.lastScaledRadius ~= effectiveRadius then
+				entry.lastScaledRadius = effectiveRadius
+				inst.SliceScale = math.max(effectiveRadius / curShape.Radius, 0.0001)
+			end
+		end
+		return
+	end
 	local SquircleRatio = DynamicShapeModule.Shapes.Squircle.Radius / 1024
-	local RadiusRatio = effectiveRadius / math.min(X, Y)
+	local RadiusRatio = effectiveRadius / minDim
 	local suffix = entry.suffix or ""
 	local newType
 	if X > Y * 1.12 then
@@ -179,13 +220,23 @@ local function _syncEntry(inst, entry)
 	end
 	if entry.wrapper then
 		if newType ~= entry.wrapper:GetType() then
-			entry.wrapper:SetType(newType)
+			entry.wrapper:SetType(newType, isScalable)
+			if isScalable then
+				entry.lastScaledRadius = targetRadius
+				entry.wrapper:SetRadius(targetRadius)
+			end
+		elseif isScalable and entry.lastScaledRadius ~= targetRadius then
+			entry.lastScaledRadius = targetRadius
+			entry.wrapper:SetRadius(targetRadius)
 		end
 	else
-		if newType ~= entry.lastType then
+		if newType ~= entry.lastType or (isScalable and entry.lastScaledRadius ~= effectiveRadius) then
 			local sp = DynamicShapeModule.Shapes[newType]
 			if sp then
 				entry.lastType = newType
+				if isScalable then
+					entry.lastScaledRadius = effectiveRadius
+				end
 				inst.Image = sp.Image
 				inst.SliceCenter = sp.Rect
 				inst.SliceScale = math.max(effectiveRadius / sp.Radius, 0.0001)
@@ -195,12 +246,49 @@ local function _syncEntry(inst, entry)
 end
 
 function DynamicShapeModule.SyncAll()
+	local stale = nil
 	for inst, entry in pairs(_autoShapes) do
-		if inst and inst.Parent then
+		local okParent, parent = pcall(function()
+			return inst and inst.Parent
+		end)
+		if not inst or not okParent then
+			stale = stale or {}
+			stale[#stale + 1] = inst
+		elseif parent == nil then
+			local okDead, isDead = pcall(function()
+				return inst._destroyed == true
+			end)
+			if okDead and isDead then
+				stale = stale or {}
+				stale[#stale + 1] = inst
+			end
+		else
 			pcall(_syncEntry, inst, entry)
 		end
 	end
+	if stale then
+		for i = 1, #stale do
+			_autoShapes[stale[i]] = nil
+		end
+	end
 end
+
+function DynamicShapeModule:SetRoundness(multiplier)
+	local num = tonumber(multiplier)
+	if _isFiniteNumber(num) then
+		DynamicShapeModule.Roundness = math.max(0, math.min(1.5, num))
+	end
+	DynamicShapeModule.SyncAll()
+	return DynamicShapeModule.Roundness
+end
+
+DynamicShapeModule.SetCornerRadius = DynamicShapeModule.SetRoundness
+
+function DynamicShapeModule:GetRoundness()
+	return DynamicShapeModule.Roundness
+end
+
+DynamicShapeModule.GetCornerRadius = DynamicShapeModule.GetRoundness
 
 local function _ensureViewportWatch()
 	if _viewportConn or not Creator or not Creator.AddSignal then
@@ -306,8 +394,10 @@ function DynamicShapeModule:New(Radius, Type, Properties, Children, IsButton, Is
 		return Wrapper.Type
 	end
 
+	local initialRadius = _isScalableRadius(Radius) and (Radius * DynamicShapeModule.Roundness) or (Radius or 0)
+
 	Wrapper:SetType(Type, true)
-	Wrapper:SetRadius(Radius)
+	Wrapper:SetRadius(initialRadius)
 
 	local initShape = GetShape(Type)
 	if initShape.AutoChange ~= false and string.find(Wrapper.Type, "Squircle", 1, true) then
@@ -1074,6 +1164,7 @@ Creator = {
 		White = "#ffffff",
 		Grey = "#484848",
 	},
+	DragStyles = { "Outline", "Brackets", "Ghost", "Frame", "Off" },
 	ThemeFallbacks = nil,
 	--[[Shapes = {
 		["Square"] = "rbxassetid://82909646051652",
@@ -1744,6 +1835,67 @@ function Creator.SetDraggable(can)
 	Creator.CanDraggable = can
 end
 
+local function normalizeDragStyle(style)
+	if type(style) == "string" and type(Creator.DragStyles) == "table" then
+		for _, valid in ipairs(Creator.DragStyles) do
+			if valid == style then
+				return valid
+			end
+		end
+	end
+	return "Off"
+end
+
+local function addCornerBrackets(parent, len, inset, thickness, color, transparency, zIndex)
+	local corners = {
+		{ name = "BracketTL", anchor = Vector2.new(0, 0), pos = UDim2.new(0, inset, 0, inset), hAnchor = Vector2.new(0, 0), hPos = UDim2.new(0, 0, 0, 0), vAnchor = Vector2.new(0, 0), vPos = UDim2.new(0, 0, 0, 0) },
+		{ name = "BracketTR", anchor = Vector2.new(1, 0), pos = UDim2.new(1, -inset, 0, inset), hAnchor = Vector2.new(1, 0), hPos = UDim2.new(1, 0, 0, 0), vAnchor = Vector2.new(1, 0), vPos = UDim2.new(1, 0, 0, 0) },
+		{ name = "BracketBL", anchor = Vector2.new(0, 1), pos = UDim2.new(0, inset, 1, -inset), hAnchor = Vector2.new(0, 1), hPos = UDim2.new(0, 0, 1, 0), vAnchor = Vector2.new(0, 1), vPos = UDim2.new(0, 0, 1, 0) },
+		{ name = "BracketBR", anchor = Vector2.new(1, 1), pos = UDim2.new(1, -inset, 1, -inset), hAnchor = Vector2.new(1, 1), hPos = UDim2.new(1, 0, 1, 0), vAnchor = Vector2.new(1, 1), vPos = UDim2.new(1, 0, 1, 0) },
+	}
+	for _, cfg in ipairs(corners) do
+		local holder = New("Frame", {
+			Name = cfg.name,
+			Size = UDim2.fromOffset(len, len),
+			Position = cfg.pos,
+			AnchorPoint = cfg.anchor,
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Active = false,
+			ZIndex = zIndex,
+			Parent = parent,
+		})
+		New("Frame", {
+			Name = "H",
+			Size = UDim2.fromOffset(len, thickness),
+			Position = cfg.hPos,
+			AnchorPoint = cfg.hAnchor,
+			BackgroundColor3 = color,
+			BackgroundTransparency = transparency,
+			BorderSizePixel = 0,
+			Active = false,
+			ZIndex = zIndex,
+			Parent = holder,
+		}, {
+			New("UICorner", { CornerRadius = UDim.new(1, 0) }),
+		})
+		New("Frame", {
+			Name = "V",
+			Size = UDim2.fromOffset(thickness, len),
+			Position = cfg.vPos,
+			AnchorPoint = cfg.vAnchor,
+			BackgroundColor3 = color,
+			BackgroundTransparency = transparency,
+			BorderSizePixel = 0,
+			Active = false,
+			ZIndex = zIndex,
+			Parent = holder,
+		}, {
+			New("UICorner", { CornerRadius = UDim.new(1, 0) }),
+		})
+	end
+end
+
 function Creator.Drag(mainFrame, dragFrames, ondrag, dragFadeOpts)
 	local CurInput = ArkxiUI.GenerateGUID()
 
@@ -1755,6 +1907,210 @@ function Creator.Drag(mainFrame, dragFrames, ondrag, dragFadeOpts)
 	local destroyed = false
 	local dragSnapshot = nil
 	local fadeRestoreGen = 0
+	local dragStyle = normalizeDragStyle(dragFadeOpts and dragFadeOpts.DragStyle)
+	local activeDragStyle = "Off"
+	local previewFrame = nil
+	local fadingPreviews = {}
+	local overlayGen = 0
+	local lastTargetPos = nil
+
+	local function isReducedMotion()
+		return ArkxiUI and (ArkxiUI.ReducedMotion or ArkxiUI.ReducedMotionEnabled) or false
+	end
+
+	local function getPreviewSize()
+		local sz = mainFrame and mainFrame.AbsoluteSize
+		if sz and sz.X and sz.Y and sz.X > 0 and sz.Y > 0 then
+			return UDim2.fromOffset(sz.X, sz.Y)
+		end
+		return (mainFrame and mainFrame.Size) or UDim2.fromOffset(0, 0)
+	end
+
+	local function getPreviewCornerRadius()
+		local ok, corner = pcall(function()
+			return mainFrame and mainFrame:FindFirstChildOfClass("UICorner")
+		end)
+		if ok and corner and corner.CornerRadius then
+			return corner.CornerRadius
+		end
+		return UDim.new(0, 16)
+	end
+
+	local function cleanupFading(obj)
+		if not obj then
+			return
+		end
+		local onCancel = fadingPreviews[obj]
+		fadingPreviews[obj] = nil
+		if type(onCancel) == "function" then
+			pcall(onCancel)
+		end
+		Creator.CancelTweens(obj)
+		local okDesc, desc = pcall(function()
+			return obj:GetDescendants()
+		end)
+		if okDesc and type(desc) == "table" then
+			for _, d in ipairs(desc) do
+				Creator.CancelTweens(d)
+			end
+		end
+		pcall(function()
+			obj:Destroy()
+		end)
+	end
+
+	local function destroyPreview(immediate)
+		overlayGen = overlayGen + 1
+		local cur = previewFrame
+		previewFrame = nil
+		if cur then
+			cleanupFading(cur)
+		end
+		if immediate then
+			local toKill = {}
+			for obj in pairs(fadingPreviews) do
+				toKill[#toKill + 1] = obj
+			end
+			for _, obj in ipairs(toKill) do
+				cleanupFading(obj)
+			end
+		end
+	end
+
+	local function fadeAndDestroyPreview()
+		local target = previewFrame
+		previewFrame = nil
+		if not target then
+			return
+		end
+		overlayGen = overlayGen + 1
+		local myGen = overlayGen
+		if isReducedMotion() then
+			cleanupFading(target)
+			return
+		end
+		local fadeDur = 0.14
+		local cleaned = false
+		local completedConn = nil
+		local function disconnectConn()
+			if completedConn then
+				pcall(function()
+					completedConn:Disconnect()
+				end)
+				completedConn = nil
+			end
+		end
+		local function finish()
+			if cleaned then
+				return
+			end
+			cleaned = true
+			disconnectConn()
+			if fadingPreviews[target] then
+				cleanupFading(target)
+			end
+		end
+		fadingPreviews[target] = function()
+			cleaned = true
+			disconnectConn()
+		end
+		local okDesc, desc = pcall(function()
+			return target:GetDescendants()
+		end)
+		if okDesc and type(desc) == "table" then
+			for _, d in ipairs(desc) do
+				if d:IsA("UIStroke") then
+					Tween(d, fadeDur, { Transparency = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+				elseif d:IsA("Frame") and d.BackgroundTransparency < 0.99 then
+					Tween(d, fadeDur, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+				end
+			end
+		end
+		local masterTween = Tween(target, fadeDur, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+		pcall(function()
+			if masterTween and masterTween.Completed then
+				completedConn = masterTween.Completed:Connect(finish)
+			end
+		end)
+		masterTween:Play()
+		task.delay(fadeDur + 0.04, function()
+			if myGen == overlayGen or fadingPreviews[target] then
+				finish()
+			end
+		end)
+	end
+
+	local function createPreview(pos, styleName)
+		destroyPreview(true)
+		if not mainFrame or not mainFrame.Parent then
+			return false
+		end
+		local style = styleName or activeDragStyle
+		if style == "Off" then
+			return false
+		end
+		local strokeColor = (Creator.Theme and Creator.GetThemeProperty("Text", Creator.Theme)) or Color3.fromHex("#F5F5F7")
+		local ghostColor = (Creator.Theme and Creator.GetThemeProperty("Card", Creator.Theme)) or Color3.fromHex("#141417")
+		if typeof(strokeColor) ~= "Color3" then
+			strokeColor = Color3.fromHex("#F5F5F7")
+		end
+		if typeof(ghostColor) ~= "Color3" then
+			ghostColor = Color3.fromHex("#141417")
+		end
+
+		local overlay = New("Frame", {
+			Name = "ArkxiDragPreview",
+			Size = getPreviewSize(),
+			Position = pos or mainFrame.Position,
+			AnchorPoint = mainFrame.AnchorPoint or Vector2.new(0, 0),
+			BackgroundColor3 = style == "Ghost" and ghostColor or strokeColor,
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Active = false,
+			ZIndex = 40,
+			Parent = mainFrame.Parent,
+		}, {
+			New("UICorner", {
+				CornerRadius = getPreviewCornerRadius(),
+			}),
+		})
+
+		if style == "Outline" then
+			overlay.BackgroundTransparency = 0.92
+			New("UIStroke", {
+				Thickness = 1,
+				Transparency = 0.2,
+				Color = strokeColor,
+				ApplyStrokeMode = "Border",
+				Parent = overlay,
+			})
+			addCornerBrackets(overlay, 16, 6, 2, strokeColor, 0.15, 41)
+		elseif style == "Brackets" then
+			overlay.BackgroundTransparency = 1
+			addCornerBrackets(overlay, 22, 0, 2, strokeColor, 0.1, 41)
+		elseif style == "Ghost" then
+			overlay.BackgroundTransparency = 0.35
+			New("UIStroke", {
+				Thickness = 1,
+				Transparency = 0.45,
+				Color = strokeColor,
+				ApplyStrokeMode = "Border",
+				Parent = overlay,
+			})
+		elseif style == "Frame" then
+			overlay.BackgroundTransparency = 1
+			New("UIStroke", {
+				Thickness = 1,
+				Transparency = 0.25,
+				Color = strokeColor,
+				ApplyStrokeMode = "Border",
+				Parent = overlay,
+			})
+		end
+
+		previewFrame = overlay
+		return true
+	end
 
 	local function applyDragFade(active)
 		if not dragFadeOpts or dragFadeOpts.Enabled == false or not mainFrame then
@@ -1847,6 +2203,7 @@ function Creator.Drag(mainFrame, dragFrames, ondrag, dragFadeOpts)
 
 	local DragModule = {
 		CanDraggable = true,
+		DragStyle = dragStyle,
 	}
 
 	if not dragFrames or typeof(dragFrames) ~= "table" then
@@ -1904,9 +2261,42 @@ function Creator.Drag(mainFrame, dragFrames, ondrag, dragFadeOpts)
 			startPos.Y.Scale,
 			startPos.Y.Offset + delta.Y
 		))
-		Creator.Tween(mainFrame, 0.02, {
-			Position = targetPos,
-		}):Play()
+		lastTargetPos = targetPos
+		if activeDragStyle ~= "Off" and previewFrame and previewFrame.Parent then
+			if isReducedMotion() then
+				Creator.CancelTweens(previewFrame)
+				previewFrame.Position = targetPos
+			else
+				Creator.Tween(previewFrame, 0.02, {
+					Position = targetPos,
+				}):Play()
+			end
+		else
+			Creator.Tween(mainFrame, 0.02, {
+				Position = targetPos,
+			}):Play()
+		end
+	end
+
+	local function cancelDrag()
+		if not dragging then
+			destroyPreview(true)
+			return
+		end
+		local sessionStyle = activeDragStyle
+		activeDragStyle = "Off"
+		dragging = false
+		activeInput = nil
+		currentDragFrame = nil
+		lastTargetPos = nil
+		destroyPreview(true)
+		if sessionStyle == "Off" then
+			applyDragFade(false)
+		end
+
+		if ondrag and typeof(ondrag) == "function" then
+			ondrag(false, nil)
+		end
 	end
 
 	for _, dragFrame in pairs(dragFrames) do
@@ -1920,18 +2310,32 @@ function Creator.Drag(mainFrame, dragFrames, ondrag, dragFadeOpts)
 					input.UserInputType == Enum.UserInputType.MouseButton1
 					or input.UserInputType == Enum.UserInputType.Touch
 				then
-					if ArkxiUI and ArkxiUI.CurrentInput and ArkxiUI.CurrentInput ~= CurInput then
-						return
+					if ArkxiUI and type(ArkxiUI.ClaimInput) == "function" then
+						if not ArkxiUI:ClaimInput(CurInput, input, cancelDrag) then
+							return
+						end
+					elseif ArkxiUI then
+						if ArkxiUI.CurrentInput and ArkxiUI.CurrentInput ~= CurInput then
+							return
+						end
+						ArkxiUI.CurrentInput = CurInput
 					end
-
-					ArkxiUI.CurrentInput = CurInput
 
 					dragging = true
 					activeInput = input
 					currentDragFrame = dragFrame
 					dragStart = input.Position
 					startPos = mainFrame.Position
-					applyDragFade(true)
+					lastTargetPos = startPos
+					activeDragStyle = dragStyle
+					if activeDragStyle ~= "Off" then
+						if not createPreview(startPos, activeDragStyle) then
+							activeDragStyle = "Off"
+							applyDragFade(true)
+						end
+					else
+						applyDragFade(true)
+					end
 
 					if ondrag and typeof(ondrag) == "function" then
 						ondrag(true, currentDragFrame)
@@ -1972,20 +2376,73 @@ function Creator.Drag(mainFrame, dragFrames, ondrag, dragFadeOpts)
 				and input.UserInputType == Enum.UserInputType.MouseButton1
 			)
 		then
-			ArkxiUI.CurrentInput = nil
+			if ArkxiUI and type(ArkxiUI.ReleaseInput) == "function" then
+				ArkxiUI:ReleaseInput(CurInput)
+			elseif ArkxiUI and ArkxiUI.CurrentInput == CurInput then
+				ArkxiUI.CurrentInput = nil
+			end
+			local sessionStyle = activeDragStyle
+			local targetPos = lastTargetPos
+			activeDragStyle = "Off"
+			lastTargetPos = nil
 			dragging = false
 			activeInput = nil
 			currentDragFrame = nil
-			applyDragFade(false)
+
+			if sessionStyle ~= "Off" then
+				if targetPos and mainFrame then
+					if isReducedMotion() then
+						Creator.CancelTweens(mainFrame)
+						mainFrame.Position = targetPos
+					else
+						Creator.Tween(mainFrame, 0.18, {
+							Position = targetPos,
+						}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+					end
+				end
+				fadeAndDestroyPreview()
+			else
+				applyDragFade(false)
+			end
 
 			if ondrag and typeof(ondrag) == "function" then
-				ondrag(false, nil)
+				ondrag(false, nil, targetPos)
 			end
 		end
 	end)
 
+	function DragModule:SetStyle(style)
+		local normalized = normalizeDragStyle(style)
+		local prevStyle = dragStyle
+		dragStyle = normalized
+		DragModule.DragStyle = normalized
+		if dragging then
+			if activeDragStyle ~= normalized then
+				destroyPreview(true)
+				if activeDragStyle == "Off" then
+					applyDragFade(false)
+				end
+				activeDragStyle = normalized
+				if normalized == "Off" then
+					applyDragFade(true)
+				else
+					if not createPreview(lastTargetPos or mainFrame.Position, normalized) then
+						activeDragStyle = "Off"
+						applyDragFade(true)
+					end
+				end
+			end
+		elseif prevStyle ~= normalized then
+			destroyPreview(true)
+		end
+		return normalized
+	end
+
 	function DragModule:Set(v)
 		DragModule.CanDraggable = v
+		if not v and dragging then
+			cancelDrag()
+		end
 	end
 
 	function DragModule:Destroy()
@@ -1993,13 +2450,21 @@ function Creator.Drag(mainFrame, dragFrames, ondrag, dragFadeOpts)
 			return
 		end
 		destroyed = true
-		if ArkxiUI and ArkxiUI.CurrentInput == CurInput then
+		if ArkxiUI and type(ArkxiUI.ReleaseInput) == "function" then
+			ArkxiUI:ReleaseInput(CurInput)
+		elseif ArkxiUI and ArkxiUI.CurrentInput == CurInput then
 			ArkxiUI.CurrentInput = nil
 		end
+		local sessionStyle = activeDragStyle
+		activeDragStyle = "Off"
 		dragging = false
 		activeInput = nil
 		currentDragFrame = nil
-		applyDragFade(false)
+		lastTargetPos = nil
+		destroyPreview(true)
+		if sessionStyle == "Off" then
+			applyDragFade(false)
+		end
 		for i = #dragConns, 1, -1 do
 			local c = dragConns[i]
 			dragConns[i] = nil
@@ -3902,6 +4367,7 @@ local cloneref = (cloneref or clonereference or function(instance)
 end)
 
 local UserInputService = cloneref(game:GetService("UserInputService"))
+local GuiService = cloneref(game:GetService("GuiService"))
 
 local Creator = __arkxi_mods.load("src/modules/Creator.lua")
 local New = Creator.New
@@ -3911,6 +4377,28 @@ local DialogModule = {
 	Holder = nil,
 	Parent = nil,
 }
+
+local function GetViewportSize()
+	local vp = Vector2.new(1280, 720)
+	pcall(function()
+		local cam = workspace.CurrentCamera
+		if cam and cam.ViewportSize and cam.ViewportSize.X > 0 and cam.ViewportSize.Y > 0 then
+			vp = cam.ViewportSize
+		end
+	end)
+	return vp
+end
+
+local function GetGuiInsetTop()
+	local top = 0
+	pcall(function()
+		local inset = GuiService:GetGuiInset()
+		if inset and typeof(inset.Y) == "number" then
+			top = inset.Y
+		end
+	end)
+	return top
+end
 
 function DialogModule.Create(Key, Type, Window, ArkxiUI, Parent)
 	local Dialog = {
@@ -3992,11 +4480,14 @@ function DialogModule.Create(Key, Type, Window, ArkxiUI, Parent)
 	local DialogScale = New("UIScale", {
 		Scale = 0.96,
 	})
+	Dialog.UIElements.Scale = DialogScale
+
+	local targetScale = 1
 
 	Dialog.UIElements.MainContainer = Creator.NewRoundFrame(Dialog.UICorner, "Squircle", {
 		Visible = false,
 		ImageTransparency = Key and 0 or 1,
-		Parent = Parent or Dialog.UIElements.FullScreen,
+		Parent = (not Key and Dialog.UIElements.FullScreen) or Parent,
 		Position = UDim2.new(0.5, 0, 0.5, 0),
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		AutomaticSize = "XY",
@@ -4019,12 +4510,89 @@ function DialogModule.Create(Key, Type, Window, ArkxiUI, Parent)
 		Dialog.UIElements.Main,
 	})
 
+	local function getHostScale()
+		local winMain = Window and Window.UIElements and Window.UIElements.Main and Window.UIElements.Main.Main
+		local host = (not Key and Dialog.UIElements.FullScreen and Dialog.UIElements.FullScreen.Parent)
+			or (Dialog.UIElements.MainContainer and Dialog.UIElements.MainContainer.Parent)
+		if winMain and host == winMain and Window.GetUIScale then
+			local ok, s = pcall(function()
+				return Window:GetUIScale()
+			end)
+			if ok and typeof(s) == "number" and s > 0 then
+				return s
+			end
+		end
+		return 1
+	end
+
+	local function guardAutoSizeFeedback()
+		local m = Dialog.UIElements.Main
+		local mc = Dialog.UIElements.MainContainer
+		if not (m and mc and m.Size) then
+			return
+		end
+		local mcAuto = mc.AutomaticSize
+		if m.Size.X.Scale > 0 and (mcAuto == Enum.AutomaticSize.XY or mcAuto == "XY" or mcAuto == Enum.AutomaticSize.X or mcAuto == "X") then
+			local vp = GetViewportSize()
+			local fallbackW = math.min(math.max(vp.X - 48, 260), 380)
+			m.Size = UDim2.new(0, fallbackW, 0, m.Size.Y.Offset)
+		end
+	end
+
+	local function computeFitScale()
+		guardAutoSizeFeedback()
+		local vp = GetViewportSize()
+		local insetTop = GetGuiInsetTop()
+		local maxW = math.max(vp.X - 32, 200)
+		local maxH = math.max(vp.Y - insetTop - 24, 180)
+		local mc = Dialog.UIElements.MainContainer
+		local m = Dialog.UIElements.Main
+		local dw, dh = 0, 0
+
+		if mc and mc.Size and mc.Size.X.Scale == 0 and mc.Size.Y.Scale == 0 and mc.Size.X.Offset > 0 and mc.Size.Y.Offset > 0 then
+			dw, dh = mc.Size.X.Offset, mc.Size.Y.Offset
+		elseif m and m.Size and m.Size.X.Scale == 0 and m.Size.Y.Scale == 0 and m.Size.X.Offset > 0 and m.Size.Y.Offset > 0 then
+			dw, dh = m.Size.X.Offset, m.Size.Y.Offset
+		else
+			local curScale = (DialogScale and DialogScale.Scale and DialogScale.Scale > 0.05) and DialogScale.Scale or 1
+			if mc and mc.AbsoluteSize and mc.AbsoluteSize.X > 0 and mc.AbsoluteSize.Y > 0 then
+				dw, dh = mc.AbsoluteSize.X / curScale, mc.AbsoluteSize.Y / curScale
+			elseif m and m.AbsoluteSize and m.AbsoluteSize.X > 0 and m.AbsoluteSize.Y > 0 then
+				dw, dh = m.AbsoluteSize.X / curScale, m.AbsoluteSize.Y / curScale
+			end
+		end
+
+		if dw > 0 and dh > 0 then
+			local hostScale = getHostScale()
+			targetScale = math.clamp(math.min(1, maxW / math.max(dw * hostScale, 1), maxH / math.max(dh * hostScale, 1)), 0.45, 1)
+		else
+			targetScale = 1
+		end
+		return targetScale
+	end
+
+	function Dialog:FitToViewport()
+		local s = computeFitScale()
+		if DialogScale and not Dialog.Closed then
+			DialogScale.Scale = s
+		end
+		return s
+	end
+
+	function Dialog:GetTargetScale()
+		return targetScale
+	end
+
 	function Dialog:OnClose(fn)
 		Dialog.OnCloseCallback = fn
 	end
 
 	function Dialog:Open()
 		Dialog.Closed = false
+		computeFitScale()
+		if DialogScale then
+			DialogScale.Scale = targetScale * 0.96
+		end
 		if not Key and Dialog.UIElements.FullScreen then
 			Dialog.UIElements.FullScreen.Visible = true
 			Dialog.UIElements.FullScreen.Active = true
@@ -4045,6 +4613,19 @@ function DialogModule.Create(Key, Type, Window, ArkxiUI, Parent)
 				end
 			end))
 		end
+		pcall(function()
+			local cam = workspace.CurrentCamera
+			if cam and cam.GetPropertyChangedSignal then
+				table.insert(dismissConns, Creator.AddSignal(cam:GetPropertyChangedSignal("ViewportSize"), function()
+					if not Dialog.Closed then
+						Dialog:FitToViewport()
+					end
+				end))
+			end
+		end)
+		if Dialog.UIElements.MainContainer and Dialog.UIElements.MainContainer.Destroying then
+			table.insert(dismissConns, Creator.AddSignal(Dialog.UIElements.MainContainer.Destroying, cleanupDismiss))
+		end
 
 		local openDur = getDur(0.14)
 		task.spawn(function()
@@ -4060,10 +4641,19 @@ function DialogModule.Create(Key, Type, Window, ArkxiUI, Parent)
 				targetAlpha = 0
 			end
 			Tween(Dialog.UIElements.MainContainer, openDur, { ImageTransparency = targetAlpha }):Play()
-			Tween(DialogScale, openDur, { Scale = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			Tween(DialogScale, openDur, { Scale = targetScale }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 			task.delay(getDur(0.03), function()
 				if not Dialog.Closed and Dialog.UIElements.Main then
 					Dialog.UIElements.Main.Visible = true
+					task.defer(function()
+						if not Dialog.Closed then
+							local prev = targetScale
+							local updated = computeFitScale()
+							if math.abs(updated - prev) > 0.005 then
+								Tween(DialogScale, getDur(0.12), { Scale = updated }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+							end
+						end
+					end)
 				end
 			end)
 		end)
@@ -4092,13 +4682,16 @@ function DialogModule.Create(Key, Type, Window, ArkxiUI, Parent)
 		end
 		if Dialog.UIElements.MainContainer then
 			Tween(Dialog.UIElements.MainContainer, closeDur, { ImageTransparency = 1 }):Play()
-			Tween(DialogScale, closeDur, { Scale = 0.96 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			Tween(DialogScale, closeDur, { Scale = targetScale * 0.96 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 		end
 
 		task.delay(closeDur + 0.02, function()
 			if not Key then
 				if Dialog.UIElements.FullScreen then
 					Dialog.UIElements.FullScreen:Destroy()
+				end
+				if Dialog.UIElements.MainContainer and Dialog.UIElements.MainContainer.Parent then
+					Dialog.UIElements.MainContainer:Destroy()
 				end
 			else
 				if Dialog.UIElements.MainContainer then
@@ -6537,7 +7130,21 @@ local cloneref = (cloneref or clonereference or function(instance) return instan
 local RunService = cloneref(game:GetService("RunService"))
 local HttpService = cloneref(game:GetService("HttpService"))
 
-local Window 
+local Window
+
+local function sanitizeConfigName(name)
+    if type(name) ~= "string" then
+        return nil, "Invalid config name"
+    end
+    local trimmed = name:match("^%s*(.-)%s*$")
+    if not trimmed or trimmed == "" or #trimmed > 64 then
+        return nil, "Invalid config name"
+    end
+    if trimmed == "." or trimmed:find("/", 1, true) or trimmed:find("\\", 1, true) or trimmed:find("..", 1, true) or trimmed:find("[%c]") then
+        return nil, "Invalid config name"
+    end
+    return trimmed
+end
 
 local ConfigManager
 ConfigManager = {
@@ -6641,15 +7248,33 @@ function ConfigManager:Init(WindowTable)
     ConfigManager.Folder = Window.Folder
     ConfigManager.Path = "ArkxiUI/" .. tostring(ConfigManager.Folder) .. "/config/"
     
-    if not isfolder(ConfigManager.Path) then
+    if type(isfolder) == "function" and type(makefolder) == "function" and not isfolder(ConfigManager.Path) then
         makefolder(ConfigManager.Path)
     end
     
     local files = ConfigManager:AllConfigs()
     
     for _, f in next, files do
-        if isfile and readfile and isfile(f .. ".json") then
-            ConfigManager.Configs[f] = readfile(f .. ".json")
+        if type(ConfigManager.Configs[f]) ~= "table" then
+            local fullPath = ConfigManager.Path .. f .. ".json"
+            if type(isfile) == "function" and type(readfile) == "function" then
+                local okEx, exists = pcall(isfile, fullPath)
+                if okEx and exists then
+                    local okRead, raw = pcall(readfile, fullPath)
+                    if okRead and type(raw) == "string" then
+                        local parsedOk, parsed = pcall(function()
+                            return HttpService:JSONDecode(raw)
+                        end)
+                        ConfigManager.Configs[f] = {
+                            Name = f,
+                            Path = fullPath,
+                            AutoLoad = (parsedOk and type(parsed) == "table" and parsed.__autoload == true),
+                            Elements = {},
+                            CustomData = (parsedOk and type(parsed) == "table" and type(parsed.__custom) == "table" and parsed.__custom) or {},
+                        }
+                    end
+                end
+            end
         end
     end
     
@@ -6675,17 +7300,25 @@ function ConfigManager:SetPath(customPath)
 end
 
 function ConfigManager:CreateConfig(configFilename, autoload)
+    if not configFilename then
+        return false, "No config file is selected"
+    end
+    local cleanName, nameErr = sanitizeConfigName(configFilename)
+    if not cleanName then
+        return false, nameErr
+    end
+    if not ConfigManager.Path then
+        return false, "Config manager is not initialized"
+    end
+    local currentName = cleanName
     local ConfigModule = {
-        Path = ConfigManager.Path .. configFilename .. ".json",
+        Name = currentName,
+        Path = ConfigManager.Path .. currentName .. ".json",
         Elements = {},
         CustomData = {},
         AutoLoad = autoload or false,
         Version = 1.2,
     }
-    
-    if not configFilename then
-        return false, "No config file is selected"
-    end
     
     function ConfigModule:SetAsCurrent()
         Window:SetCurrentConfig(ConfigModule)
@@ -6797,13 +7430,21 @@ function ConfigManager:CreateConfig(configFilename, autoload)
             return false, "Failed to delete config file: " .. tostring(err)
         end
         
-        ConfigManager.Configs[configFilename] = nil
+        ConfigManager.Configs[ConfigModule.Name or currentName] = nil
         
-        if Window.CurrentConfig == ConfigModule then
+        if Window and Window.CurrentConfig == ConfigModule then
             Window.CurrentConfig = nil
         end
         
         return true, "Config deleted successfully"
+    end
+    
+    function ConfigModule:Rename(newName)
+        local ok, msg = ConfigManager:RenameConfig(ConfigModule.Name or currentName, newName)
+        if ok then
+            currentName = ConfigModule.Name or currentName
+        end
+        return ok, msg
     end
     
     function ConfigModule:GetData()
@@ -6815,7 +7456,7 @@ function ConfigManager:CreateConfig(configFilename, autoload)
     end
     
     
-    if isfile(ConfigModule.Path) then
+    if type(isfile) == "function" and isfile(ConfigModule.Path) then
         local success, configData = pcall(function()
             return HttpService:JSONDecode(readfile(ConfigModule.Path))
         end)
@@ -6829,9 +7470,9 @@ function ConfigManager:CreateConfig(configFilename, autoload)
                     return ConfigModule:Load()
                 end)
                 if success then
-                    if Window.Debug then print("[ ArkxiUI.ConfigManager ] AutoLoaded config: " .. configFilename) end
+                    if Window and Window.Debug then print("[ ArkxiUI.ConfigManager ] AutoLoaded config: " .. (ConfigModule.Name or currentName)) end
                 else
-                    warn("[ ArkxiUI.ConfigManager ] Failed to AutoLoad config: " .. configFilename .. " - " .. tostring(result))
+                    warn("[ ArkxiUI.ConfigManager ] Failed to AutoLoad config: " .. (ConfigModule.Name or currentName) .. " - " .. tostring(result))
                 end
             end)
         end
@@ -6839,7 +7480,7 @@ function ConfigManager:CreateConfig(configFilename, autoload)
     
     
     ConfigModule:SetAsCurrent()
-    ConfigManager.Configs[configFilename] = ConfigModule
+    ConfigManager.Configs[currentName] = ConfigModule
     return ConfigModule
 end
 
@@ -6851,12 +7492,89 @@ function ConfigManager:GetAutoLoadConfigs()
     local autoloadConfigs = {}
     
     for configName, configModule in pairs(ConfigManager.Configs) do
-        if configModule.AutoLoad then
+        if type(configModule) == "table" and configModule.AutoLoad then
             table.insert(autoloadConfigs, configName)
         end
     end
     
     return autoloadConfigs
+end
+
+function ConfigManager:RenameConfig(oldName, newName)
+    local cleanOld, oldErr = sanitizeConfigName(oldName)
+    if not cleanOld then
+        return false, oldErr
+    end
+    local cleanNew, newErr = sanitizeConfigName(newName)
+    if not cleanNew then
+        return false, newErr
+    end
+    if cleanOld == cleanNew then
+        return false, "New config name must be different"
+    end
+    if not ConfigManager.Path then
+        return false, "Config manager is not initialized"
+    end
+
+    local oldPath = ConfigManager.Path .. cleanOld .. ".json"
+    local newPath = ConfigManager.Path .. cleanNew .. ".json"
+
+    local diskExists = false
+    if type(isfile) == "function" then
+        local okEx, exists = pcall(isfile, oldPath)
+        diskExists = (okEx and exists == true)
+    end
+
+    local mod = ConfigManager.Configs[cleanOld]
+    if not diskExists and mod == nil then
+        return false, "Config file does not exist"
+    end
+
+    local targetDiskExists = false
+    if type(isfile) == "function" then
+        local okEx, exists = pcall(isfile, newPath)
+        targetDiskExists = (okEx and exists == true)
+    end
+    if targetDiskExists or ConfigManager.Configs[cleanNew] ~= nil then
+        return false, "Target config already exists"
+    end
+
+    if diskExists then
+        if type(readfile) ~= "function" or type(writefile) ~= "function" then
+            return false, "Filesystem functions are not available"
+        end
+        local readOk, raw = pcall(readfile, oldPath)
+        if not readOk or type(raw) ~= "string" then
+            return false, "Failed to read config file: " .. tostring(raw)
+        end
+        local writeOk, writeErr = pcall(writefile, newPath, raw)
+        if not writeOk then
+            return false, "Failed to write target config file: " .. tostring(writeErr)
+        end
+        if type(delfile) == "function" then
+            local delOk, delErr = pcall(delfile, oldPath)
+            if not delOk then
+                return false, "Failed to delete old config file: " .. tostring(delErr)
+            end
+        end
+    end
+
+    if type(mod) == "table" then
+        mod.Path = newPath
+        mod.Name = cleanNew
+        ConfigManager.Configs[cleanNew] = mod
+    elseif diskExists then
+        ConfigManager.Configs[cleanNew] = {
+            Name = cleanNew,
+            Path = newPath,
+            AutoLoad = false,
+            Elements = {},
+            CustomData = {},
+        }
+    end
+    ConfigManager.Configs[cleanOld] = nil
+
+    return true, "Config renamed successfully"
 end
 
 function ConfigManager:DeleteConfig(configName)
@@ -6941,8 +7659,24 @@ function OpenButton.New(Window)
 		Button = nil,
 		Compact = false,
 		OnlyIcon = false,
+		IslandMode = true,
 		Destroyed = false,
 	}
+
+	local islandGen = 0
+	local userScale = 1
+	local restingPos = nil
+
+	local function getRestScale()
+		return OpenButtonMain.Compact and (userScale * 0.94) or userScale
+	end
+
+	local function isReducedMotion()
+		if Motion.IsReduced then
+			return Motion.IsReduced()
+		end
+		return false
+	end
 
 	local Conns = {}
 	local function track(sig, fn)
@@ -6965,9 +7699,10 @@ function OpenButton.New(Window)
 	})
 
 	local dotChildren = {}
+	local dotFrames = {}
 	for row = 0, 2 do
 		for col = 0, 1 do
-			table.insert(dotChildren, New("Frame", {
+			local dot = New("Frame", {
 				Size = UDim2.fromOffset(3, 3),
 				Position = UDim2.new(0.5, col == 0 and -4 or 1, 0.5, (row - 1) * 5 - 1),
 				BackgroundTransparency = 0.55,
@@ -6975,7 +7710,9 @@ function OpenButton.New(Window)
 				ThemeTag = {
 					BackgroundColor3 = "Icon",
 				},
-			}, { New("UICorner", { CornerRadius = UDim.new(1, 0) }) }))
+			}, { New("UICorner", { CornerRadius = UDim.new(1, 0) }) })
+			table.insert(dotChildren, dot)
+			table.insert(dotFrames, dot)
 		end
 	end
 	local Drag = New("Frame", {
@@ -7032,6 +7769,15 @@ function OpenButton.New(Window)
 		}),
 	})
 
+	local ButtonStroke = New("UIStroke", {
+		Thickness = 1,
+		ApplyStrokeMode = "Border",
+		Transparency = 0,
+		ThemeTag = {
+			Color = "Outline",
+		},
+	})
+
 	local Button = New("Frame", {
 		Size = UDim2.new(0, 0, 0, 44),
 		AutomaticSize = "X",
@@ -7045,14 +7791,7 @@ function OpenButton.New(Window)
 	}, {
 		UIScale,
 		New("UICorner", { CornerRadius = UDim.new(1, 0) }),
-		New("UIStroke", {
-			Thickness = 1,
-			ApplyStrokeMode = "Border",
-			Transparency = 0,
-			ThemeTag = {
-				Color = "Outline",
-			},
-		}),
+		ButtonStroke,
 		Drag,
 		Divider,
 		New("UIListLayout", {
@@ -7069,6 +7808,68 @@ function OpenButton.New(Window)
 
 	OpenButtonMain.Button = Button
 	OpenButtonMain.Container = Container
+	restingPos = Container.Position
+
+	local function cancelIslandTweens()
+		if Motion.Cancel then
+			Motion.Cancel(UIScale, "Scale")
+			Motion.Cancel(Container, "Position")
+		end
+		if Creator.CancelTweens then
+			Creator.CancelTweens(UIScale)
+			Creator.CancelTweens(Container)
+			Creator.CancelTweens(Button)
+			Creator.CancelTweens(ButtonStroke)
+			Creator.CancelTweens(Title)
+			Creator.CancelTweens(Divider)
+			for _, dot in ipairs(dotFrames) do
+				Creator.CancelTweens(dot)
+			end
+			if Icon then
+				Creator.CancelTweens(Icon)
+				local img = Icon:FindFirstChild("ImageLabel")
+				if img then
+					Creator.CancelTweens(img)
+				end
+			end
+		end
+	end
+
+	local function setIslandAlpha(alpha)
+		Button.BackgroundTransparency = alpha
+		if ButtonStroke then
+			ButtonStroke.Transparency = alpha
+		end
+		Title.TextTransparency = alpha
+		Divider.BackgroundTransparency = 0.84 + (1 - 0.84) * alpha
+		for _, dot in ipairs(dotFrames) do
+			dot.BackgroundTransparency = 0.55 + (1 - 0.55) * alpha
+		end
+		if Icon then
+			local img = Icon:FindFirstChild("ImageLabel")
+			if img then
+				img.ImageTransparency = alpha
+			end
+		end
+	end
+
+	local function tweenIslandAlpha(dur, targetAlpha)
+		Tween(Button, dur, { BackgroundTransparency = targetAlpha }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		if ButtonStroke then
+			Tween(ButtonStroke, dur, { Transparency = targetAlpha }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		end
+		Tween(Title, dur, { TextTransparency = targetAlpha }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		Tween(Divider, dur, { BackgroundTransparency = 0.84 + (1 - 0.84) * targetAlpha }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		for _, dot in ipairs(dotFrames) do
+			Tween(dot, dur, { BackgroundTransparency = 0.55 + (1 - 0.55) * targetAlpha }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		end
+		if Icon then
+			local img = Icon:FindFirstChild("ImageLabel")
+			if img then
+				Tween(img, dur, { ImageTransparency = targetAlpha }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			end
+		end
+	end
 
 	local function applyCompactVisuals()
 		local hideTitle = OpenButtonMain.OnlyIcon or OpenButtonMain.Compact
@@ -7082,7 +7883,7 @@ function OpenButton.New(Window)
 
 	function OpenButtonMain:SetCompact(compact)
 		OpenButtonMain.Compact = (compact == true)
-		Tween(UIScale, 0.16, { Scale = OpenButtonMain.Compact and 0.94 or 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		Tween(UIScale, 0.16, { Scale = getRestScale() }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 		applyCompactVisuals()
 	end
 
@@ -7106,24 +7907,42 @@ function OpenButton.New(Window)
 		OpenButtonMain:SetIcon(Window.Icon)
 	end
 
-	local function clampToViewport()
+	local function getViewportSize()
 		local parent = Container.Parent
-		if not parent or not parent:IsA("GuiBase2d") then
-			return
+		if parent and parent:IsA("GuiBase2d") and parent.AbsoluteSize and parent.AbsoluteSize.X > 0 and parent.AbsoluteSize.Y > 0 then
+			return parent.AbsoluteSize
 		end
-		local vp = parent.AbsoluteSize
-		if vp.X <= 0 or vp.Y <= 0 then
-			return
+		local cam = workspace and workspace.CurrentCamera
+		local vp = cam and cam.ViewportSize
+		if vp and vp.X > 0 and vp.Y > 0 then
+			return vp
+		end
+		return nil
+	end
+
+	local function getClampedPosition(pos)
+		local vp = getViewportSize()
+		if not vp then
+			return pos
 		end
 		local halfW = math.max(Container.AbsoluteSize.X, 44) * 0.5
 		local halfH = math.max(Container.AbsoluteSize.Y, 44) * 0.5
 		local topMin = GetSafeTopY() - 28 + halfH
-		local absX = Container.Position.X.Scale * vp.X + Container.Position.X.Offset
-		local absY = Container.Position.Y.Scale * vp.Y + Container.Position.Y.Offset
+		local absX = pos.X.Scale * vp.X + pos.X.Offset
+		local absY = pos.Y.Scale * vp.Y + pos.Y.Offset
 		local clampedX = math.clamp(absX, halfW + 8, math.max(halfW + 8, vp.X - halfW - 8))
 		local clampedY = math.clamp(absY, topMin + 8, math.max(topMin + 8, vp.Y - halfH - 8))
 		if clampedX ~= absX or clampedY ~= absY then
-			Container.Position = UDim2.new(0, clampedX, 0, clampedY)
+			return UDim2.new(0, clampedX, 0, clampedY)
+		end
+		return pos
+	end
+
+	local function clampToViewport()
+		local clamped = getClampedPosition(Container.Position)
+		if clamped ~= Container.Position then
+			Container.Position = clamped
+			restingPos = clamped
 		end
 	end
 
@@ -7144,21 +7963,130 @@ function OpenButton.New(Window)
 		end
 	end)
 
-	local DragModule = Creator.Drag(Container, { Drag, Container })
+	local DragModule = Creator.Drag(Container, { Drag, Container }, function(dragging, _, targetPos)
+		if not dragging then
+			restingPos = getClampedPosition(targetPos or Container.Position)
+		end
+	end)
+
+	function OpenButtonMain:SetIslandMode(enabled)
+		OpenButtonMain.IslandMode = (enabled ~= false)
+		return OpenButtonMain.IslandMode
+	end
 
 	function OpenButtonMain:Visible(v)
 		if OpenButtonMain.Destroyed then
 			return
 		end
+		islandGen = islandGen + 1
+		cancelIslandTweens()
 		Container.Visible = (v == true)
+		UIScale.Scale = getRestScale()
+		setIslandAlpha(0)
 		if v then
-			clampToViewport()
+			local target = getClampedPosition(restingPos or Container.Position)
+			Container.Position = target
+			restingPos = target
 		end
+	end
+
+	function OpenButtonMain:MorphMinimize(fromPos, fromSize)
+		if OpenButtonMain.Destroyed then
+			return
+		end
+		islandGen = islandGen + 1
+		cancelIslandTweens()
+
+		local restPos = getClampedPosition(restingPos or Container.Position)
+		restingPos = restPos
+		local restScale = getRestScale()
+
+		if not OpenButtonMain.IslandMode or isReducedMotion() then
+			Container.Position = restPos
+			UIScale.Scale = restScale
+			setIslandAlpha(0)
+			Container.Visible = true
+			return
+		end
+
+		local startPos = restPos
+		if typeof(fromPos) == "UDim2" then
+			startPos = getClampedPosition(fromPos)
+		end
+		local startScale = math.max(0.5, restScale * 0.68)
+		if typeof(fromSize) == "Vector2" and fromSize.X > 0 and fromSize.Y > 0 then
+			startScale = math.clamp(restScale * 0.66, 0.5, restScale * 0.85)
+		end
+
+		Container.Position = startPos
+		UIScale.Scale = startScale
+		setIslandAlpha(1)
+		Container.Visible = true
+
+		tweenIslandAlpha(0.22, 0)
+		Motion.Spring(UIScale, "Scale", restScale, "Pop")
+		if startPos ~= restPos then
+			Motion.Spring(Container, "Position", restPos, { response = 0.28, damping = 0.84 })
+		end
+	end
+
+	function OpenButtonMain:MorphRestore(onDone)
+		if OpenButtonMain.Destroyed then
+			return
+		end
+		islandGen = islandGen + 1
+		local myGen = islandGen
+		cancelIslandTweens()
+
+		local doneCalled = false
+		local function fireDone()
+			if doneCalled or OpenButtonMain.Destroyed or islandGen ~= myGen then
+				return
+			end
+			doneCalled = true
+			if type(onDone) == "function" then
+				pcall(onDone)
+			end
+		end
+
+		if not OpenButtonMain.IslandMode or isReducedMotion() or not Container.Visible then
+			Container.Visible = false
+			UIScale.Scale = getRestScale()
+			setIslandAlpha(0)
+			fireDone()
+			return
+		end
+
+		local dur = 0.16
+		tweenIslandAlpha(dur, 1)
+		Motion.Spring(UIScale, "Scale", math.max(0.45, getRestScale() * 0.72), {
+			response = 0.18,
+			damping = 0.9,
+			onComplete = function()
+				if OpenButtonMain.Destroyed or islandGen ~= myGen then
+					return
+				end
+				Container.Visible = false
+				UIScale.Scale = getRestScale()
+				setIslandAlpha(0)
+				fireDone()
+			end,
+		})
+		task.delay(dur + 0.06, function()
+			if OpenButtonMain.Destroyed or islandGen ~= myGen then
+				return
+			end
+			Container.Visible = false
+			UIScale.Scale = getRestScale()
+			setIslandAlpha(0)
+			fireDone()
+		end)
 	end
 
 	function OpenButtonMain:SetScale(scale)
 		if typeof(scale) == "number" then
-			UIScale.Scale = math.clamp(scale, 0.5, 2)
+			userScale = math.clamp(scale, 0.5, 2)
+			UIScale.Scale = userScale
 		end
 	end
 
@@ -7180,6 +8108,7 @@ function OpenButton.New(Window)
 		end
 		if cfg.Position and Container then
 			Container.Position = cfg.Position
+			restingPos = getClampedPosition(cfg.Position)
 		end
 		if cfg.OnlyIcon ~= nil then
 			OpenButtonMain.OnlyIcon = (cfg.OnlyIcon == true)
@@ -7231,7 +8160,7 @@ function OpenButton.New(Window)
 				savedTitle = nil
 			end
 			applyCompactVisuals()
-			Motion.Spring(UIScale, "Scale", OpenButtonMain.Compact and 0.94 or 1, "Snappy")
+			Motion.Spring(UIScale, "Scale", getRestScale(), "Snappy")
 		end)
 	end
 
@@ -7240,6 +8169,8 @@ function OpenButton.New(Window)
 			return
 		end
 		OpenButtonMain.Destroyed = true
+		islandGen = islandGen + 1
+		cancelIslandTweens()
 		if DragModule and DragModule.Destroy then
 			pcall(function()
 				DragModule:Destroy()
@@ -7584,6 +8515,17 @@ local function getOutlineShape(fillShape)
 end
 
 return function(Config)
+	local initPreset = nil
+	if Config.Window and Config.Window.DensityPresets then
+		local densityMode = Config.Window.Density or "Default"
+		initPreset = Config.Window.DensityPresets[densityMode] or Config.Window.DensityPresets.Default
+	end
+	local initElementPadding = (initPreset and initPreset.ElementPadding) or Config.Window.ElementConfig.UIPadding
+	local initElementInnerY = initPreset and initPreset.ElementInnerY or (Config.Window.NewElements and (initElementPadding / 2) or 0)
+	local initMinRowHeight = initPreset
+		and ((Config.Window.IsPC == false) and initPreset.MinRowHeightTouch or initPreset.MinRowHeightPC)
+		or ((Config.Window.IsPC == false) and 44 or 42)
+
 	local Element = {
 		Title = Config.Title,
 		Desc = Config.Desc or nil,
@@ -7597,7 +8539,7 @@ return function(Config)
 		Scalable = Config.Scalable,
 		Parent = Config.Parent,
 		Justify = Config.Justify or "Between",
-		UIPadding = Config.Window.ElementConfig.UIPadding,
+		UIPadding = initElementPadding,
 		UICorner = Config.Window.ElementConfig.UICorner,
 		Size = Config.Size or "Default",
 		Tags = Config.Tags or {},
@@ -7698,6 +8640,13 @@ return function(Config)
 	Element.UIElements.Title = Title
 	Element.UIElements.Desc = Desc
 
+	local TagsScrollListLayout = New("UIListLayout", {
+		FillDirection = "Horizontal",
+		VerticalAlignment = "Center",
+		HorizontalAlignment = "Left",
+		Padding = UDim.new(0, Config.Window.UIPadding / 2),
+	})
+
 	local TagsScroll = New("ScrollingFrame", {
 		Size = UDim2.new(1, 0, 0, 0),
 		AutomaticSize = "Y",
@@ -7708,12 +8657,7 @@ return function(Config)
 		ScrollBarThickness = 0,
 		Visible = false,
 	}, {
-		New("UIListLayout", {
-			FillDirection = "Horizontal",
-			VerticalAlignment = "Center",
-			HorizontalAlignment = "Left",
-			Padding = UDim.new(0, Config.Window.UIPadding / 2),
-		}),
+		TagsScrollListLayout,
 	})
 
 	local TagsSpace = New("Frame", {
@@ -7723,17 +8667,56 @@ return function(Config)
 		Visible = false,
 	})
 
+	local ContainerListLayout = New("UIListLayout", {
+		Padding = UDim.new(0, Element.UIPadding),
+		FillDirection = "Vertical",
+		VerticalAlignment = "Center",
+		HorizontalAlignment = Element.Justify == "Between" and "Left" or "Center",
+	})
+	local TitleRowListLayout = New("UIListLayout", {
+		Padding = UDim.new(0, Element.UIPadding),
+		FillDirection = "Horizontal",
+		VerticalAlignment = Config.Window.NewElements and (Element.Justify == "Between" and "Top" or "Center")
+			or "Center",
+		HorizontalAlignment = Element.Justify ~= "Between" and Element.Justify or "Center",
+	})
+	local TitleInnerPadding = New("UIPadding", {
+		PaddingTop = UDim.new(0, math.max(0, initElementInnerY + AddPaddingY)),
+		PaddingLeft = UDim.new(0, math.max(0, (Config.Window.NewElements and Element.UIPadding / 2 or 0) + AddPaddingX)),
+		PaddingRight = UDim.new(0, math.max(0, (Config.Window.NewElements and Element.UIPadding / 2 or 0) + AddPaddingX)),
+		PaddingBottom = UDim.new(0, math.max(0, initElementInnerY + AddPaddingY)),
+	})
+	local TitleTextHolder = New("Frame", {
+		BackgroundTransparency = 1,
+		AutomaticSize = Element.Justify == "Between" and "Y" or "XY",
+		Size = UDim2.new(
+			Element.Justify == "Between" and 1 or 0,
+			Element.Justify == "Between" and (ImageFrame and -IconOffset - Element.UIPadding or -IconOffset)
+				or 0,
+			1,
+			0
+		),
+		Name = "TitleFrame",
+	}, {
+		TitleInnerPadding,
+		New("UIListLayout", {
+			Padding = UDim.new(0, 4),
+			FillDirection = "Vertical",
+			VerticalAlignment = "Center",
+			HorizontalAlignment = "Left",
+		}),
+		TagsScroll,
+		TagsSpace,
+		Title,
+		Desc,
+	})
+
 	Element.UIElements.Container = New("Frame", {
 		Size = UDim2.new(1, 0, 1, 0),
 		AutomaticSize = "Y",
 		BackgroundTransparency = 1,
 	}, {
-		New("UIListLayout", {
-			Padding = UDim.new(0, Element.UIPadding),
-			FillDirection = "Vertical",
-			VerticalAlignment = "Center",
-			HorizontalAlignment = Element.Justify == "Between" and "Left" or "Center",
-		}),
+		ContainerListLayout,
 		ThumbnailFrame,
 		New("Frame", {
 			Size = UDim2.new(
@@ -7746,43 +8729,9 @@ return function(Config)
 			BackgroundTransparency = 1,
 			Name = "TitleFrame",
 		}, {
-			New("UIListLayout", {
-				Padding = UDim.new(0, Element.UIPadding),
-				FillDirection = "Horizontal",
-				VerticalAlignment = Config.Window.NewElements and (Element.Justify == "Between" and "Top" or "Center")
-					or "Center",
-				HorizontalAlignment = Element.Justify ~= "Between" and Element.Justify or "Center",
-			}),
+			TitleRowListLayout,
 			ImageFrame,
-			New("Frame", {
-				BackgroundTransparency = 1,
-				AutomaticSize = Element.Justify == "Between" and "Y" or "XY",
-				Size = UDim2.new(
-					Element.Justify == "Between" and 1 or 0,
-					Element.Justify == "Between" and (ImageFrame and -IconOffset - Element.UIPadding or -IconOffset)
-						or 0,
-					1,
-					0
-				),
-				Name = "TitleFrame",
-			}, {
-				New("UIPadding", {
-					PaddingTop = UDim.new(0, (Config.Window.NewElements and Element.UIPadding / 2 or 0) + AddPaddingY),
-					PaddingLeft = UDim.new(0, (Config.Window.NewElements and Element.UIPadding / 2 or 0) + AddPaddingX),
-					PaddingRight = UDim.new(0, (Config.Window.NewElements and Element.UIPadding / 2 or 0) + AddPaddingX),
-					PaddingBottom = UDim.new(0, (Config.Window.NewElements and Element.UIPadding / 2 or 0) + AddPaddingY),
-				}),
-				New("UIListLayout", {
-					Padding = UDim.new(0, 4),
-					FillDirection = "Vertical",
-					VerticalAlignment = "Center",
-					HorizontalAlignment = "Left",
-				}),
-				TagsScroll,
-				TagsSpace,
-				Title,
-				Desc,
-			}),
+			TitleTextHolder,
 		}),
 	})
 
@@ -7958,7 +8907,15 @@ return function(Config)
 		ZIndex = 2,
 	}, nil, nil, true)
 
-	local minRowHeight = (Config.Window.IsPC == false) and 44 or 42
+	local MainSizeConstraint = New("UISizeConstraint", {
+		MinSize = Vector2.new(0, initMinRowHeight),
+	})
+	local MainPadding = New("UIPadding", {
+		PaddingTop = UDim.new(0, Element.UIPadding),
+		PaddingLeft = UDim.new(0, Element.UIPadding),
+		PaddingRight = UDim.new(0, Element.UIPadding),
+		PaddingBottom = UDim.new(0, Element.UIPadding),
+	})
 	local Main, MainTable = NewRoundFrame(Element.UICorner, "Squircle", {
 		Size = UDim2.new(1, 0, 0, 0),
 		AutomaticSize = "Y",
@@ -7974,22 +8931,71 @@ return function(Config)
 			Creator.Colors[Element.Color]
 		) or typeof(Element.Color) == "Color3" and Element.Color) or nil,
 	}, {
-		New("UISizeConstraint", {
-			MinSize = Vector2.new(0, minRowHeight),
-		}),
+		MainSizeConstraint,
 		CardOutline,
 		Element.UIElements.Container,
 		ElementFullFrame,
-		New("UIPadding", {
-			PaddingTop = UDim.new(0, Element.UIPadding),
-			PaddingLeft = UDim.new(0, Element.UIPadding),
-			PaddingRight = UDim.new(0, Element.UIPadding),
-			PaddingBottom = UDim.new(0, Element.UIPadding),
-		}),
+		MainPadding,
 	}, true, true)
 
 	Element.UIElements.Main = Main
 	Element.UIElements.Locked = Locked
+
+	local densityDestroyed = false
+	local function applyDensity(preset)
+		if densityDestroyed or not preset then
+			return
+		end
+		local ePad = preset.ElementPadding or Element.UIPadding
+		local eInnerY = preset.ElementInnerY
+		if eInnerY == nil then
+			eInnerY = Config.Window.NewElements and (ePad / 2) or 0
+		end
+		local wPad = preset.UIPadding or Config.Window.UIPadding
+		local minH = (Config.Window.IsPC == false)
+			and (preset.MinRowHeightTouch or 44)
+			or (preset.MinRowHeightPC or 42)
+
+		Element.UIPadding = ePad
+		TagsScrollListLayout.Padding = UDim.new(0, wPad / 2)
+		ContainerListLayout.Padding = UDim.new(0, ePad)
+		TitleRowListLayout.Padding = UDim.new(0, ePad)
+		local innerX = Config.Window.NewElements and (ePad / 2) or 0
+		TitleInnerPadding.PaddingTop = UDim.new(0, math.max(0, eInnerY + AddPaddingY))
+		TitleInnerPadding.PaddingBottom = UDim.new(0, math.max(0, eInnerY + AddPaddingY))
+		TitleInnerPadding.PaddingLeft = UDim.new(0, math.max(0, innerX + AddPaddingX))
+		TitleInnerPadding.PaddingRight = UDim.new(0, math.max(0, innerX + AddPaddingX))
+		MainSizeConstraint.MinSize = Vector2.new(0, minH)
+		MainPadding.PaddingTop = UDim.new(0, ePad)
+		MainPadding.PaddingLeft = UDim.new(0, ePad)
+		MainPadding.PaddingRight = UDim.new(0, ePad)
+		MainPadding.PaddingBottom = UDim.new(0, ePad)
+		ElementFullFrame.Size = UDim2.new(1, ePad * 2, 1, ePad * 2)
+		CardOutline.Size = UDim2.new(1, ePad * 2, 1, ePad * 2)
+		if TitleTextHolder and Element.Justify == "Between" then
+			TitleTextHolder.Size = UDim2.new(
+				1,
+				ImageFrame and (-ImageSize - ePad) or 0,
+				1,
+				0
+			)
+		end
+	end
+
+	local function cleanupDensityListener()
+		if densityDestroyed then
+			return
+		end
+		densityDestroyed = true
+		if Config.Window and type(Config.Window._densityListeners) == "table" then
+			Config.Window._densityListeners[applyDensity] = nil
+		end
+	end
+
+	if Config.Window and type(Config.Window._densityListeners) == "table" then
+		Config.Window._densityListeners[applyDensity] = applyDensity
+	end
+	local densityDestroyConn = Creator.AddSignal(Main.Destroying, cleanupDensityListener)
 
 	local hoverMoveConn = nil
 	local function disconnectHoverMove()
@@ -8136,6 +9142,17 @@ return function(Config)
 	end
 
 	function Element:Destroy()
+		cleanupDensityListener()
+		if densityDestroyConn then
+			if Creator.RemoveSignal then
+				Creator.RemoveSignal(densityDestroyConn)
+			else
+				pcall(function()
+					densityDestroyConn:Disconnect()
+				end)
+			end
+			densityDestroyConn = nil
+		end
 		disconnectHoverMove()
 		Main:Destroy()
 	end
@@ -8630,14 +9647,39 @@ function Toggle.New(Value, Icon, IconSize, Parent, Callback, NewElement, Config)
 			if resetWindowFlag ~= false and Window then
 				Window.IsToggleDragging = false
 			end
-			if resetWindowFlag ~= false and ArkxiUI and (not activeOwnerToken or ArkxiUI.CurrentInput == activeOwnerToken) then
-				ArkxiUI.CurrentInput = nil
+			if resetWindowFlag ~= false and ArkxiUI then
+				if type(ArkxiUI.ReleaseInput) == "function" then
+					if activeOwnerToken then
+						ArkxiUI:ReleaseInput(activeOwnerToken)
+					end
+				elseif not activeOwnerToken or ArkxiUI.CurrentInput == activeOwnerToken then
+					ArkxiUI.CurrentInput = nil
+				end
 			end
-			activeOwnerToken = nil
+			if resetWindowFlag ~= false then
+				activeOwnerToken = nil
+			end
 		end
 	end
 
-	local function ApplyVisualState(toggled, instant)
+	local ApplyVisualState
+
+	function ToggleObj:ForceCancelDrag()
+		if not isThisDragging and not dragConnection and not endConnection then
+			return
+		end
+		CleanupDrag(true)
+		if not destroyed then
+			if not ReducedMotion() then
+				Tween(ThumbBar.UIScale, 0.2, { Scale = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			else
+				ThumbBar.UIScale.Scale = 1
+			end
+			ApplyVisualState(CurrentValue, false)
+		end
+	end
+
+	ApplyVisualState = function(toggled, instant)
 		local trackOn, thumbOn = GetOnColors()
 		local trackOff, thumbOff = GetOffColors()
 		local targetX = toggled and (TrackWidth - ThumbWidth - ThumbPadding) or ThumbPadding
@@ -8760,6 +9802,7 @@ function Toggle.New(Value, Icon, IconSize, Parent, Callback, NewElement, Config)
 		end
 
 		CleanupDrag(false)
+		activeOwnerToken = ownerToken
 		isThisDragging = true
 
 		dragConnection = UserInputService.InputChanged:Connect(function(inputChanged)
@@ -9197,12 +10240,23 @@ function Element:New(Config)
 						or Input.UserInputType == Enum.UserInputType.Touch
 					)
 				then
-					if Config.ArkxiUI.CurrentInput and Config.ArkxiUI.CurrentInput ~= CurInput then
-						-- Prevent permanently stuck CurrentInput from locking all toggles
-						Config.ArkxiUI.CurrentInput = nil
+					local ui = Config.ArkxiUI
+					if type(ui.ClaimInput) == "function" then
+						local claimed = ui:ClaimInput(CurInput, Input, function()
+							if ToggleFunc.ForceCancelDrag then
+								ToggleFunc:ForceCancelDrag()
+							end
+						end)
+						if not claimed then
+							return
+						end
+					else
+						if ui.CurrentInput and ui.CurrentInput ~= CurInput then
+							return
+						end
+						ui.CurrentInput = CurInput
 					end
 
-					Config.ArkxiUI.CurrentInput = CurInput
 					ToggleFunc:Animate(Input, Toggle, CurInput)
 				end
 			end)
@@ -9725,8 +10779,8 @@ end
 function ScrollWheel.New(_, Config)
 	Config = Config or {}
 	local Values = (type(Config.Values) == "table" and Config.Values) or { "One", "Two", "Three" }
-	local RowH = math.max(tonumber(Config.RowHeight) or 34, 26)
-	local VisibleRows = 5
+	local RowH = math.max(tonumber(Config.RowHeight) or 28, 24)
+	local VisibleRows = math.max(tonumber(Config.VisibleRows) or 3, 1)
 	local WheelH = tonumber(Config.Height) or (RowH * VisibleRows)
 	local Callback = Config.Callback or function() end
 
@@ -9804,7 +10858,78 @@ function ScrollWheel.New(_, Config)
 				ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 			}),
 		}),
+		New("Frame", {
+			Name = "TopFade",
+			Size = UDim2.new(1, 0, 0, math.floor(WheelH * 0.34)),
+			Position = UDim2.new(0, 0, 0, 0),
+			BackgroundColor3 = Color3.fromHex("#1E1E22"),
+			ThemeTag = {
+				BackgroundColor3 = "Control",
+			},
+			BorderSizePixel = 0,
+			Active = false,
+			ZIndex = 4,
+		}, {
+			New("UICorner", { CornerRadius = UDim.new(0, 9) }),
+			New("UIGradient", {
+				Rotation = 90,
+				Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0),
+					NumberSequenceKeypoint.new(1, 1),
+				}),
+			}),
+		}),
+		New("Frame", {
+			Name = "BottomFade",
+			Size = UDim2.new(1, 0, 0, math.floor(WheelH * 0.34)),
+			AnchorPoint = Vector2.new(0, 1),
+			Position = UDim2.new(0, 0, 1, 0),
+			BackgroundColor3 = Color3.fromHex("#1E1E22"),
+			ThemeTag = {
+				BackgroundColor3 = "Control",
+			},
+			BorderSizePixel = 0,
+			Active = false,
+			ZIndex = 4,
+		}, {
+			New("UICorner", { CornerRadius = UDim.new(0, 9) }),
+			New("UIGradient", {
+				Rotation = 90,
+				Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 1),
+					NumberSequenceKeypoint.new(1, 0),
+				}),
+			}),
+		}),
 	})
+	Element.UIElements.WheelBox = WheelBox
+
+	if FrameObj and FrameObj.UIElements and FrameObj.UIElements.Main then
+		local mainCard = FrameObj.UIElements.Main
+		local padY = 20
+		if mainCard.FindFirstChildOfClass then
+			local uiPad = mainCard:FindFirstChildOfClass("UIPadding")
+			if uiPad then
+				local pt = (uiPad.PaddingTop and uiPad.PaddingTop.Offset) or 0
+				local pb = (uiPad.PaddingBottom and uiPad.PaddingBottom.Offset) or 0
+				padY = math.max(pt + pb, 18)
+			end
+		end
+		local minCardH = WheelH + padY
+		mainCard.Size = UDim2.new(1, 0, 0, minCardH)
+		local sizeConstraint = mainCard.FindFirstChildOfClass and mainCard:FindFirstChildOfClass("UISizeConstraint")
+		if sizeConstraint then
+			local curMinX = (sizeConstraint.MinSize and sizeConstraint.MinSize.X) or 0
+			local curMinY = (sizeConstraint.MinSize and sizeConstraint.MinSize.Y) or 0
+			sizeConstraint.MinSize = Vector2.new(curMinX, math.max(curMinY, minCardH))
+		else
+			New("UISizeConstraint", {
+				Name = "WheelSizeConstraint",
+				MinSize = Vector2.new(0, minCardH),
+				Parent = mainCard,
+			})
+		end
+	end
 
 	local Items = {}
 	local scrollPos = (SelectedIdx - 1) * RowH
@@ -9860,13 +10985,14 @@ function ScrollWheel.New(_, Config)
 
 	local function renderWheel()
 		local radius = WheelH * 0.46
+		local spread = math.max(VisibleRows * 0.5 + 0.35, 1.85)
 		for i, lbl in ipairs(Items) do
 			local distRows = ((i - 1) * RowH - scrollPos) / RowH
-			local norm = math.clamp(distRows / 2.6, -1, 1)
+			local norm = math.clamp(distRows / spread, -1, 1)
 			local theta = norm * (math.pi * 0.5)
 			local yOffset = math.sin(theta) * radius
 			local cosT = math.max(math.cos(theta), 0)
-			lbl.Visible = math.abs(distRows) < 2.8
+			lbl.Visible = math.abs(distRows) < (spread + 0.2)
 			lbl.Position = UDim2.new(0.5, 0, 0.5, yOffset)
 			lbl.TextSize = math.floor(9.5 + 4.5 * cosT + 0.5)
 			lbl.TextTransparency = 1 - (cosT ^ 1.6)
@@ -12643,6 +13769,16 @@ local function ToGuiPosition(inputPos, screenGui)
 	return Vector2.new(inputPos.X, y)
 end
 
+local function ResolveScreenGui(inst, fallback)
+	local sg = nil
+	if inst and inst.FindFirstAncestorOfClass then
+		pcall(function()
+			sg = inst:FindFirstAncestorOfClass("ScreenGui")
+		end)
+	end
+	return sg or fallback
+end
+
 local function ClampNumber(val, min, max)
 	return math.clamp(tonumber(val) or 0, min, max)
 end
@@ -12683,6 +13819,18 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 	local activeInput = nil
 	local cleanedUp = false
 	local IsTransparency = Colorpicker.Transparency ~= nil
+	local CurInput = ArkxiUI.GenerateGUID()
+	local ScrollingFrameParent = Config.Tab and Config.Tab.UIElements and Config.Tab.UIElements.ContainerFrame
+	local prevScrollingEnabled = nil
+
+	local function RestoreTabScroll()
+		if prevScrollingEnabled ~= nil then
+			if ScrollingFrameParent and ScrollingFrameParent.Parent then
+				ScrollingFrameParent.ScrollingEnabled = prevScrollingEnabled
+			end
+			prevScrollingEnabled = nil
+		end
+	end
 
 	local function ResolveAlpha(transparencyOverride)
 		local alpha = Colorpicker.Transparency
@@ -12703,6 +13851,10 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		ActiveSlider = nil
 		activeInput = nil
 		Config.IsShowed = false
+		RestoreTabScroll()
+		if ArkxiUI.CurrentInput == CurInput then
+			ArkxiUI.CurrentInput = nil
+		end
 		for i = #Connections, 1, -1 do
 			local conn = Connections[i]
 			Connections[i] = nil
@@ -12734,29 +13886,40 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 	local ColorpickerFrame = ColorpickerModule.Create(nil, "Dialog", Window, ArkxiUI, Window.UIElements.Main.Main)
 
 	Colorpicker.ColorpickerFrame = ColorpickerFrame
-	ColorpickerFrame.UIElements.Main.Size = UDim2.new(1, 0, 0, 0)
+
+	local padding = ColorpickerFrame.UIPadding or 14
+	local dialogW = IsTransparency and 372 or 342
+	local contentH = 216
+	local buttonsY = 222
+	local buttonsH = 36
+	local outerW = dialogW + padding * 2
+	local outerH = buttonsY + buttonsH + padding * 2
+	local inputsX = IsTransparency and 204 or 182
+	local inputsW = dialogW - inputsX
+
+	ColorpickerFrame.UIElements.Main.AutomaticSize = "None"
+	ColorpickerFrame.UIElements.Main.Size = UDim2.fromOffset(outerW, outerH)
+	if ColorpickerFrame.UIElements.MainContainer then
+		ColorpickerFrame.UIElements.MainContainer.AutomaticSize = "None"
+		ColorpickerFrame.UIElements.MainContainer.Size = UDim2.fromOffset(outerW, outerH)
+	end
 
 	local Hue, Sat, Vib = Colorpicker.Hue, Colorpicker.Sat, Colorpicker.Vib
 
 	Colorpicker.UIElements.Title = New("TextLabel", {
 		Text = Colorpicker.Title or "Colorpicker",
-		TextSize = 18,
+		TextSize = 16,
 		FontFace = Font.new(Creator.Font, Enum.FontWeight.SemiBold),
 		TextXAlignment = "Left",
-		Size = UDim2.new(0, 0, 0, 0),
-		AutomaticSize = "Y",
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		Size = UDim2.fromOffset(dialogW, 24),
+		Position = UDim2.fromOffset(0, 0),
+		AutomaticSize = "None",
 		ThemeTag = {
 			TextColor3 = "Text",
 		},
 		BackgroundTransparency = 1,
 		Parent = ColorpickerFrame.UIElements.Main,
-	}, {
-		New("UIPadding", {
-			PaddingTop = UDim.new(0, Colorpicker.TextPadding / 2),
-			PaddingLeft = UDim.new(0, Colorpicker.TextPadding / 2),
-			PaddingRight = UDim.new(0, Colorpicker.TextPadding / 2),
-			PaddingBottom = UDim.new(0, Colorpicker.TextPadding / 2),
-		}),
 	})
 
 	local SatCursor = New("Frame", {
@@ -12779,8 +13942,8 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 	})
 
 	local SatVibMap = New("ImageLabel", {
-		Size = UDim2.fromOffset(160, 158),
-		Position = UDim2.fromOffset(0, 40 + Colorpicker.TextPadding),
+		Size = UDim2.fromOffset(148, 148),
+		Position = UDim2.fromOffset(0, 32),
 		Image = "rbxassetid://4155801252",
 		BackgroundColor3 = Color3.fromHSV(Hue, 1, 1),
 		BackgroundTransparency = 0,
@@ -12803,15 +13966,15 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 	Colorpicker.UIElements.SatVibMap = SatVibMap
 
 	Colorpicker.UIElements.Inputs = New("Frame", {
-		AutomaticSize = "XY",
-		Size = UDim2.new(0, 0, 0, 0),
-		Position = UDim2.fromOffset(IsTransparency and 240 or 210, 40 + Colorpicker.TextPadding),
+		Size = UDim2.fromOffset(inputsW, contentH - 32),
+		Position = UDim2.fromOffset(inputsX, 32),
 		BackgroundTransparency = 1,
 		Parent = ColorpickerFrame.UIElements.Main,
 	}, {
 		New("UIListLayout", {
-			Padding = UDim.new(0, 6),
+			Padding = UDim.new(0, 5),
 			FillDirection = "Vertical",
+			SortOrder = Enum.SortOrder.LayoutOrder,
 		}),
 	})
 
@@ -12823,7 +13986,7 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		BackgroundTransparency = initialAlpha,
 	}, {
 		New("UICorner", {
-			CornerRadius = UDim.new(0, 8),
+			CornerRadius = UDim.new(0, 6),
 		}),
 	})
 
@@ -12833,14 +13996,14 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		ScaleType = Enum.ScaleType.Tile,
 		TileSize = UDim2.fromOffset(40, 40),
 		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(85, 208 + Colorpicker.TextPadding),
-		Size = UDim2.fromOffset(75, 24),
+		Position = UDim2.fromOffset(78, 188),
+		Size = UDim2.fromOffset(70, 22),
 		Parent = ColorpickerFrame.UIElements.Main,
 	}, {
 		New("UICorner", {
-			CornerRadius = UDim.new(0, 8),
+			CornerRadius = UDim.new(0, 6),
 		}),
-		Creator.NewRoundFrame(8, "SquircleOutline", {
+		Creator.NewRoundFrame(6, "SquircleOutline", {
 			ThemeTag = {
 				ImageColor3 = "Outline",
 			},
@@ -12858,7 +14021,7 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		ZIndex = 2,
 	}, {
 		New("UICorner", {
-			CornerRadius = UDim.new(0, 8),
+			CornerRadius = UDim.new(0, 6),
 		}),
 	})
 
@@ -12868,14 +14031,14 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		ScaleType = Enum.ScaleType.Tile,
 		TileSize = UDim2.fromOffset(40, 40),
 		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(0, 208 + Colorpicker.TextPadding),
-		Size = UDim2.fromOffset(75, 24),
+		Position = UDim2.fromOffset(0, 188),
+		Size = UDim2.fromOffset(70, 22),
 		Parent = ColorpickerFrame.UIElements.Main,
 	}, {
 		New("UICorner", {
-			CornerRadius = UDim.new(0, 8),
+			CornerRadius = UDim.new(0, 6),
 		}),
-		Creator.NewRoundFrame(8, "SquircleOutline", {
+		Creator.NewRoundFrame(6, "SquircleOutline", {
 			ThemeTag = {
 				ImageColor3 = "Outline",
 			},
@@ -12917,7 +14080,7 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 	})
 
 	local HueHitbox = New("Frame", {
-		Size = UDim2.new(0, 44, 1, 16),
+		Size = UDim2.new(0, 32, 1, 12),
 		Position = UDim2.new(0.5, 0, 0.5, 0),
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		BackgroundTransparency = 1,
@@ -12927,12 +14090,18 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 	})
 
 	local HueSlider = New("Frame", {
-		Size = UDim2.fromOffset(6, 192),
-		Position = UDim2.fromOffset(180, 40 + Colorpicker.TextPadding),
+		Size = UDim2.fromOffset(10, 148),
+		Position = UDim2.fromOffset(158, 32),
 		Parent = ColorpickerFrame.UIElements.Main,
 	}, {
 		New("UICorner", {
 			CornerRadius = UDim.new(1, 0),
+		}),
+		New("UIStroke", {
+			Thickness = 1,
+			Transparency = 0.35,
+			Color = Color3.fromHex("#2E2E33"),
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 		}),
 		New("UIGradient", {
 			Color = ColorSequence.new(SequenceTable),
@@ -12941,27 +14110,47 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		HueDragHolder,
 		HueHitbox,
 	})
+	Colorpicker.UIElements.Hue = HueSlider
 
 	local function CreateNewInput(Title, Value)
-		local InputFrame = CreateInput(Title, nil, Colorpicker.UIElements.Inputs, nil, nil, nil, nil, nil, true)
+		local InputFrame = CreateInput(Title, nil, Colorpicker.UIElements.Inputs, nil, nil, nil, 7, nil, true)
 
 		New("TextLabel", {
 			BackgroundTransparency = 1,
 			TextTransparency = 0.3,
-			TextSize = 12,
+			TextSize = 11,
 			FontFace = Font.new(Creator.Font, Enum.FontWeight.Medium),
 			AutomaticSize = "XY",
 			ThemeTag = {
 				TextColor3 = "Placeholder",
 			},
 			AnchorPoint = Vector2.new(1, 0.5),
-			Position = UDim2.new(1, -12, 0.5, 0),
+			Position = UDim2.new(1, -10, 0.5, 0),
+			ZIndex = 3,
 			Parent = InputFrame.Frame,
 			Text = Title,
 		})
 
-		InputFrame.Frame.Frame.TextBox.Text = tostring(Value)
-		InputFrame.Size = UDim2.new(0, 148, 0, 44)
+		local surface = InputFrame.Frame and InputFrame.Frame.Frame
+		if surface and surface.FindFirstChild then
+			local outline = surface:FindFirstChild("Outline")
+			if outline then
+				outline.Transparency = 0
+				outline.Color = Color3.fromHex("#2E2E33")
+			end
+		end
+		if surface and surface.FindFirstChildOfClass then
+			local inPad = surface:FindFirstChildOfClass("UIPadding")
+			if inPad then
+				inPad.PaddingLeft = UDim.new(0, 10)
+				inPad.PaddingRight = UDim.new(0, 28)
+			end
+		end
+
+		local textBox = InputFrame.Frame.Frame.TextBox
+		textBox.TextSize = 12
+		textBox.Text = tostring(Value)
+		InputFrame.Size = UDim2.fromOffset(inputsW, 28)
 
 		return InputFrame
 	end
@@ -12977,9 +14166,9 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 	end
 
 	local ButtonsContent = New("Frame", {
-		Size = UDim2.new(0, 0, 0, 44),
-		AutomaticSize = "Y",
-		Position = UDim2.new(0, 0, 0, 260 + Colorpicker.TextPadding),
+		Size = UDim2.fromOffset(dialogW, buttonsH),
+		AutomaticSize = "None",
+		Position = UDim2.fromOffset(0, buttonsY),
 		BackgroundTransparency = 1,
 		Parent = ColorpickerFrame.UIElements.Main,
 		LayoutOrder = 4,
@@ -12987,16 +14176,11 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		New("UIListLayout", {
 			Padding = UDim.new(0, 8),
 			FillDirection = "Horizontal",
-			HorizontalAlignment = "Right",
+			HorizontalAlignment = "Center",
+			VerticalAlignment = "Center",
 		}),
 	})
-
-	Track(Creator.AddSignal(ColorpickerFrame.UIElements.Main:GetPropertyChangedSignal("AbsoluteSize"), function()
-		local scale = GetUIScale()
-		local innerW = math.max(ColorpickerFrame.UIElements.Main.AbsoluteSize.X / scale - (ColorpickerFrame.UIPadding * 2), 180)
-		Colorpicker.UIElements.Title.Size = UDim2.new(0, innerW, 0, 0)
-		ButtonsContent.Size = UDim2.new(0, innerW, 0, 44)
-	end))
+	Colorpicker.UIElements.Buttons = ButtonsContent
 
 	local Buttons = {
 		{
@@ -13030,8 +14214,14 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 			ColorpickerFrame,
 			true
 		)
-		ButtonFrame.Size = UDim2.new(0.5, -4, 0, 44)
+		ButtonFrame.Size = UDim2.new(0.5, -4, 0, buttonsH)
 		ButtonFrame.AutomaticSize = "None"
+		if ButtonFrame.FindFirstChildOfClass then
+			local constraint = ButtonFrame:FindFirstChildOfClass("UISizeConstraint")
+			if constraint then
+				constraint.MinSize = Vector2.new(44, buttonsH)
+			end
+		end
 	end
 
 	local TransparencySlider, TransparencyDrag, TransparencyColor, TransparencyHitbox
@@ -13077,7 +14267,7 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		})
 
 		TransparencyHitbox = New("Frame", {
-			Size = UDim2.new(0, 44, 1, 16),
+			Size = UDim2.new(0, 32, 1, 12),
 			Position = UDim2.new(0.5, 0, 0.5, 0),
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			BackgroundTransparency = 1,
@@ -13087,13 +14277,19 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		})
 
 		TransparencySlider = New("Frame", {
-			Size = UDim2.fromOffset(6, 192),
-			Position = UDim2.fromOffset(212, 40 + Colorpicker.TextPadding),
+			Size = UDim2.fromOffset(10, 148),
+			Position = UDim2.fromOffset(180, 32),
 			Parent = ColorpickerFrame.UIElements.Main,
 			BackgroundTransparency = 1,
 		}, {
 			New("UICorner", {
 				CornerRadius = UDim.new(1, 0),
+			}),
+			New("UIStroke", {
+				Thickness = 1,
+				Transparency = 0.35,
+				Color = Color3.fromHex("#2E2E33"),
+				ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 			}),
 			New("ImageLabel", {
 				Image = "rbxassetid://14204231522",
@@ -13111,6 +14307,7 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 			TransparencyDragHolder,
 			TransparencyHitbox,
 		})
+		Colorpicker.UIElements.Transparency = TransparencySlider
 	end
 
 	function Colorpicker:Round(Number, Factor)
@@ -13241,19 +14438,6 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 		Colorpicker:Update()
 	end
 
-	local CurInput = ArkxiUI.GenerateGUID()
-	local ScrollingFrameParent = Config.Tab and Config.Tab.UIElements and Config.Tab.UIElements.ContainerFrame
-	local prevScrollingEnabled = nil
-
-	local function RestoreTabScroll()
-		if prevScrollingEnabled ~= nil then
-			if ScrollingFrameParent and ScrollingFrameParent.Parent then
-				ScrollingFrameParent.ScrollingEnabled = prevScrollingEnabled
-			end
-			prevScrollingEnabled = nil
-		end
-	end
-
 	local function BeginSliderDrag(sliderName, input, updater)
 		if
 			input.UserInputType ~= Enum.UserInputType.MouseButton1
@@ -13276,7 +14460,8 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 			end
 			ScrollingFrameParent.ScrollingEnabled = false
 		end
-		updater(ToGuiPosition(input.Position, ArkxiUI.ScreenGui))
+		local sg = ResolveScreenGui(ColorpickerFrame.UIElements.Main, ArkxiUI.ScreenGui)
+		updater(ToGuiPosition(input.Position, sg))
 	end
 
 	Track(Creator.AddSignal(UserInputService.InputChanged, function(input)
@@ -13294,7 +14479,8 @@ function Element:Colorpicker(Config, Window, ArkxiUI, OnApply)
 			end
 		end
 
-		local guiPos = ToGuiPosition(input.Position, ArkxiUI.ScreenGui)
+		local sg = ResolveScreenGui(ColorpickerFrame.UIElements.Main, ArkxiUI.ScreenGui)
+		local guiPos = ToGuiPosition(input.Position, sg)
 		if ActiveSlider == "SatVib" then
 			UpdateSatVib(guiPos)
 		elseif ActiveSlider == "Hue" then
@@ -13463,12 +14649,5075 @@ end
 return Element
 end
 
+__arkxi_mods.defs["src/elements/Status.lua"] = function()
+local Creator = __arkxi_mods.load("src/modules/Creator.lua")
+local New = Creator.New
+local NewRoundFrame = Creator.NewRoundFrame
+local Tween = Creator.Tween
+
+local Element = {}
+
+local STATUS_HEIGHT = {
+	Plain = 20,
+	Row = 24,
+	Badge = 26,
+	Dot = 22,
+	Bar = 36,
+	Stat = 48,
+}
+
+local STYLE_MAP = {
+	plain = "Plain",
+	row = "Row",
+	badge = "Badge",
+	dot = "Dot",
+	bar = "Bar",
+	stat = "Stat",
+}
+
+local TONE_KEYS = {
+	success = { key = "Success", fallback = "#6BBF86" },
+	warning = { key = "Warning", fallback = "#D4B46A" },
+	warn = { key = "Warning", fallback = "#D4B46A" },
+	danger = { key = "Danger", fallback = "#CF6B6B" },
+	error = { key = "Danger", fallback = "#CF6B6B" },
+	destructive = { key = "Danger", fallback = "#CF6B6B" },
+	accent = { key = "Accent", fallback = "#F5F5F7" },
+	primary = { key = "Accent", fallback = "#F5F5F7" },
+	text = { key = "Text", fallback = "#F5F5F7" },
+	textsecondary = { key = "TextSecondary", fallback = "#A1A1AA" },
+	secondary = { key = "TextSecondary", fallback = "#A1A1AA" },
+	muted = { key = "TextSecondary", fallback = "#A1A1AA" },
+	dim = { key = "TextSecondary", fallback = "#A1A1AA" },
+}
+
+local function clamp(val, minVal, maxVal)
+	if val < minVal then
+		return minVal
+	end
+	if val > maxVal then
+		return maxVal
+	end
+	return val
+end
+
+local function isFinite(n)
+	return type(n) == "number" and n == n and math.abs(n) ~= math.huge
+end
+
+local function formatNumber(n)
+	if n % 1 == 0 then
+		return tostring(math.floor(n + 0.5))
+	end
+	return tostring(tonumber(string.format("%.2f", n)) or n)
+end
+
+local function normalizeStyle(style)
+	if typeof(style) ~= "string" then
+		return "Plain"
+	end
+	return STYLE_MAP[string.lower(style)] or "Plain"
+end
+
+local function getThemeColor(key, fallbackHex)
+	if Creator.GetThemeProperty and Creator.Theme then
+		local ok, val = pcall(Creator.GetThemeProperty, key, Creator.Theme)
+		if ok and typeof(val) == "Color3" then
+			return val
+		end
+	end
+	return Color3.fromHex(fallbackHex)
+end
+
+local function parseHexColor(hex)
+	if typeof(hex) ~= "string" then
+		return nil
+	end
+	local clean = hex:match("^#?(%x%x%x%x%x%x)$")
+	if not clean then
+		return nil
+	end
+	local ok, c = pcall(Color3.fromHex, "#" .. clean)
+	if ok and typeof(c) == "Color3" then
+		return c
+	end
+	return nil
+end
+
+local function isMonochromeTone(tone)
+	if tone == nil then
+		return true
+	end
+	if typeof(tone) == "string" then
+		local low = string.lower(tone)
+		return low == "accent" or low == "primary" or low == "text" or low == "textsecondary" or low == "secondary" or low == "muted" or low == "dim"
+	end
+	return false
+end
+
+local function resolveToneColor(tone, defaultKey, defaultHex)
+	if typeof(tone) == "Color3" then
+		return tone
+	end
+	if typeof(tone) == "string" and tone ~= "" then
+		local hex = parseHexColor(tone)
+		if hex then
+			return hex
+		end
+		local mapped = TONE_KEYS[string.lower(tone)]
+		if mapped then
+			return getThemeColor(mapped.key, mapped.fallback)
+		end
+		if Creator.GetThemeProperty and Creator.Theme then
+			local ok, val = pcall(Creator.GetThemeProperty, tone, Creator.Theme)
+			if ok and typeof(val) == "Color3" then
+				return val
+			end
+		end
+		if Creator.Colors and Creator.Colors[tone] then
+			local namedHex = parseHexColor(Creator.Colors[tone])
+			if namedHex then
+				return namedHex
+			end
+		end
+	end
+	return getThemeColor(defaultKey or "Text", defaultHex or "#F5F5F7")
+end
+
+local function parseProgress(val, maxVal, fallbackMax)
+	if typeof(val) == "number" and isFinite(val) then
+		local denom = (typeof(maxVal) == "number" and isFinite(maxVal)) and maxVal or fallbackMax
+		if typeof(denom) == "number" and isFinite(denom) then
+			if denom == 0 then
+				return 0, formatNumber(val) .. "/0"
+			end
+			local ratio = clamp(val / denom, 0, 1)
+			return ratio, formatNumber(val) .. "/" .. formatNumber(denom)
+		end
+		local ratio = clamp(val, 0, 1)
+		return ratio, tostring(math.floor(ratio * 100 + 0.5)) .. "%"
+	end
+	if typeof(val) == "string" then
+		local a, b = val:match("^%s*([%-%d%.]+)%s*/%s*([%-%d%.]+)%s*$")
+		if a and b then
+			local cur, mx = tonumber(a), tonumber(b)
+			if isFinite(cur) and isFinite(mx) then
+				if mx == 0 then
+					return 0, val
+				end
+				return clamp(cur / mx, 0, 1), val
+			end
+		end
+		local pctStr = val:match("^%s*([%-%d%.]+)%s*%%%s*$")
+		if pctStr then
+			local pct = tonumber(pctStr)
+			if isFinite(pct) then
+				return clamp(pct / 100, 0, 1), val
+			end
+		end
+		local num = tonumber(val)
+		if isFinite(num) then
+			return parseProgress(num, maxVal, fallbackMax)
+		end
+		return nil, val
+	end
+	return nil, nil
+end
+
+local function isReducedMotion(ui)
+	if ui and (ui.ReducedMotion == true or ui.ReducedMotionEnabled == true) then
+		return true
+	end
+	return false
+end
+
+function Element:New(Config)
+	Config = Config or {}
+	local Window = Config.Window or {}
+	local ElementConfig = Window.ElementConfig or {}
+	local Style = normalizeStyle(Config.Style or Config.Variant)
+	local BaseHeight = STATUS_HEIGHT[Style] or 20
+	local Corner = ElementConfig.UICorner or 10
+	local UseCard = (Config.Card == true) or (Config.Card ~= false and (Style == "Bar" or Style == "Stat"))
+	local DefaultToneKey = (Style == "Bar") and "Accent" or "Text"
+	local DefaultToneHex = "#F5F5F7"
+
+	local initialMax = (typeof(Config.Max) == "number" and isFinite(Config.Max)) and Config.Max or nil
+	local initialRatio = 0
+	local initialValue = Config.Value
+	local initialDisplay = ""
+
+	if Style == "Bar" then
+		local rawInput = Config.Progress
+		if rawInput == nil then
+			rawInput = Config.Value
+		end
+		local parsedRatio, parsedDisplay = parseProgress(rawInput, initialMax, nil)
+		initialRatio = parsedRatio or 0
+		if Config.Value ~= nil and typeof(Config.Value) == "string" then
+			initialDisplay = Config.Value
+			initialValue = Config.Value
+		else
+			initialDisplay = parsedDisplay or (tostring(math.floor(initialRatio * 100 + 0.5)) .. "%")
+			if initialValue == nil then
+				initialValue = initialRatio
+			end
+		end
+	else
+		if initialValue ~= nil then
+			initialDisplay = tostring(initialValue)
+		end
+	end
+
+	local Status = {
+		__type = "Status",
+		Style = Style,
+		Title = Config.Title or Config.Label or nil,
+		Desc = Config.Desc or Config.Description or Config.Caption or nil,
+		Value = initialValue,
+		Progress = initialRatio,
+		Max = initialMax,
+		Tone = Config.Tone,
+		UIElements = {},
+		Index = Config.Index,
+	}
+
+	local destroyed = false
+	local conns = {}
+	local themeConn = nil
+
+	local function trackSignal(sig, fn)
+		if not sig then
+			return nil
+		end
+		local conn = Creator.AddSignal(sig, fn)
+		conns[#conns + 1] = conn
+		return conn
+	end
+
+	local function getToneColor()
+		return resolveToneColor(Status.Tone, DefaultToneKey, DefaultToneHex)
+	end
+
+	local function getPlainText()
+		local hasTitle = Status.Title ~= nil and tostring(Status.Title) ~= ""
+		local hasVal = Status.Value ~= nil and tostring(Status.Value) ~= ""
+		if hasTitle and hasVal then
+			return tostring(Status.Title) .. ": " .. tostring(Status.Value)
+		elseif hasVal then
+			return tostring(Status.Value)
+		elseif hasTitle then
+			return tostring(Status.Title)
+		end
+		return ""
+	end
+
+	local OutlineFrame, OutlineTable
+	if UseCard then
+		OutlineFrame, OutlineTable = NewRoundFrame(Corner, "SquircleOutline", {
+			Name = "Outline",
+			Size = UDim2.new(1, 0, 1, 0),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0.5, 0),
+			ImageColor3 = getThemeColor("Outline", "#2E2E33"),
+			ImageTransparency = 0.15,
+			Active = false,
+			ZIndex = 2,
+			ThemeTag = {
+				ImageColor3 = "Outline",
+			},
+		}, nil, nil, true)
+	end
+
+	local Main, MainTable = NewRoundFrame(Corner, "Squircle", {
+		Name = "Status_" .. Style,
+		Size = UDim2.new(1, 0, 0, BaseHeight),
+		AutomaticSize = (Style == "Stat" and Status.Desc ~= nil) and "Y" or "None",
+		ImageColor3 = UseCard and getThemeColor("ElementBackground", "#141417") or Color3.new(1, 1, 1),
+		ImageTransparency = UseCard and 0 or 1,
+		Parent = Config.Parent,
+		ThemeTag = UseCard and {
+			ImageColor3 = "ElementBackground",
+			ImageTransparency = "ElementBackgroundTransparency",
+		} or nil,
+	}, {
+		New("UISizeConstraint", {
+			MinSize = Vector2.new(0, BaseHeight),
+		}),
+		OutlineFrame,
+	}, nil, true)
+
+	local padX = UseCard and 10 or 2
+	local Content = New("Frame", {
+		Name = "Content",
+		Size = UDim2.new(1, 0, 1, 0),
+		BackgroundTransparency = 1,
+		Parent = Main,
+		ZIndex = 3,
+	}, {
+		New("UIPadding", {
+			PaddingLeft = UDim.new(0, padX),
+			PaddingRight = UDim.new(0, padX),
+		}),
+	})
+
+	local TitleLabel, ValueLabel, DescLabel
+	local DotFrame, BadgeBg, BadgeOutline, BarTrack, BarFill
+
+	local function applyToneColors()
+		if destroyed then
+			return
+		end
+		local toneColor = getToneColor()
+		local isMono = isMonochromeTone(Status.Tone)
+		if Style == "Plain" then
+			if TitleLabel then
+				TitleLabel.TextColor3 = isMono and getThemeColor(Status.Tone and TONE_KEYS[string.lower(tostring(Status.Tone))] and TONE_KEYS[string.lower(tostring(Status.Tone))].key or "Text", "#F5F5F7") or toneColor
+			end
+		elseif Style == "Row" then
+			if ValueLabel then
+				ValueLabel.TextColor3 = toneColor
+			end
+		elseif Style == "Badge" then
+			if BadgeBg and BadgeOutline and ValueLabel then
+				if isMono then
+					BadgeBg.ImageColor3 = getThemeColor("Control", "#222226")
+					BadgeBg.ImageTransparency = 0
+					BadgeOutline.ImageColor3 = getThemeColor("ControlBorder", "#36363D")
+					BadgeOutline.ImageTransparency = 0.08
+					ValueLabel.TextColor3 = getThemeColor("Text", "#F5F5F7")
+				else
+					BadgeBg.ImageColor3 = toneColor
+					BadgeBg.ImageTransparency = 0.84
+					BadgeOutline.ImageColor3 = toneColor
+					BadgeOutline.ImageTransparency = 0.58
+					ValueLabel.TextColor3 = toneColor
+				end
+			end
+		elseif Style == "Dot" then
+			if DotFrame then
+				DotFrame.ImageColor3 = toneColor
+			end
+			if ValueLabel then
+				ValueLabel.TextColor3 = isMono and getThemeColor("TextSecondary", "#A1A1AA") or toneColor
+			end
+		elseif Style == "Bar" then
+			if BarFill then
+				BarFill.ImageColor3 = toneColor
+			end
+			if ValueLabel then
+				ValueLabel.TextColor3 = isMono and getThemeColor("Text", "#F5F5F7") or toneColor
+			end
+		elseif Style == "Stat" then
+			if ValueLabel then
+				ValueLabel.TextColor3 = toneColor
+			end
+		end
+	end
+
+	if Style == "Plain" then
+		TitleLabel = New("TextLabel", {
+			Name = "Text",
+			Size = UDim2.new(1, 0, 1, 0),
+			BackgroundTransparency = 1,
+			Text = getPlainText(),
+			TextSize = 12.5,
+			TextXAlignment = "Left",
+			TextTruncate = "AtEnd",
+			FontFace = Font.new(Creator.Font, Enum.FontWeight.Medium),
+			TextColor3 = getThemeColor("Text", "#F5F5F7"),
+			Parent = Content,
+		})
+	elseif Style == "Row" then
+		TitleLabel = New("TextLabel", {
+			Name = "Title",
+			Size = UDim2.new(0.55, -4, 1, 0),
+			Position = UDim2.new(0, 0, 0, 0),
+			BackgroundTransparency = 1,
+			Text = Status.Title and tostring(Status.Title) or "",
+			TextSize = 12.5,
+			TextXAlignment = "Left",
+			TextTruncate = "AtEnd",
+			FontFace = Font.new(Creator.Font, Enum.FontWeight.Medium),
+			TextColor3 = getThemeColor("TextSecondary", "#A1A1AA"),
+			ThemeTag = { TextColor3 = "TextSecondary" },
+			Parent = Content,
+		})
+		ValueLabel = New("TextLabel", {
+			Name = "Value",
+			Size = UDim2.new(0.45, -4, 1, 0),
+			Position = UDim2.new(1, 0, 0, 0),
+			AnchorPoint = Vector2.new(1, 0),
+			BackgroundTransparency = 1,
+			Text = initialDisplay,
+			TextSize = 12.5,
+			TextXAlignment = "Right",
+			TextTruncate = "AtEnd",
+			FontFace = Font.new(Creator.Font, Enum.FontWeight.SemiBold),
+			TextColor3 = getToneColor(),
+			Parent = Content,
+		})
+	elseif Style == "Badge" then
+		TitleLabel = New("TextLabel", {
+			Name = "Title",
+			Size = UDim2.new(1, -110, 1, 0),
+			BackgroundTransparency = 1,
+			Text = Status.Title and tostring(Status.Title) or "",
+			TextSize = 12.5,
+			TextXAlignment = "Left",
+			TextTruncate = "AtEnd",
+			FontFace = Font.new(Creator.Font, Enum.FontWeight.Medium),
+			TextColor3 = getThemeColor("TextSecondary", "#A1A1AA"),
+			ThemeTag = { TextColor3 = "TextSecondary" },
+			Parent = Content,
+		})
+		BadgeOutline = NewRoundFrame(999, "SquircleOutline", {
+			Name = "BadgeOutline",
+			Size = UDim2.new(1, 0, 1, 0),
+			ImageColor3 = getThemeColor("ControlBorder", "#36363D"),
+			ImageTransparency = 0.08,
+			ZIndex = 4,
+		})
+		ValueLabel = New("TextLabel", {
+			Name = "Value",
+			Size = UDim2.new(0, 0, 1, 0),
+			AutomaticSize = "X",
+			BackgroundTransparency = 1,
+			Text = initialDisplay,
+			TextSize = 11.5,
+			TextXAlignment = "Center",
+			FontFace = Font.new(Creator.Font, Enum.FontWeight.SemiBold),
+			TextColor3 = getToneColor(),
+			ZIndex = 5,
+		})
+		BadgeBg = NewRoundFrame(999, "Squircle", {
+			Name = "Badge",
+			Size = UDim2.new(0, 0, 0, 20),
+			AutomaticSize = "X",
+			AnchorPoint = Vector2.new(1, 0.5),
+			Position = UDim2.new(1, 0, 0.5, 0),
+			ImageColor3 = getThemeColor("Control", "#222226"),
+			ImageTransparency = 0,
+			Parent = Content,
+			ZIndex = 3,
+		}, {
+			BadgeOutline,
+			New("Frame", {
+				Size = UDim2.new(0, 0, 1, 0),
+				AutomaticSize = "X",
+				BackgroundTransparency = 1,
+				ZIndex = 4,
+			}, {
+				New("UIPadding", {
+					PaddingLeft = UDim.new(0, 9),
+					PaddingRight = UDim.new(0, 9),
+				}),
+				ValueLabel,
+			}),
+		})
+	elseif Style == "Dot" then
+		DotFrame = NewRoundFrame(999, "Squircle", {
+			Name = "Dot",
+			Size = UDim2.new(0, 8, 0, 8),
+			AnchorPoint = Vector2.new(0, 0.5),
+			Position = UDim2.new(0, 0, 0.5, 0),
+			ImageColor3 = getToneColor(),
+			Parent = Content,
+		})
+		TitleLabel = New("TextLabel", {
+			Name = "Title",
+			Size = UDim2.new(1, -100, 1, 0),
+			Position = UDim2.new(0, 16, 0, 0),
+			BackgroundTransparency = 1,
+			Text = Status.Title and tostring(Status.Title) or "",
+			TextSize = 12.5,
+			TextXAlignment = "Left",
+			TextTruncate = "AtEnd",
+			FontFace = Font.new(Creator.Font, Enum.FontWeight.Medium),
+			TextColor3 = getThemeColor("Text", "#F5F5F7"),
+			ThemeTag = { TextColor3 = "Text" },
+			Parent = Content,
+		})
+		ValueLabel = New("TextLabel", {
+			Name = "Value",
+			Size = UDim2.new(0, 80, 1, 0),
+			Position = UDim2.new(1, 0, 0, 0),
+			AnchorPoint = Vector2.new(1, 0),
+			BackgroundTransparency = 1,
+			Text = initialDisplay,
+			TextSize = 12,
+			TextXAlignment = "Right",
+			TextTruncate = "AtEnd",
+			FontFace = Font.new(Creator.Font, Enum.FontWeight.Medium),
+			TextColor3 = getThemeColor("TextSecondary", "#A1A1AA"),
+			Visible = initialDisplay ~= "",
+			Parent = Content,
+		})
+	elseif Style == "Bar" then
+		local Header = New("Frame", {
+			Name = "Header",
+			Size = UDim2.new(1, 0, 0, 16),
+			Position = UDim2.new(0, 0, 0, 5),
+			BackgroundTransparency = 1,
+			Parent = Content,
+		})
+		TitleLabel = New("TextLabel", {
+			Name = "Title",
+			Size = UDim2.new(0.65, -4, 1, 0),
+			BackgroundTransparency = 1,
+			Text = Status.Title and tostring(Status.Title) or "",
+			TextSize = 12,
+			TextXAlignment = "Left",
+			TextTruncate = "AtEnd",
+			FontFace = Font.new(Creator.Font, Enum.FontWeight.Medium),
+			TextColor3 = getThemeColor("TextSecondary", "#A1A1AA"),
+			ThemeTag = { TextColor3 = "TextSecondary" },
+			Parent = Header,
+		})
+		ValueLabel = New("TextLabel", {
+			Name = "Value",
+			Size = UDim2.new(0.35, -4, 1, 0),
+			Position = UDim2.new(1, 0, 0, 0),
+			AnchorPoint = Vector2.new(1, 0),
+			BackgroundTransparency = 1,
+			Text = initialDisplay,
+			TextSize = 12,
+			TextXAlignment = "Right",
+			TextTruncate = "AtEnd",
+			FontFace = Font.new(Creator.Font, Enum.FontWeight.SemiBold),
+			TextColor3 = getToneColor(),
+			Parent = Header,
+		})
+		BarFill = NewRoundFrame(999, "Squircle", {
+			Name = "Fill",
+			Size = UDim2.new(Status.Progress, 0, 1, 0),
+			ImageColor3 = getToneColor(),
+			ZIndex = 4,
+		})
+		BarTrack = NewRoundFrame(999, "Squircle", {
+			Name = "Track",
+			Size = UDim2.new(1, 0, 0, 6),
+			Position = UDim2.new(0, 0, 1, -10),
+			ClipsDescendants = true,
+			ImageColor3 = getThemeColor("SliderTrack", "#323238"),
+			ImageTransparency = 0,
+			ThemeTag = { ImageColor3 = "SliderTrack" },
+			Parent = Content,
+			ZIndex = 3,
+		}, {
+			BarFill,
+		})
+	elseif Style == "Stat" then
+		local Inner = New("Frame", {
+			Name = "StatContent",
+			Size = UDim2.new(1, 0, 1, 0),
+			BackgroundTransparency = 1,
+			Parent = Content,
+		}, {
+			New("UIPadding", {
+				PaddingTop = UDim.new(0, 5),
+				PaddingBottom = UDim.new(0, 5),
+			}),
+			New("UIListLayout", {
+				FillDirection = "Vertical",
+				VerticalAlignment = "Center",
+				HorizontalAlignment = "Left",
+				Padding = UDim.new(0, 1),
+			}),
+		})
+		ValueLabel = New("TextLabel", {
+			Name = "Value",
+			Size = UDim2.new(1, 0, 0, 22),
+			BackgroundTransparency = 1,
+			Text = initialDisplay,
+			TextSize = 20,
+			TextXAlignment = "Left",
+			TextTruncate = "AtEnd",
+			FontFace = Font.new(Creator.Font, Enum.FontWeight.Bold),
+			TextColor3 = getToneColor(),
+			LayoutOrder = 1,
+			Parent = Inner,
+		})
+		TitleLabel = New("TextLabel", {
+			Name = "Title",
+			Size = UDim2.new(1, 0, 0, 14),
+			BackgroundTransparency = 1,
+			Text = (Status.Title and tostring(Status.Title)) or (Status.Desc and tostring(Status.Desc)) or "",
+			TextSize = 11.5,
+			TextXAlignment = "Left",
+			TextTruncate = "AtEnd",
+			FontFace = Font.new(Creator.Font, Enum.FontWeight.Medium),
+			TextColor3 = getThemeColor("TextSecondary", "#A1A1AA"),
+			ThemeTag = { TextColor3 = "TextSecondary" },
+			Visible = (Status.Title ~= nil and Status.Title ~= "") or (Status.Desc ~= nil and Status.Desc ~= ""),
+			LayoutOrder = 2,
+			Parent = Inner,
+		})
+		DescLabel = New("TextLabel", {
+			Name = "Desc",
+			Size = UDim2.new(1, 0, 0, 13),
+			BackgroundTransparency = 1,
+			Text = (Status.Title ~= nil and Status.Desc ~= nil) and tostring(Status.Desc) or "",
+			TextSize = 11,
+			TextXAlignment = "Left",
+			TextTruncate = "AtEnd",
+			FontFace = Font.new(Creator.Font, Enum.FontWeight.Regular),
+			TextColor3 = getThemeColor("TextSecondary", "#A1A1AA"),
+			TextTransparency = 0.25,
+			ThemeTag = { TextColor3 = "TextSecondary" },
+			Visible = (Status.Title ~= nil and Status.Title ~= "" and Status.Desc ~= nil and Status.Desc ~= ""),
+			LayoutOrder = 3,
+			Parent = Inner,
+		})
+	end
+
+	applyToneColors()
+
+	local function animateBar(ratio)
+		if not BarFill then
+			return
+		end
+		local target = UDim2.new(ratio, 0, 1, 0)
+		if isReducedMotion(Config.ArkxiUI) then
+			BarFill.Size = target
+		else
+			Tween(BarFill, 0.18, { Size = target }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		end
+	end
+
+	local function applyDisplay(text)
+		local str = (text ~= nil) and tostring(text) or ""
+		if Style == "Plain" then
+			if TitleLabel then
+				TitleLabel.Text = getPlainText()
+			end
+		elseif ValueLabel then
+			ValueLabel.Text = str
+			if Style == "Dot" then
+				ValueLabel.Visible = str ~= ""
+			end
+		end
+	end
+
+	function Status:SetTone(tone)
+		if destroyed then
+			return Status
+		end
+		Status.Tone = tone
+		applyToneColors()
+		return Status
+	end
+
+	function Status:SetProgress(val, maxVal)
+		if destroyed then
+			return Status
+		end
+		local ratio, display = parseProgress(val, maxVal, Status.Max)
+		if ratio ~= nil then
+			Status.Progress = ratio
+			animateBar(ratio)
+		end
+		if display ~= nil then
+			Status.Value = (Style == "Bar" and typeof(val) == "string") and val or (ratio ~= nil and (maxVal ~= nil and display or val) or display)
+			applyDisplay(display)
+		end
+		return Status
+	end
+
+	function Status:Set(value, maxOrTone)
+		if destroyed then
+			return Status
+		end
+		if Style == "Bar" then
+			if typeof(maxOrTone) == "number" and isFinite(maxOrTone) then
+				return Status:SetProgress(value, maxOrTone)
+			end
+			if maxOrTone ~= nil then
+				Status:SetTone(maxOrTone)
+			end
+			local ratio, display = parseProgress(value, nil, Status.Max)
+			if ratio ~= nil then
+				Status.Progress = ratio
+				animateBar(ratio)
+				Status.Value = value
+				applyDisplay(display)
+			else
+				Status.Value = value
+				applyDisplay(value)
+			end
+			return Status
+		end
+
+		Status.Value = value
+		applyDisplay(value)
+		if maxOrTone ~= nil and typeof(maxOrTone) ~= "number" then
+			Status:SetTone(maxOrTone)
+		end
+		return Status
+	end
+
+	function Status:SetValue(v)
+		return Status:Set(v)
+	end
+
+	function Status:Get()
+		return Status.Value
+	end
+
+	function Status:GetProgress()
+		return Status.Progress
+	end
+
+	function Status:SetTitle(t)
+		if destroyed then
+			return Status
+		end
+		Status.Title = t
+		if Style == "Plain" then
+			if TitleLabel then
+				TitleLabel.Text = getPlainText()
+			end
+		elseif Style == "Stat" then
+			if TitleLabel then
+				local hasTitle = t ~= nil and tostring(t) ~= ""
+				local hasDesc = Status.Desc ~= nil and tostring(Status.Desc) ~= ""
+				TitleLabel.Text = hasTitle and tostring(t) or (hasDesc and tostring(Status.Desc) or "")
+				TitleLabel.Visible = hasTitle or hasDesc
+			end
+			if DescLabel then
+				local showBoth = (t ~= nil and tostring(t) ~= "") and (Status.Desc ~= nil and tostring(Status.Desc) ~= "")
+				DescLabel.Text = showBoth and tostring(Status.Desc) or ""
+				DescLabel.Visible = showBoth
+			end
+		elseif TitleLabel then
+			TitleLabel.Text = (t ~= nil) and tostring(t) or ""
+		end
+		return Status
+	end
+
+	function Status:SetDesc(d)
+		if destroyed then
+			return Status
+		end
+		Status.Desc = d
+		if Style == "Stat" then
+			local hasTitle = Status.Title ~= nil and tostring(Status.Title) ~= ""
+			local hasDesc = d ~= nil and tostring(d) ~= ""
+			if TitleLabel and not hasTitle then
+				TitleLabel.Text = hasDesc and tostring(d) or ""
+				TitleLabel.Visible = hasDesc
+			end
+			if DescLabel then
+				DescLabel.Text = (hasTitle and hasDesc) and tostring(d) or ""
+				DescLabel.Visible = hasTitle and hasDesc
+			end
+			Main.AutomaticSize = hasDesc and "Y" or "None"
+		end
+		return Status
+	end
+
+	local function cleanup()
+		if destroyed then
+			return
+		end
+		destroyed = true
+		if themeConn and themeConn.Disconnect then
+			themeConn:Disconnect()
+			themeConn = nil
+		end
+		for i = #conns, 1, -1 do
+			local c = conns[i]
+			conns[i] = nil
+			if Creator.RemoveSignal then
+				Creator.RemoveSignal(c)
+			elseif c and c.Disconnect then
+				pcall(function() c:Disconnect() end)
+			end
+		end
+		if Creator.CancelTweens then
+			if BarFill then Creator.CancelTweens(BarFill) end
+			if OutlineFrame then Creator.CancelTweens(OutlineFrame) end
+		end
+	end
+
+	local setTitleImpl = Status.SetTitle
+	local setDescImpl = Status.SetDesc
+	local StatusFrame
+	StatusFrame = {
+		UIElements = {
+			Main = Main,
+			Title = TitleLabel,
+			Value = ValueLabel,
+			Desc = DescLabel,
+			Dot = DotFrame,
+			Badge = BadgeBg,
+			Track = BarTrack,
+			Fill = BarFill,
+		},
+		Index = Config.Index,
+		SetTitle = function(_, t)
+			return setTitleImpl(Status, t)
+		end,
+		SetDesc = function(_, d)
+			return setDescImpl(Status, d)
+		end,
+		Highlight = function()
+			if destroyed or not OutlineFrame then
+				return
+			end
+			local origColor = getThemeColor("Outline", "#2E2E33")
+			local flashColor = getThemeColor("Text", "#F5F5F7")
+			OutlineFrame.ImageColor3 = flashColor
+			OutlineFrame.ImageTransparency = 0
+			if not isReducedMotion(Config.ArkxiUI) then
+				Tween(OutlineFrame, 0.35, { ImageColor3 = origColor, ImageTransparency = 0.15 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			else
+				OutlineFrame.ImageColor3 = origColor
+				OutlineFrame.ImageTransparency = 0.15
+			end
+		end,
+		Destroy = function()
+			cleanup()
+			if Main then
+				pcall(function() Main:Destroy() end)
+			end
+		end,
+		UpdateShape = function(containerTbl)
+			if not UseCard or not Window.NewElements or not containerTbl or not containerTbl.Elements then
+				return
+			end
+			local newShape = Creator:GetElementPosition(
+				containerTbl.Elements,
+				StatusFrame.Index or Status.Index,
+				Config.ParentConfig and Config.ParentConfig.ParentTable and (Config.ParentConfig.ParentTable.__type == "HStack" or Config.ParentConfig.ParentTable.__type == "Group")
+			)
+			if newShape then
+				if MainTable and MainTable.SetType then
+					MainTable:SetType(newShape)
+				end
+				if OutlineTable and OutlineTable.SetType then
+					local outShape = (newShape == "Squircle-TL-TR" and "Squircle-TL-TR-Outline")
+						or (newShape == "Squircle-BL-BR" and "Squircle-BL-BR-Outline")
+						or ((newShape == "Square" or newShape == "SquircleH-TL-TR" or newShape == "SquircleH-BL-BR") and "Square-Outline")
+						or "SquircleOutline"
+					OutlineTable:SetType(outShape)
+				end
+			end
+		end,
+	}
+
+	function Status:Destroy()
+		StatusFrame:Destroy()
+	end
+
+	themeConn = Creator:OnThemeChange(function()
+		if destroyed or not Main or not Main.Parent then
+			cleanup()
+			return
+		end
+		applyToneColors()
+	end)
+
+	trackSignal(Main.Destroying, cleanup)
+
+	Status.StatusFrame = StatusFrame
+	Status.UIElements = {
+		Main = Main,
+		Title = TitleLabel,
+		Value = ValueLabel,
+		Desc = DescLabel,
+		Dot = DotFrame,
+		Badge = BadgeBg,
+		Track = BarTrack,
+		Fill = BarFill,
+	}
+	Status.ElementFrame = Main
+
+	return Status.__type, Status
+end
+
+return Element
+end
+
+__arkxi_mods.defs["src/elements/Log.lua"] = function()
+local Creator = __arkxi_mods.load("src/modules/Creator.lua")
+local New = Creator.New
+local NewRoundFrame = Creator.NewRoundFrame
+local Tween = Creator.Tween
+
+local Element = {}
+
+local TONE_KEYS = {
+	success = { key = "Success", fallback = "#6BBF86" },
+	warning = { key = "Warning", fallback = "#D4B46A" },
+	warn = { key = "Warning", fallback = "#D4B46A" },
+	danger = { key = "Danger", fallback = "#CF6B6B" },
+	error = { key = "Danger", fallback = "#CF6B6B" },
+	destructive = { key = "Danger", fallback = "#CF6B6B" },
+	accent = { key = "Accent", fallback = "#F5F5F7" },
+	primary = { key = "Accent", fallback = "#F5F5F7" },
+	text = { key = "Text", fallback = "#F5F5F7" },
+	textsecondary = { key = "TextSecondary", fallback = "#A1A1AA" },
+	secondary = { key = "TextSecondary", fallback = "#A1A1AA" },
+	muted = { key = "TextSecondary", fallback = "#A1A1AA" },
+	dim = { key = "TextSecondary", fallback = "#A1A1AA" },
+}
+
+local function getThemeColor(key, fallbackHex)
+	if Creator.GetThemeProperty and Creator.Theme then
+		local ok, val = pcall(Creator.GetThemeProperty, key, Creator.Theme)
+		if ok and typeof(val) == "Color3" then
+			return val
+		end
+	end
+	return Color3.fromHex(fallbackHex)
+end
+
+local function parseHexColor(hex)
+	if typeof(hex) ~= "string" then
+		return nil
+	end
+	local clean = hex:match("^#?(%x%x%x%x%x%x)$")
+	if not clean then
+		return nil
+	end
+	local ok, c = pcall(Color3.fromHex, "#" .. clean)
+	if ok and typeof(c) == "Color3" then
+		return c
+	end
+	return nil
+end
+
+local function resolveEntryColor(tone)
+	if typeof(tone) == "Color3" then
+		return tone, false
+	end
+	if typeof(tone) == "string" and tone ~= "" then
+		local hex = parseHexColor(tone)
+		if hex then
+			return hex, false
+		end
+		local mapped = TONE_KEYS[string.lower(tone)]
+		if mapped then
+			return getThemeColor(mapped.key, mapped.fallback), true
+		end
+		if Creator.GetThemeProperty and Creator.Theme then
+			local ok, val = pcall(Creator.GetThemeProperty, tone, Creator.Theme)
+			if ok and typeof(val) == "Color3" then
+				return val, true
+			end
+		end
+		if Creator.Colors and Creator.Colors[tone] then
+			local namedHex = parseHexColor(Creator.Colors[tone])
+			if namedHex then
+				return namedHex, false
+			end
+		end
+	end
+	return getThemeColor("Text", "#F5F5F7"), true
+end
+
+local function getTimestamp()
+	local ok, res = pcall(os.date, "%H:%M:%S")
+	if ok and type(res) == "string" then
+		return res
+	end
+	return "00:00:00"
+end
+
+local function toPositiveInt(v, fallback)
+	local n = tonumber(v)
+	if n == nil or n ~= n or math.abs(n) == math.huge then
+		return fallback
+	end
+	return math.max(math.floor(n), 1)
+end
+
+local function isReducedMotion(ui)
+	if ui and (ui.ReducedMotion == true or ui.ReducedMotionEnabled == true) then
+		return true
+	end
+	return false
+end
+
+function Element:New(Config)
+	Config = Config or {}
+	local Window = Config.Window or {}
+	local ElementConfig = Window.ElementConfig or {}
+	local Corner = ElementConfig.UICorner or 10
+	local ShowClear = Config.ShowClear ~= false
+	local MaxEntries = toPositiveInt(Config.MaxEntries or Config.Max or Config.Limit, 100)
+	local MaxRows = toPositiveInt(Config.MaxRows or Config.Lines, 6)
+	local RowHeight = 18
+	local BodyHeight = MaxRows * RowHeight + 10
+
+	local Log = {
+		__type = "Log",
+		Title = Config.Title or nil,
+		Desc = Config.Desc or nil,
+		MaxEntries = MaxEntries,
+		MaxRows = MaxRows,
+		Timestamps = Config.Timestamps ~= false,
+		AutoScroll = Config.AutoScroll ~= false,
+		ShowClear = ShowClear,
+		UIElements = {},
+		Index = Config.Index,
+	}
+
+	local entries = {}
+	local nextOrder = 0
+	local destroyed = false
+	local conns = {}
+	local themeConn = nil
+
+	local function trackSignal(sig, fn)
+		if not sig then
+			return nil
+		end
+		local conn = Creator.AddSignal(sig, fn)
+		conns[#conns + 1] = conn
+		return conn
+	end
+
+	local hasTitle = Log.Title ~= nil and tostring(Log.Title) ~= ""
+	local hasDesc = Log.Desc ~= nil and tostring(Log.Desc) ~= ""
+	local hasHeader = hasTitle or hasDesc or ShowClear
+
+	local OutlineFrame, OutlineTable = NewRoundFrame(Corner, "SquircleOutline", {
+		Name = "Outline",
+		Size = UDim2.new(1, 0, 1, 0),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.5, 0),
+		ImageColor3 = getThemeColor("Outline", "#2E2E33"),
+		ImageTransparency = 0.15,
+		Active = false,
+		ZIndex = 2,
+		ThemeTag = {
+			ImageColor3 = "Outline",
+		},
+	}, nil, nil, true)
+
+	local Main, MainTable = NewRoundFrame(Corner, "Squircle", {
+		Name = "LogCard",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		ImageColor3 = getThemeColor("ElementBackground", "#141417"),
+		ImageTransparency = 0,
+		Parent = Config.Parent,
+		ThemeTag = {
+			ImageColor3 = "ElementBackground",
+			ImageTransparency = "ElementBackgroundTransparency",
+		},
+	}, {
+		OutlineFrame,
+	}, nil, true)
+
+	local Inner = New("Frame", {
+		Name = "Inner",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		BackgroundTransparency = 1,
+		Parent = Main,
+		ZIndex = 3,
+	}, {
+		New("UIPadding", {
+			PaddingTop = UDim.new(0, 8),
+			PaddingBottom = UDim.new(0, 8),
+			PaddingLeft = UDim.new(0, 10),
+			PaddingRight = UDim.new(0, 10),
+		}),
+		New("UIListLayout", {
+			FillDirection = "Vertical",
+			Padding = UDim.new(0, 6),
+			SortOrder = "LayoutOrder",
+		}),
+	})
+
+	local HeaderFrame = New("Frame", {
+		Name = "Header",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		BackgroundTransparency = 1,
+		Visible = hasHeader,
+		LayoutOrder = 1,
+		Parent = Inner,
+	})
+
+	local HeaderText = New("Frame", {
+		Name = "HeaderText",
+		Size = UDim2.new(1, ShowClear and -60 or 0, 0, 0),
+		AutomaticSize = "Y",
+		BackgroundTransparency = 1,
+		Parent = HeaderFrame,
+	}, {
+		New("UIListLayout", {
+			FillDirection = "Vertical",
+			Padding = UDim.new(0, 1),
+			SortOrder = "LayoutOrder",
+		}),
+	})
+
+	local TitleLabel = New("TextLabel", {
+		Name = "Title",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		BackgroundTransparency = 1,
+		Text = hasTitle and tostring(Log.Title) or "",
+		TextSize = 13.5,
+		TextXAlignment = "Left",
+		TextTruncate = "AtEnd",
+		FontFace = Font.new(Creator.Font, Enum.FontWeight.SemiBold),
+		TextColor3 = getThemeColor("ElementTitle", "#F5F5F7"),
+		ThemeTag = { TextColor3 = "ElementTitle" },
+		Visible = hasTitle,
+		LayoutOrder = 1,
+		Parent = HeaderText,
+	})
+
+	local DescLabel = New("TextLabel", {
+		Name = "Desc",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		BackgroundTransparency = 1,
+		Text = hasDesc and tostring(Log.Desc) or "",
+		TextSize = 11.5,
+		TextXAlignment = "Left",
+		TextWrapped = true,
+		FontFace = Font.new(Creator.Font, Enum.FontWeight.Medium),
+		TextColor3 = getThemeColor("ElementDesc", "#A1A1AA"),
+		ThemeTag = { TextColor3 = "ElementDesc" },
+		Visible = hasDesc,
+		LayoutOrder = 2,
+		Parent = HeaderText,
+	})
+
+	local ClearButton, ClearBg, ClearOutline, ClearLabel
+	if ShowClear then
+		ClearOutline = NewRoundFrame(999, "SquircleOutline", {
+			Name = "Outline",
+			Size = UDim2.new(1, 0, 1, 0),
+			ImageColor3 = getThemeColor("ControlBorder", "#36363D"),
+			ImageTransparency = 0.08,
+			ThemeTag = { ImageColor3 = "ControlBorder" },
+			ZIndex = 5,
+		})
+		ClearBg = NewRoundFrame(999, "Squircle", {
+			Name = "Bg",
+			Size = UDim2.new(1, 0, 1, 0),
+			ImageColor3 = getThemeColor("Control", "#222226"),
+			ImageTransparency = 0,
+			ThemeTag = { ImageColor3 = "Control" },
+			ZIndex = 4,
+		})
+		ClearLabel = New("TextLabel", {
+			Name = "Label",
+			Size = UDim2.new(1, 0, 1, 0),
+			BackgroundTransparency = 1,
+			Text = "Clear",
+			TextSize = 11,
+			TextXAlignment = "Center",
+			FontFace = Font.new(Creator.Font, Enum.FontWeight.SemiBold),
+			TextColor3 = getThemeColor("TextSecondary", "#A1A1AA"),
+			ThemeTag = { TextColor3 = "TextSecondary" },
+			ZIndex = 6,
+		})
+		ClearButton = New("TextButton", {
+			Name = "ClearButton",
+			Size = UDim2.new(0, 52, 0, 24),
+			Position = UDim2.new(1, 0, 0, 0),
+			AnchorPoint = Vector2.new(1, 0),
+			BackgroundTransparency = 1,
+			Text = "",
+			AutoButtonColor = false,
+			ZIndex = 4,
+			Parent = HeaderFrame,
+		}, {
+			ClearBg,
+			ClearOutline,
+			ClearLabel,
+		})
+	end
+
+	local Surface = NewRoundFrame(math.max(Corner - 4, 6), "Squircle", {
+		Name = "Surface",
+		Size = UDim2.new(1, 0, 0, BodyHeight),
+		ImageColor3 = getThemeColor("Background", "#0C0C0E"),
+		ImageTransparency = 0,
+		ThemeTag = { ImageColor3 = "Background" },
+		LayoutOrder = 2,
+		Parent = Inner,
+	}, {
+		NewRoundFrame(math.max(Corner - 4, 6), "SquircleOutline", {
+			Name = "SurfaceOutline",
+			Size = UDim2.new(1, 0, 1, 0),
+			ImageColor3 = getThemeColor("Outline", "#2E2E33"),
+			ImageTransparency = 0.45,
+			ThemeTag = { ImageColor3 = "Outline" },
+			Active = false,
+			ZIndex = 2,
+		}),
+	})
+
+	local ListLayout = New("UIListLayout", {
+		FillDirection = "Vertical",
+		SortOrder = "LayoutOrder",
+		Padding = UDim.new(0, 2),
+	})
+
+	local ScrollFrame = New("ScrollingFrame", {
+		Name = "LogScroll",
+		Size = UDim2.new(1, 0, 1, 0),
+		BackgroundTransparency = 1,
+		CanvasSize = UDim2.new(0, 0, 0, 0),
+		AutomaticCanvasSize = "Y",
+		ScrollingDirection = "Y",
+		ScrollBarThickness = 2,
+		ScrollBarImageColor3 = Color3.fromHex("#8A8A93"),
+		ScrollBarImageTransparency = 0.65,
+		ZIndex = 3,
+		Parent = Surface,
+	}, {
+		New("UIPadding", {
+			PaddingTop = UDim.new(0, 5),
+			PaddingBottom = UDim.new(0, 5),
+			PaddingLeft = UDim.new(0, 8),
+			PaddingRight = UDim.new(0, 8),
+		}),
+		ListLayout,
+	})
+
+	local function refreshHeaderVisibility()
+		local tOk = Log.Title ~= nil and tostring(Log.Title) ~= ""
+		local dOk = Log.Desc ~= nil and tostring(Log.Desc) ~= ""
+		TitleLabel.Visible = tOk
+		DescLabel.Visible = dOk
+		HeaderFrame.Visible = tOk or dOk or ShowClear
+	end
+
+	local function trimTo(limit)
+		while #entries > limit do
+			local oldest = table.remove(entries, 1)
+			if oldest and oldest.Label then
+				pcall(function()
+					oldest.Label:Destroy()
+				end)
+				oldest.Label = nil
+			end
+		end
+	end
+
+	local function scrollToBottom()
+		if destroyed or not Log.AutoScroll or not ScrollFrame then
+			return
+		end
+		pcall(function()
+			local contentY = (ScrollFrame.AbsoluteCanvasSize and ScrollFrame.AbsoluteCanvasSize.Y) or 0
+			local listY = (ListLayout and ListLayout.AbsoluteContentSize and ListLayout.AbsoluteContentSize.Y) or 0
+			local viewY = (ScrollFrame.AbsoluteSize and ScrollFrame.AbsoluteSize.Y) or BodyHeight
+			local maxY = math.max(contentY, listY)
+			ScrollFrame.CanvasPosition = Vector2.new(0, math.max(0, maxY - viewY))
+		end)
+	end
+
+	local function refreshThemeEntryColors()
+		if destroyed then
+			return
+		end
+		for i = 1, #entries do
+			local entry = entries[i]
+			if entry.IsThemeColor and entry.Label then
+				local nextColor = resolveEntryColor(entry.Tone)
+				entry.Color = nextColor
+				entry.Label.TextColor3 = nextColor
+			end
+		end
+	end
+
+	function Log:Add(text, tone)
+		if destroyed then
+			return nil
+		end
+		local textStr = (text ~= nil) and tostring(text) or ""
+		local timeStr = Log.Timestamps and getTimestamp() or ""
+		local color, isThemeColor = resolveEntryColor(tone)
+		local display = Log.Timestamps and ("[" .. timeStr .. "] " .. textStr) or textStr
+		nextOrder = nextOrder + 1
+
+		local label = New("TextLabel", {
+			Name = "Entry_" .. tostring(nextOrder),
+			Size = UDim2.new(1, 0, 0, 0),
+			AutomaticSize = "Y",
+			BackgroundTransparency = 1,
+			RichText = false,
+			Text = display,
+			TextSize = 11.5,
+			TextColor3 = color,
+			TextXAlignment = "Left",
+			TextWrapped = true,
+			LayoutOrder = nextOrder,
+			ZIndex = 4,
+			Parent = ScrollFrame,
+		})
+		label.Font = Enum.Font.Code
+
+		local entry = {
+			Text = textStr,
+			Color = color,
+			Tone = tone,
+			IsThemeColor = isThemeColor,
+			Time = timeStr,
+			Label = label,
+		}
+		entries[#entries + 1] = entry
+		trimTo(Log.MaxEntries)
+
+		if Log.AutoScroll then
+			scrollToBottom()
+			if task and task.defer then
+				task.defer(scrollToBottom)
+			end
+		end
+
+		return {
+			Text = entry.Text,
+			Color = entry.Color,
+			Time = entry.Time,
+		}
+	end
+
+	Log.Append = Log.Add
+	Log.Push = Log.Add
+	Log.Log = Log.Add
+
+	function Log:Clear()
+		if destroyed then
+			return Log
+		end
+		for i = #entries, 1, -1 do
+			local entry = entries[i]
+			entries[i] = nil
+			if entry and entry.Label then
+				pcall(function()
+					entry.Label:Destroy()
+				end)
+				entry.Label = nil
+			end
+		end
+		if ScrollFrame then
+			pcall(function()
+				ScrollFrame.CanvasPosition = Vector2.new(0, 0)
+			end)
+		end
+		return Log
+	end
+
+	function Log:Get()
+		local out = {}
+		for i = 1, #entries do
+			local e = entries[i]
+			out[i] = {
+				Text = e.Text,
+				Color = e.Color,
+				Time = e.Time,
+			}
+		end
+		return out
+	end
+
+	function Log:Count()
+		return #entries
+	end
+
+	function Log:SetMaxEntries(count)
+		local nextMax = toPositiveInt(count, Log.MaxEntries)
+		Log.MaxEntries = nextMax
+		trimTo(nextMax)
+		return Log
+	end
+
+	function Log:SetTitle(t)
+		if destroyed then
+			return Log
+		end
+		Log.Title = t
+		TitleLabel.Text = (t ~= nil) and tostring(t) or ""
+		refreshHeaderVisibility()
+		return Log
+	end
+
+	function Log:SetDesc(d)
+		if destroyed then
+			return Log
+		end
+		Log.Desc = d
+		DescLabel.Text = (d ~= nil) and tostring(d) or ""
+		refreshHeaderVisibility()
+		return Log
+	end
+
+	if ClearButton then
+		trackSignal(ClearButton.MouseButton1Click, function()
+			if not destroyed then
+				Log:Clear()
+			end
+		end)
+		trackSignal(ClearButton.MouseEnter, function()
+			if not destroyed and ClearLabel then
+				Tween(ClearLabel, 0.08, { TextColor3 = getThemeColor("Text", "#F5F5F7") }):Play()
+			end
+		end)
+		trackSignal(ClearButton.MouseLeave, function()
+			if not destroyed and ClearLabel then
+				Tween(ClearLabel, 0.1, { TextColor3 = getThemeColor("TextSecondary", "#A1A1AA") }):Play()
+			end
+		end)
+	end
+
+	if typeof(Config.Entries) == "table" then
+		for i = 1, #Config.Entries do
+			local item = Config.Entries[i]
+			if typeof(item) == "table" then
+				Log:Add(item.Text or item[1], item.Tone or item.Color or item[2])
+			else
+				Log:Add(item)
+			end
+		end
+	end
+
+	local function cleanup()
+		if destroyed then
+			return
+		end
+		destroyed = true
+		if themeConn and themeConn.Disconnect then
+			themeConn:Disconnect()
+			themeConn = nil
+		end
+		for i = #conns, 1, -1 do
+			local c = conns[i]
+			conns[i] = nil
+			if Creator.RemoveSignal then
+				Creator.RemoveSignal(c)
+			elseif c and c.Disconnect then
+				pcall(function() c:Disconnect() end)
+			end
+		end
+		if Creator.CancelTweens then
+			if ClearLabel then Creator.CancelTweens(ClearLabel) end
+			if OutlineFrame then Creator.CancelTweens(OutlineFrame) end
+		end
+		for i = #entries, 1, -1 do
+			local entry = entries[i]
+			entries[i] = nil
+			if entry and entry.Label then
+				pcall(function()
+					entry.Label:Destroy()
+				end)
+				entry.Label = nil
+			end
+		end
+	end
+
+	local setTitleImpl = Log.SetTitle
+	local setDescImpl = Log.SetDesc
+	local LogFrame
+	LogFrame = {
+		UIElements = {
+			Main = Main,
+			Scroll = ScrollFrame,
+			Header = HeaderFrame,
+			Title = TitleLabel,
+			Desc = DescLabel,
+			ClearButton = ClearButton,
+		},
+		Index = Config.Index,
+		SetTitle = function(_, t)
+			return setTitleImpl(Log, t)
+		end,
+		SetDesc = function(_, d)
+			return setDescImpl(Log, d)
+		end,
+		Highlight = function()
+			if destroyed or not OutlineFrame then
+				return
+			end
+			local origColor = getThemeColor("Outline", "#2E2E33")
+			local flashColor = getThemeColor("Text", "#F5F5F7")
+			OutlineFrame.ImageColor3 = flashColor
+			OutlineFrame.ImageTransparency = 0
+			if not isReducedMotion(Config.ArkxiUI) then
+				Tween(OutlineFrame, 0.35, { ImageColor3 = origColor, ImageTransparency = 0.15 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			else
+				OutlineFrame.ImageColor3 = origColor
+				OutlineFrame.ImageTransparency = 0.15
+			end
+		end,
+		Destroy = function()
+			cleanup()
+			if Main then
+				pcall(function() Main:Destroy() end)
+			end
+		end,
+		UpdateShape = function(containerTbl)
+			if not Window.NewElements or not containerTbl or not containerTbl.Elements then
+				return
+			end
+			local newShape = Creator:GetElementPosition(
+				containerTbl.Elements,
+				LogFrame.Index or Log.Index,
+				Config.ParentConfig and Config.ParentConfig.ParentTable and (Config.ParentConfig.ParentTable.__type == "HStack" or Config.ParentConfig.ParentTable.__type == "Group")
+			)
+			if newShape then
+				if MainTable and MainTable.SetType then
+					MainTable:SetType(newShape)
+				end
+				if OutlineTable and OutlineTable.SetType then
+					local outShape = (newShape == "Squircle-TL-TR" and "Squircle-TL-TR-Outline")
+						or (newShape == "Squircle-BL-BR" and "Squircle-BL-BR-Outline")
+						or ((newShape == "Square" or newShape == "SquircleH-TL-TR" or newShape == "SquircleH-BL-BR") and "Square-Outline")
+						or "SquircleOutline"
+					OutlineTable:SetType(outShape)
+				end
+			end
+		end,
+	}
+
+	function Log:Destroy()
+		LogFrame:Destroy()
+	end
+
+	themeConn = Creator:OnThemeChange(function()
+		if destroyed or not Main or not Main.Parent then
+			cleanup()
+			return
+		end
+		refreshThemeEntryColors()
+	end)
+
+	trackSignal(Main.Destroying, cleanup)
+
+	Log.LogFrame = LogFrame
+	Log.UIElements = LogFrame.UIElements
+	Log.ElementFrame = Main
+
+	return Log.__type, Log
+end
+
+return Element
+end
+
+__arkxi_mods.defs["src/elements/ButtonRow.lua"] = function()
+local Creator = __arkxi_mods.load("src/modules/Creator.lua")
+local Motion = __arkxi_mods.load("src/modules/Motion.lua")
+local New = Creator.New
+local NewRoundFrame = Creator.NewRoundFrame
+local Tween = Creator.Tween
+
+local Element = {}
+
+local function getThemeColor(key, fallbackHex)
+	if Creator.GetThemeProperty and Creator.Theme then
+		local ok, val = pcall(Creator.GetThemeProperty, key, Creator.Theme)
+		if ok and typeof(val) == "Color3" then
+			return val
+		end
+	end
+	return Color3.fromHex(fallbackHex)
+end
+
+local function resolveVariant(variant)
+	if typeof(variant) ~= "string" then
+		return "Secondary"
+	end
+	local low = string.lower(variant)
+	if low == "primary" or low == "accent" then
+		return "Primary"
+	elseif low == "danger" or low == "destructive" or low == "error" then
+		return "Danger"
+	elseif low == "ghost" or low == "outline" then
+		return "Ghost"
+	end
+	return "Secondary"
+end
+
+local function resolveVariantColors(variant)
+	if variant == "Primary" then
+		local bg = getThemeColor("Primary", "#F5F5F7")
+		local fg = (Creator.GetTextColorForHSB and Creator.GetTextColorForHSB(bg)) or Color3.fromHex("#0A0A0B")
+		return bg, fg, 0, Color3.fromHex("#FFFFFF"), 0.82
+	elseif variant == "Danger" then
+		local danger = getThemeColor("Danger", "#CF6B6B")
+		return danger, danger, 0.84, danger, 0.55
+	elseif variant == "Ghost" then
+		local text = getThemeColor("Text", "#F5F5F7")
+		local border = getThemeColor("Outline", "#2E2E33")
+		return text, text, 0.92, border, 0.25
+	end
+	local bg = getThemeColor("Control", "#222226")
+	local fg = getThemeColor("Text", "#F5F5F7")
+	local border = getThemeColor("ControlBorder", "#36363D")
+	return bg, fg, 0, border, 0.08
+end
+
+local function normalizeButtonSpec(item, idx)
+	if typeof(item) == "string" then
+		return {
+			Title = item,
+			Icon = nil,
+			Variant = "Secondary",
+			Callback = function() end,
+			Locked = false,
+		}
+	elseif typeof(item) == "table" then
+		return {
+			Title = item.Title or item.Name or item.Text or item[1] or ("Button " .. tostring(idx)),
+			Icon = item.Icon,
+			Variant = resolveVariant(item.Variant or item.Style),
+			Callback = (typeof(item.Callback) == "function" and item.Callback)
+				or (typeof(item[2]) == "function" and item[2])
+				or function() end,
+			Locked = item.Locked == true,
+		}
+	end
+	return {
+		Title = "Button " .. tostring(idx),
+		Icon = nil,
+		Variant = "Secondary",
+		Callback = function() end,
+		Locked = false,
+	}
+end
+
+local function isReducedMotion(ui)
+	if ui and (ui.ReducedMotion == true or ui.ReducedMotionEnabled == true) then
+		return true
+	end
+	return false
+end
+
+function Element:New(Config)
+	Config = Config or {}
+	local Window = Config.Window or {}
+	local ElementConfig = Window.ElementConfig or {}
+	local Corner = ElementConfig.UICorner or 10
+	local Gap = math.max(tonumber(Config.Gap) or 6, 0)
+	local ButtonHeight = math.max(tonumber(Config.Height) or 38, 36)
+	local ButtonRadius = math.max(Corner - 2, 6)
+
+	local rawButtons = Config.Buttons
+	if typeof(rawButtons) ~= "table" then
+		if #Config > 0 then
+			rawButtons = {}
+			for i = 1, #Config do
+				rawButtons[i] = Config[i]
+			end
+		else
+			rawButtons = {}
+		end
+	end
+
+	local hasTitle = Config.Title ~= nil and tostring(Config.Title) ~= ""
+	local hasDesc = Config.Desc ~= nil and tostring(Config.Desc) ~= ""
+	local UseCard = (Config.Card == true) or hasTitle or hasDesc
+
+	local ButtonRow = {
+		__type = "ButtonRow",
+		Title = Config.Title or nil,
+		Desc = Config.Desc or nil,
+		Buttons = {},
+		Locked = Config.Locked == true,
+		UIElements = {},
+		Index = Config.Index,
+	}
+
+	local entries = {}
+	local destroyed = false
+	local conns = {}
+	local themeConn = nil
+
+	local function trackSignal(sig, fn)
+		if not sig then
+			return nil
+		end
+		local conn = Creator.AddSignal(sig, fn)
+		conns[#conns + 1] = conn
+		return conn
+	end
+
+	local OutlineFrame, OutlineTable
+	if UseCard then
+		OutlineFrame, OutlineTable = NewRoundFrame(Corner, "SquircleOutline", {
+			Name = "Outline",
+			Size = UDim2.new(1, 0, 1, 0),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0.5, 0),
+			ImageColor3 = getThemeColor("Outline", "#2E2E33"),
+			ImageTransparency = 0.15,
+			Active = false,
+			ZIndex = 2,
+			ThemeTag = { ImageColor3 = "Outline" },
+		}, nil, nil, true)
+	end
+
+	local Main, MainTable = NewRoundFrame(Corner, "Squircle", {
+		Name = "ButtonRow",
+		Size = UDim2.new(1, 0, 0, UseCard and 0 or ButtonHeight),
+		AutomaticSize = UseCard and "Y" or "None",
+		ImageColor3 = UseCard and getThemeColor("ElementBackground", "#141417") or Color3.new(1, 1, 1),
+		ImageTransparency = UseCard and 0 or 1,
+		Parent = Config.Parent,
+		ThemeTag = UseCard and {
+			ImageColor3 = "ElementBackground",
+			ImageTransparency = "ElementBackgroundTransparency",
+		} or nil,
+	}, {
+		OutlineFrame,
+	}, nil, true)
+
+	local Inner = New("Frame", {
+		Name = "Inner",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		BackgroundTransparency = 1,
+		Parent = Main,
+		ZIndex = 3,
+	}, {
+		UseCard and New("UIPadding", {
+			PaddingTop = UDim.new(0, 8),
+			PaddingBottom = UDim.new(0, 8),
+			PaddingLeft = UDim.new(0, 10),
+			PaddingRight = UDim.new(0, 10),
+		}) or nil,
+		New("UIListLayout", {
+			FillDirection = "Vertical",
+			Padding = UDim.new(0, 6),
+			SortOrder = "LayoutOrder",
+		}),
+	})
+
+	local HeaderFrame = New("Frame", {
+		Name = "Header",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		BackgroundTransparency = 1,
+		Visible = hasTitle or hasDesc,
+		LayoutOrder = 1,
+		Parent = Inner,
+	}, {
+		New("UIListLayout", {
+			FillDirection = "Vertical",
+			Padding = UDim.new(0, 1),
+			SortOrder = "LayoutOrder",
+		}),
+	})
+
+	local TitleLabel = New("TextLabel", {
+		Name = "Title",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		BackgroundTransparency = 1,
+		Text = hasTitle and tostring(ButtonRow.Title) or "",
+		TextSize = 13.5,
+		TextXAlignment = "Left",
+		TextTruncate = "AtEnd",
+		FontFace = Font.new(Creator.Font, Enum.FontWeight.SemiBold),
+		TextColor3 = getThemeColor("ElementTitle", "#F5F5F7"),
+		ThemeTag = { TextColor3 = "ElementTitle" },
+		Visible = hasTitle,
+		LayoutOrder = 1,
+		Parent = HeaderFrame,
+	})
+
+	local DescLabel = New("TextLabel", {
+		Name = "Desc",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		BackgroundTransparency = 1,
+		Text = hasDesc and tostring(ButtonRow.Desc) or "",
+		TextSize = 11.5,
+		TextXAlignment = "Left",
+		TextWrapped = true,
+		FontFace = Font.new(Creator.Font, Enum.FontWeight.Medium),
+		TextColor3 = getThemeColor("ElementDesc", "#A1A1AA"),
+		ThemeTag = { TextColor3 = "ElementDesc" },
+		Visible = hasDesc,
+		LayoutOrder = 2,
+		Parent = HeaderFrame,
+	})
+
+	local RowContainer = New("Frame", {
+		Name = "Row",
+		Size = UDim2.new(1, 0, 0, ButtonHeight),
+		BackgroundTransparency = 1,
+		LayoutOrder = 2,
+		Parent = Inner,
+	}, {
+		New("UIListLayout", {
+			FillDirection = "Horizontal",
+			HorizontalAlignment = "Left",
+			VerticalAlignment = "Center",
+			Padding = UDim.new(0, Gap),
+			SortOrder = "LayoutOrder",
+		}),
+	})
+
+	local function applyEntryVisual(entry)
+		local bg, fg, bgTrans, border, borderTrans = resolveVariantColors(entry.Variant)
+		local locked = entry.Locked or ButtonRow.Locked
+		if entry.BgRound then
+			entry.BgRound.ImageColor3 = bg
+			entry.BgRound.ImageTransparency = locked and math.min(bgTrans + 0.35, 0.96) or bgTrans
+		end
+		if entry.OutlineRound then
+			entry.OutlineRound.ImageColor3 = border
+			entry.OutlineRound.ImageTransparency = locked and math.min(borderTrans + 0.3, 0.95) or borderTrans
+		end
+		if entry.LabelObj then
+			entry.LabelObj.TextColor3 = fg
+			entry.LabelObj.TextTransparency = locked and 0.55 or 0
+		end
+		if entry.IconLabel then
+			entry.IconLabel.ImageColor3 = fg
+			entry.IconLabel.ImageTransparency = locked and 0.55 or 0
+		end
+	end
+
+	local count = #rawButtons
+	local totalGap = Gap * math.max(count - 1, 0)
+	local baseOffset = (count > 0) and math.floor(-totalGap / count) or 0
+	local remainder = (count > 0) and (-totalGap - (baseOffset * count)) or 0
+	local widthScale = (count > 0) and (1 / count) or 1
+
+	for i = 1, count do
+		local spec = normalizeButtonSpec(rawButtons[i], i)
+		local offset = baseOffset + (i <= remainder and 1 or 0)
+		local initBg, initFg, initBgTrans, initBorder, initBorderTrans = resolveVariantColors(spec.Variant)
+
+		local iconLabel
+		if spec.Icon and spec.Icon ~= "" and Creator.Icon then
+			local okIcon, iconData = pcall(Creator.Icon, spec.Icon)
+			if okIcon and iconData and iconData[1] and iconData[1] ~= "" then
+				iconLabel = New("ImageLabel", {
+					Name = "Icon",
+					Image = iconData[1],
+					ImageRectSize = (iconData[2] and iconData[2].ImageRectSize) or Vector2.new(0, 0),
+					ImageRectOffset = (iconData[2] and iconData[2].ImageRectPosition) or Vector2.new(0, 0),
+					Size = UDim2.new(0, 15, 0, 15),
+					BackgroundTransparency = 1,
+					ImageColor3 = initFg,
+					LayoutOrder = 1,
+					ZIndex = 6,
+				})
+			end
+		end
+
+		local labelObj = New("TextLabel", {
+			Name = "Label",
+			BackgroundTransparency = 1,
+			FontFace = Font.new(Creator.Font, Enum.FontWeight.SemiBold),
+			Text = tostring(spec.Title),
+			TextColor3 = initFg,
+			AutomaticSize = "X",
+			Size = UDim2.new(0, 0, 1, 0),
+			TextSize = 13,
+			TextTruncate = "AtEnd",
+			LayoutOrder = 2,
+			ZIndex = 6,
+		})
+
+		local bgRound = NewRoundFrame(ButtonRadius, "Squircle", {
+			Name = "Squircle",
+			Size = UDim2.new(1, 0, 1, 0),
+			ImageColor3 = initBg,
+			ImageTransparency = initBgTrans,
+			ZIndex = 4,
+		})
+
+		local outlineRound = NewRoundFrame(ButtonRadius, "SquircleOutline", {
+			Name = "Outline",
+			Size = UDim2.new(1, 0, 1, 0),
+			ImageColor3 = initBorder,
+			ImageTransparency = initBorderTrans,
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0.5, 0),
+			ZIndex = 5,
+		})
+
+		local overlayRound = NewRoundFrame(ButtonRadius, "Squircle", {
+			Name = "Overlay",
+			Size = UDim2.new(1, 0, 1, 0),
+			ImageColor3 = (spec.Variant == "Primary") and Color3.fromHex("#0A0A0B") or getThemeColor("Text", "#F5F5F7"),
+			ImageTransparency = 1,
+			ZIndex = 5,
+		}, {
+			New("UIPadding", {
+				PaddingLeft = UDim.new(0, 8),
+				PaddingRight = UDim.new(0, 8),
+			}),
+			New("UIListLayout", {
+				FillDirection = "Horizontal",
+				VerticalAlignment = "Center",
+				HorizontalAlignment = "Center",
+				Padding = UDim.new(0, 6),
+				SortOrder = "LayoutOrder",
+			}),
+			iconLabel,
+			labelObj,
+		})
+
+		local btnScale = New("UIScale", { Scale = 1 })
+		local btn = New("TextButton", {
+			Name = "Button_" .. tostring(i),
+			Size = UDim2.new(widthScale, offset, 0, ButtonHeight),
+			BackgroundTransparency = 1,
+			Text = "",
+			AutoButtonColor = false,
+			LayoutOrder = i,
+			ZIndex = 4,
+			Parent = RowContainer,
+		}, {
+			New("UISizeConstraint", {
+				MinSize = Vector2.new(0, 36),
+			}),
+			btnScale,
+			bgRound,
+			outlineRound,
+			overlayRound,
+		})
+
+		local entry = {
+			Index = i,
+			Title = spec.Title,
+			Icon = spec.Icon,
+			Variant = spec.Variant,
+			Callback = spec.Callback,
+			Locked = spec.Locked,
+			Button = btn,
+			BgRound = bgRound,
+			OutlineRound = outlineRound,
+			OverlayRound = overlayRound,
+			LabelObj = labelObj,
+			IconLabel = iconLabel,
+			Scale = btnScale,
+		}
+		entries[i] = entry
+		ButtonRow.Buttons[i] = btn
+		applyEntryVisual(entry)
+
+		trackSignal(btn.MouseEnter, function()
+			if not destroyed and not entry.Locked and not ButtonRow.Locked then
+				Tween(overlayRound, 0.08, { ImageTransparency = 0.92 }):Play()
+			end
+		end)
+		trackSignal(btn.MouseLeave, function()
+			if not destroyed then
+				Tween(overlayRound, 0.1, { ImageTransparency = 1 }):Play()
+				if not isReducedMotion(Config.ArkxiUI) and Motion.Spring then
+					Motion.Spring(btnScale, "Scale", 1, "Pop")
+				end
+			end
+		end)
+		trackSignal(btn.InputBegan, function(input)
+			if destroyed or entry.Locked or ButtonRow.Locked then
+				return
+			end
+			if input and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+				if not isReducedMotion(Config.ArkxiUI) and Motion.Spring then
+					Motion.Spring(btnScale, "Scale", 0.968, { response = 0.14, damping = 0.9 })
+				end
+				Tween(overlayRound, 0.08, { ImageTransparency = 0.88 }):Play()
+			end
+		end)
+		trackSignal(btn.InputEnded, function()
+			if not destroyed then
+				if not isReducedMotion(Config.ArkxiUI) and Motion.Spring then
+					Motion.Spring(btnScale, "Scale", 1, "Pop")
+				end
+				Tween(overlayRound, 0.1, { ImageTransparency = 1 }):Play()
+			end
+		end)
+		trackSignal(btn.MouseButton1Click, function()
+			if destroyed or entry.Locked or ButtonRow.Locked then
+				return
+			end
+			if entry.Callback then
+				Creator.SafeCallback(entry.Callback)
+			end
+		end)
+	end
+
+	local function refreshHeaderVisibility()
+		local tOk = ButtonRow.Title ~= nil and tostring(ButtonRow.Title) ~= ""
+		local dOk = ButtonRow.Desc ~= nil and tostring(ButtonRow.Desc) ~= ""
+		TitleLabel.Visible = tOk
+		DescLabel.Visible = dOk
+		HeaderFrame.Visible = tOk or dOk
+		local expandY = UseCard or tOk or dOk
+		Main.AutomaticSize = expandY and "Y" or "None"
+		Main.Size = UDim2.new(1, 0, 0, expandY and 0 or ButtonHeight)
+	end
+
+	function ButtonRow:SetText(index, text)
+		if destroyed then
+			return ButtonRow
+		end
+		local entry = entries[index]
+		if entry and entry.LabelObj then
+			entry.Title = (text ~= nil) and tostring(text) or ""
+			entry.LabelObj.Text = entry.Title
+		end
+		return ButtonRow
+	end
+
+	function ButtonRow:SetCallback(index, fn)
+		if destroyed then
+			return ButtonRow
+		end
+		local entry = entries[index]
+		if entry then
+			entry.Callback = (typeof(fn) == "function") and fn or function() end
+		end
+		return ButtonRow
+	end
+
+	function ButtonRow:Lock(index)
+		if destroyed then
+			return ButtonRow
+		end
+		if index == nil then
+			ButtonRow.Locked = true
+			for i = 1, #entries do
+				applyEntryVisual(entries[i])
+			end
+		else
+			local entry = entries[index]
+			if entry then
+				entry.Locked = true
+				applyEntryVisual(entry)
+			end
+		end
+		return ButtonRow
+	end
+
+	function ButtonRow:Unlock(index)
+		if destroyed then
+			return ButtonRow
+		end
+		if index == nil then
+			ButtonRow.Locked = false
+			for i = 1, #entries do
+				entries[i].Locked = false
+				applyEntryVisual(entries[i])
+			end
+		else
+			local entry = entries[index]
+			if entry then
+				entry.Locked = false
+				applyEntryVisual(entry)
+			end
+		end
+		return ButtonRow
+	end
+
+	function ButtonRow:GetButton(index)
+		local entry = entries[index]
+		return entry and entry.Button or nil
+	end
+
+	function ButtonRow:SetTitle(t)
+		if destroyed then
+			return ButtonRow
+		end
+		ButtonRow.Title = t
+		TitleLabel.Text = (t ~= nil) and tostring(t) or ""
+		refreshHeaderVisibility()
+		return ButtonRow
+	end
+
+	function ButtonRow:SetDesc(d)
+		if destroyed then
+			return ButtonRow
+		end
+		ButtonRow.Desc = d
+		DescLabel.Text = (d ~= nil) and tostring(d) or ""
+		refreshHeaderVisibility()
+		return ButtonRow
+	end
+
+	local function cleanup()
+		if destroyed then
+			return
+		end
+		destroyed = true
+		if themeConn and themeConn.Disconnect then
+			themeConn:Disconnect()
+			themeConn = nil
+		end
+		for i = #conns, 1, -1 do
+			local c = conns[i]
+			conns[i] = nil
+			if Creator.RemoveSignal then
+				Creator.RemoveSignal(c)
+			elseif c and c.Disconnect then
+				pcall(function() c:Disconnect() end)
+			end
+		end
+		for i = 1, #entries do
+			local entry = entries[i]
+			if entry then
+				if entry.Scale and Motion.Cancel then
+					Motion.Cancel(entry.Scale)
+				end
+				if entry.OverlayRound and Creator.CancelTweens then
+					Creator.CancelTweens(entry.OverlayRound)
+				end
+			end
+		end
+		if OutlineFrame and Creator.CancelTweens then
+			Creator.CancelTweens(OutlineFrame)
+		end
+	end
+
+	local setTitleImpl = ButtonRow.SetTitle
+	local setDescImpl = ButtonRow.SetDesc
+	local ButtonRowFrame
+	ButtonRowFrame = {
+		UIElements = {
+			Main = Main,
+			Row = RowContainer,
+			Header = HeaderFrame,
+			Title = TitleLabel,
+			Desc = DescLabel,
+			Buttons = ButtonRow.Buttons,
+		},
+		Index = Config.Index,
+		SetTitle = function(_, t)
+			return setTitleImpl(ButtonRow, t)
+		end,
+		SetDesc = function(_, d)
+			return setDescImpl(ButtonRow, d)
+		end,
+		Highlight = function()
+			if destroyed or not OutlineFrame then
+				return
+			end
+			local origColor = getThemeColor("Outline", "#2E2E33")
+			local flashColor = getThemeColor("Text", "#F5F5F7")
+			OutlineFrame.ImageColor3 = flashColor
+			OutlineFrame.ImageTransparency = 0
+			if not isReducedMotion(Config.ArkxiUI) then
+				Tween(OutlineFrame, 0.35, { ImageColor3 = origColor, ImageTransparency = 0.15 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			else
+				OutlineFrame.ImageColor3 = origColor
+				OutlineFrame.ImageTransparency = 0.15
+			end
+		end,
+		Destroy = function()
+			cleanup()
+			if Main then
+				pcall(function() Main:Destroy() end)
+			end
+		end,
+		UpdateShape = function(containerTbl)
+			if not UseCard or not Window.NewElements or not containerTbl or not containerTbl.Elements then
+				return
+			end
+			local newShape = Creator:GetElementPosition(
+				containerTbl.Elements,
+				ButtonRowFrame.Index or ButtonRow.Index,
+				Config.ParentConfig and Config.ParentConfig.ParentTable and (Config.ParentConfig.ParentTable.__type == "HStack" or Config.ParentConfig.ParentTable.__type == "Group")
+			)
+			if newShape then
+				if MainTable and MainTable.SetType then
+					MainTable:SetType(newShape)
+				end
+				if OutlineTable and OutlineTable.SetType then
+					local outShape = (newShape == "Squircle-TL-TR" and "Squircle-TL-TR-Outline")
+						or (newShape == "Squircle-BL-BR" and "Squircle-BL-BR-Outline")
+						or ((newShape == "Square" or newShape == "SquircleH-TL-TR" or newShape == "SquircleH-BL-BR") and "Square-Outline")
+						or "SquircleOutline"
+					OutlineTable:SetType(outShape)
+				end
+			end
+		end,
+	}
+
+	function ButtonRow:Destroy()
+		ButtonRowFrame:Destroy()
+	end
+
+	themeConn = Creator:OnThemeChange(function()
+		if destroyed or not Main or not Main.Parent then
+			cleanup()
+			return
+		end
+		for i = 1, #entries do
+			applyEntryVisual(entries[i])
+			if entries[i].OverlayRound and entries[i].Variant ~= "Primary" then
+				entries[i].OverlayRound.ImageColor3 = getThemeColor("Text", "#F5F5F7")
+			end
+		end
+	end)
+
+	trackSignal(Main.Destroying, cleanup)
+
+	ButtonRow.ButtonRowFrame = ButtonRowFrame
+	ButtonRow.UIElements = ButtonRowFrame.UIElements
+	ButtonRow.ElementFrame = Main
+
+	return ButtonRow.__type, ButtonRow
+end
+
+return Element
+end
+
+__arkxi_mods.defs["src/elements/ThemeManager.lua"] = function()
+local Creator = __arkxi_mods.load("src/modules/Creator.lua")
+local New = Creator.New
+local NewRoundFrame = Creator.NewRoundFrame
+local Tween = Creator.Tween
+
+local Element = {}
+
+local function trim(s)
+	if s == nil then
+		return ""
+	end
+	return (tostring(s):match("^%s*(.-)%s*$")) or ""
+end
+
+local function getThemeColor(key, fallbackHex)
+	if Creator.GetThemeProperty and Creator.Theme then
+		local ok, val = pcall(Creator.GetThemeProperty, key, Creator.Theme)
+		if ok and typeof(val) == "Color3" then
+			return val
+		end
+	end
+	return Color3.fromHex(fallbackHex)
+end
+
+local function isReducedMotion(ui)
+	if ui and (ui.ReducedMotion == true or ui.ReducedMotionEnabled == true) then
+		return true
+	end
+	return false
+end
+
+local function purgeCreatorRefs(root)
+	if not root then
+		return
+	end
+	local objs = Creator.Objects
+	local fonts = Creator.FontObjects
+	if not objs and not fonts then
+		return
+	end
+	local function drop(inst)
+		if objs then
+			objs[inst] = nil
+		end
+		if fonts then
+			fonts[inst] = nil
+		end
+	end
+	drop(root)
+	local ok, desc = pcall(function()
+		return root:GetDescendants()
+	end)
+	if ok and type(desc) == "table" then
+		for i = 1, #desc do
+			drop(desc[i])
+		end
+	end
+end
+
+local function setDropdownSilent(dd, values, value)
+	if not dd then
+		return
+	end
+	dd.Value = value
+	if dd.Refresh then
+		dd:Refresh(values, true)
+	elseif dd.Display then
+		dd.Values = values
+		dd:Display()
+	end
+end
+
+function Element:New(Config)
+	Config = Config or {}
+	local Window = Config.Window or {}
+	local ArkxiUI = Config.ArkxiUI
+	local ElementsModule = Config.ElementsModule
+	local ElementConfig = Window.ElementConfig or {}
+	local Corner = ElementConfig.UICorner or 10
+	local ShowLog = Config.ShowLog ~= false
+	local ShowCustomColors = Config.ShowCustomColors ~= false
+
+	local ThemeManager = {
+		__type = "ThemeManager",
+		Title = Config.Title or "Theme Manager",
+		Desc = Config.Desc or nil,
+		ShowLog = ShowLog,
+		ShowCustomColors = ShowCustomColors,
+		UIElements = {},
+		Index = Config.Index,
+	}
+
+	local destroyed = false
+	local suppress = true
+	local conns = {}
+	local themeConn = nil
+
+	local function trackSignal(sig, fn)
+		if not sig then
+			return nil
+		end
+		local conn = Creator.AddSignal(sig, fn)
+		conns[#conns + 1] = conn
+		return conn
+	end
+
+	local function notify(title, content, duration, icon)
+		if ArkxiUI and type(ArkxiUI.Notify) == "function" then
+			pcall(ArkxiUI.Notify, ArkxiUI, {
+				Title = title,
+				Content = tostring(content or ""),
+				Duration = duration or 3,
+				Icon = icon,
+			})
+		end
+	end
+
+	local function getCurrentThemeName()
+		if ArkxiUI then
+			if type(ArkxiUI.GetCurrentTheme) == "function" then
+				local ok, cur = pcall(ArkxiUI.GetCurrentTheme, ArkxiUI)
+				if ok and type(cur) == "string" and cur ~= "" then
+					return cur
+				end
+			end
+			if type(ArkxiUI.Theme) == "table" and type(ArkxiUI.Theme.Name) == "string" then
+				return ArkxiUI.Theme.Name
+			end
+		end
+		return "Arkxi-Theme"
+	end
+
+	local function getDefaultThemeName()
+		if ArkxiUI then
+			if type(ArkxiUI.GetDefaultTheme) == "function" then
+				local ok, def = pcall(ArkxiUI.GetDefaultTheme, ArkxiUI)
+				if ok and type(def) == "string" and def ~= "" then
+					return def
+				end
+			end
+			if type(ArkxiUI._defaultThemeName) == "string" and ArkxiUI._defaultThemeName ~= "" then
+				return ArkxiUI._defaultThemeName
+			end
+		end
+		return "Arkxi-Theme"
+	end
+
+	local function getThemeList()
+		local names = {}
+		if ArkxiUI and type(ArkxiUI.ListThemes) == "function" then
+			local ok, list = pcall(ArkxiUI.ListThemes, ArkxiUI)
+			if ok and type(list) == "table" then
+				for i = 1, #list do
+					if type(list[i]) == "string" then
+						names[#names + 1] = list[i]
+					end
+				end
+			end
+		elseif ArkxiUI and type(ArkxiUI.Themes) == "table" then
+			for k in pairs(ArkxiUI.Themes) do
+				if type(k) == "string" then
+					names[#names + 1] = k
+				end
+			end
+			table.sort(names)
+		end
+		if #names == 0 then
+			names[1] = getCurrentThemeName()
+		end
+		return names
+	end
+
+	local function getThemeTable(name)
+		if not ArkxiUI then
+			return nil
+		end
+		if type(ArkxiUI.GetTheme) == "function" then
+			local ok, tbl = pcall(ArkxiUI.GetTheme, ArkxiUI, name)
+			if ok and type(tbl) == "table" then
+				return tbl
+			end
+		end
+		if type(ArkxiUI.Themes) == "table" and name and type(ArkxiUI.Themes[name]) == "table" then
+			return ArkxiUI.Themes[name]
+		end
+		if type(ArkxiUI.Theme) == "table" then
+			return ArkxiUI.Theme
+		end
+		return nil
+	end
+
+	local function colorFromTheme(themeTbl, key, fallbackHex)
+		if type(themeTbl) == "table" and typeof(themeTbl[key]) == "Color3" then
+			return themeTbl[key]
+		end
+		return getThemeColor(key, fallbackHex)
+	end
+
+	local function containsName(list, target)
+		for i = 1, #list do
+			if list[i] == target then
+				return true
+			end
+		end
+		return false
+	end
+
+	local selectedName = getCurrentThemeName()
+	local seedTheme = getThemeTable(selectedName)
+	local customColors = {
+		Accent = colorFromTheme(seedTheme, "Accent", "#F5F5F7"),
+		Background = colorFromTheme(seedTheme, "Background", "#0C0C0E"),
+		ElementBackground = colorFromTheme(seedTheme, "ElementBackground", "#141417"),
+	}
+
+	local OutlineFrame, OutlineTable = NewRoundFrame(Corner, "SquircleOutline", {
+		Name = "Outline",
+		Size = UDim2.new(1, 0, 1, 0),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.5, 0),
+		ImageColor3 = getThemeColor("Outline", "#2E2E33"),
+		ImageTransparency = 0.15,
+		Active = false,
+		ZIndex = 2,
+		ThemeTag = { ImageColor3 = "Outline" },
+	}, nil, nil, true)
+
+	local Main, MainTable = NewRoundFrame(Corner, "Squircle", {
+		Name = "ThemeManagerCard",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		ImageColor3 = getThemeColor("ElementBackground", "#141417"),
+		ImageTransparency = 0,
+		Parent = Config.Parent,
+		ThemeTag = {
+			ImageColor3 = "ElementBackground",
+			ImageTransparency = "ElementBackgroundTransparency",
+		},
+	}, {
+		OutlineFrame,
+	}, nil, true)
+
+	local Inner = New("Frame", {
+		Name = "Inner",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		BackgroundTransparency = 1,
+		Parent = Main,
+		ZIndex = 3,
+	}, {
+		New("UIPadding", {
+			PaddingTop = UDim.new(0, 10),
+			PaddingBottom = UDim.new(0, 10),
+			PaddingLeft = UDim.new(0, 10),
+			PaddingRight = UDim.new(0, 10),
+		}),
+		New("UIListLayout", {
+			FillDirection = "Vertical",
+			Padding = UDim.new(0, 6),
+			SortOrder = "LayoutOrder",
+		}),
+	})
+
+	local hasTitle = ThemeManager.Title ~= nil and tostring(ThemeManager.Title) ~= ""
+	local hasDesc = ThemeManager.Desc ~= nil and tostring(ThemeManager.Desc) ~= ""
+
+	local HeaderFrame = New("Frame", {
+		Name = "Header",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		BackgroundTransparency = 1,
+		Visible = hasTitle or hasDesc,
+		LayoutOrder = 1,
+		Parent = Inner,
+	}, {
+		New("UIListLayout", {
+			FillDirection = "Vertical",
+			Padding = UDim.new(0, 2),
+			SortOrder = "LayoutOrder",
+		}),
+	})
+
+	local TitleLabel = New("TextLabel", {
+		Name = "Title",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		BackgroundTransparency = 1,
+		Text = hasTitle and tostring(ThemeManager.Title) or "",
+		TextSize = 14,
+		TextXAlignment = "Left",
+		TextTruncate = "AtEnd",
+		FontFace = Font.new(Creator.Font, Enum.FontWeight.SemiBold),
+		TextColor3 = getThemeColor("ElementTitle", "#F5F5F7"),
+		ThemeTag = { TextColor3 = "ElementTitle" },
+		Visible = hasTitle,
+		LayoutOrder = 1,
+		Parent = HeaderFrame,
+	})
+
+	local DescLabel = New("TextLabel", {
+		Name = "Desc",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		BackgroundTransparency = 1,
+		Text = hasDesc and tostring(ThemeManager.Desc) or "",
+		TextSize = 12,
+		TextXAlignment = "Left",
+		TextWrapped = true,
+		FontFace = Font.new(Creator.Font, Enum.FontWeight.Medium),
+		TextColor3 = getThemeColor("ElementDesc", "#A1A1AA"),
+		ThemeTag = { TextColor3 = "ElementDesc" },
+		Visible = hasDesc,
+		LayoutOrder = 2,
+		Parent = HeaderFrame,
+	})
+
+	local BodyFrame = New("Frame", {
+		Name = "Body",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		BackgroundTransparency = 1,
+		LayoutOrder = 2,
+		Parent = Inner,
+	}, {
+		New("UIListLayout", {
+			FillDirection = "Vertical",
+			Padding = UDim.new(0, 6),
+			SortOrder = "LayoutOrder",
+		}),
+	})
+
+	local function refreshHeaderVisibility()
+		local tOk = ThemeManager.Title ~= nil and tostring(ThemeManager.Title) ~= ""
+		local dOk = ThemeManager.Desc ~= nil and tostring(ThemeManager.Desc) ~= ""
+		TitleLabel.Visible = tOk
+		DescLabel.Visible = dOk
+		HeaderFrame.Visible = tOk or dOk
+	end
+
+	local inner = {
+		__type = "ThemeManagerInner",
+		Elements = {},
+		UIElements = (Config.Tab and Config.Tab.UIElements) or {},
+	}
+
+	local statusElem, themeDropdown, nameInput, logElem
+	local colorPickers = {}
+	local actionRow1, actionRow2
+
+	local function addLog(msg, tone)
+		if logElem and logElem.Add then
+			logElem:Add(msg, tone)
+		end
+	end
+
+	local function updateStatus(customMsg, tone)
+		if not statusElem then
+			return
+		end
+		if customMsg and customMsg ~= "" then
+			statusElem:Set(customMsg, tone or "Danger")
+			return
+		end
+		local active = getCurrentThemeName()
+		local def = getDefaultThemeName()
+		local badgeText = (active == def) and (active .. " (Default)") or (active .. " / " .. def)
+		statusElem:Set(badgeText, tone or "Accent")
+	end
+
+	local function syncColorPickersFromTheme(themeName)
+		local tbl = getThemeTable(themeName)
+		customColors.Accent = colorFromTheme(tbl, "Accent", "#F5F5F7")
+		customColors.Background = colorFromTheme(tbl, "Background", "#0C0C0E")
+		customColors.ElementBackground = colorFromTheme(tbl, "ElementBackground", "#141417")
+		if colorPickers.Accent and colorPickers.Accent.Update then
+			colorPickers.Accent:Update(customColors.Accent)
+		end
+		if colorPickers.Background and colorPickers.Background.Update then
+			colorPickers.Background:Update(customColors.Background)
+		end
+		if colorPickers.ElementBackground and colorPickers.ElementBackground.Update then
+			colorPickers.ElementBackground:Update(customColors.ElementBackground)
+		end
+	end
+
+	local function resolveTargetName()
+		local typed = nameInput and trim(nameInput.Value) or ""
+		if typed ~= "" then
+			return typed
+		end
+		local sel = trim(selectedName)
+		if sel ~= "" then
+			return sel
+		end
+		return getCurrentThemeName()
+	end
+
+	local function handleError(title, err, defaultErr)
+		local msg = tostring(err or defaultErr or "Operation failed")
+		addLog(msg, "Danger")
+		updateStatus(msg, "Danger")
+		notify(title, msg, 4, "alert-circle")
+	end
+
+	if ElementsModule and ElementsModule.Load then
+		ElementsModule.Load(
+			inner,
+			BodyFrame,
+			ElementsModule.Elements,
+			Window,
+			ArkxiUI,
+			nil,
+			ElementsModule,
+			Config.UIScale,
+			inner
+		)
+	end
+
+	local function buildControls()
+		if not inner.Status then
+			return
+		end
+
+		statusElem = inner:Status({
+			Style = "Badge",
+			Title = "Active / Default",
+			Value = getCurrentThemeName(),
+			Tone = "Accent",
+		})
+		updateStatus()
+
+		local initList = getThemeList()
+		if not containsName(initList, selectedName) then
+			selectedName = initList[1]
+		end
+
+		if inner.Dropdown then
+			themeDropdown = inner:Dropdown({
+				Title = "Themes",
+				Values = initList,
+				Value = selectedName,
+				Callback = function(v)
+					if destroyed or suppress then
+						return
+					end
+					if type(v) == "string" and v ~= "" then
+						selectedName = v
+						if nameInput and nameInput.Set then
+							nameInput:Set(v, false, true)
+						end
+						syncColorPickersFromTheme(v)
+					end
+				end,
+			})
+		end
+
+		if inner.Input then
+			nameInput = inner:Input({
+				Title = "Theme Name",
+				Placeholder = "Enter theme name...",
+				Value = selectedName,
+				Callback = function(v)
+					if destroyed or suppress then
+						return
+					end
+					local clean = trim(v)
+					if clean ~= "" then
+						selectedName = clean
+					end
+				end,
+			})
+		end
+
+		if ShowCustomColors and inner.Colorpicker then
+			colorPickers.Accent = inner:Colorpicker({
+				Title = "Accent Color",
+				Default = customColors.Accent,
+				Callback = function(c)
+					if destroyed or suppress then
+						return
+					end
+					if typeof(c) == "Color3" then
+						customColors.Accent = c
+					end
+				end,
+			})
+			colorPickers.Background = inner:Colorpicker({
+				Title = "Background Color",
+				Default = customColors.Background,
+				Callback = function(c)
+					if destroyed or suppress then
+						return
+					end
+					if typeof(c) == "Color3" then
+						customColors.Background = c
+					end
+				end,
+			})
+			colorPickers.ElementBackground = inner:Colorpicker({
+				Title = "Element Background",
+				Default = customColors.ElementBackground,
+				Callback = function(c)
+					if destroyed or suppress then
+						return
+					end
+					if typeof(c) == "Color3" then
+						customColors.ElementBackground = c
+					end
+				end,
+			})
+		end
+
+		if inner.ButtonRow then
+			actionRow1 = inner:ButtonRow({
+				Buttons = {
+					{
+						Title = "Load/Apply",
+						Variant = "Primary",
+						Callback = function()
+							if destroyed then
+								return
+							end
+							local target = resolveTargetName()
+							local ok, resOrErr
+							if ArkxiUI and type(ArkxiUI.LoadTheme) == "function" then
+								resOrErr = nil
+								local loaded, err = ArkxiUI:LoadTheme(target, true)
+								ok = loaded ~= nil
+								resOrErr = err
+							elseif ArkxiUI and type(ArkxiUI.SetTheme) == "function" then
+								local applied = ArkxiUI:SetTheme(target)
+								ok = applied ~= nil
+								resOrErr = ok and nil or "Theme not found"
+							else
+								ok, resOrErr = false, "Theme API unavailable"
+							end
+							if ok then
+								selectedName = target
+								ThemeManager:Refresh()
+								local msg = "Applied theme: " .. target
+								addLog(msg, "Success")
+								notify("Theme Manager", msg, 3)
+							else
+								handleError("Load Theme Failed", resOrErr, "Theme not found")
+							end
+						end,
+					},
+					{
+						Title = "Create",
+						Variant = "Secondary",
+						Callback = function()
+							if destroyed then
+								return
+							end
+							local target = resolveTargetName()
+							if not ArkxiUI or type(ArkxiUI.CreateTheme) ~= "function" then
+								handleError("Create Theme Failed", "Theme API unavailable")
+								return
+							end
+							local overrides = nil
+							if ShowCustomColors then
+								overrides = {
+									Accent = customColors.Accent,
+									Background = customColors.Background,
+									ElementBackground = customColors.ElementBackground,
+								}
+							end
+							local created, err = ArkxiUI:CreateTheme(target, overrides, getCurrentThemeName())
+							if created then
+								selectedName = created.Name or target
+								if type(ArkxiUI.SetTheme) == "function" then
+									ArkxiUI:SetTheme(selectedName)
+								end
+								ThemeManager:Refresh()
+								local msg = "Created theme: " .. selectedName
+								addLog(msg, "Success")
+								notify("Theme Manager", msg, 3)
+							else
+								handleError("Create Theme Failed", err, "Failed to create theme")
+							end
+						end,
+					},
+					{
+						Title = "Save",
+						Variant = "Secondary",
+						Callback = function()
+							if destroyed then
+								return
+							end
+							local target = resolveTargetName()
+							if not ArkxiUI or type(ArkxiUI.SaveTheme) ~= "function" then
+								handleError("Save Theme Failed", "Theme API unavailable")
+								return
+							end
+							local themeToSave = getThemeTable(target)
+							local isBuiltin = ArkxiUI._builtinThemes and ArkxiUI._builtinThemes[target]
+							if themeToSave and ShowCustomColors and not isBuiltin and themeToSave.Name == target then
+								themeToSave.Accent = customColors.Accent
+								themeToSave.Background = customColors.Background
+								themeToSave.ElementBackground = customColors.ElementBackground
+							end
+							local ok, err = ArkxiUI:SaveTheme(target, (themeToSave and themeToSave.Name == target) and themeToSave or nil)
+							if ok then
+								selectedName = target
+								ThemeManager:Refresh()
+								local msg = "Saved theme: " .. target
+								addLog(msg, "Success")
+								notify("Theme Manager", msg, 3)
+							else
+								handleError("Save Theme Failed", err, "Failed to save theme")
+							end
+						end,
+					},
+				},
+			})
+
+			actionRow2 = inner:ButtonRow({
+				Buttons = {
+					{
+						Title = "Set Default",
+						Variant = "Secondary",
+						Callback = function()
+							if destroyed then
+								return
+							end
+							local target = resolveTargetName()
+							if not ArkxiUI or type(ArkxiUI.SetDefaultTheme) ~= "function" then
+								handleError("Set Default Failed", "Theme API unavailable")
+								return
+							end
+							local ok, err = ArkxiUI:SetDefaultTheme(target)
+							if ok then
+								selectedName = target
+								ThemeManager:Refresh()
+								local msg = "Default theme set: " .. target
+								addLog(msg, "Success")
+								notify("Theme Manager", msg, 3)
+							else
+								handleError("Set Default Failed", err, "Failed to set default theme")
+							end
+						end,
+					},
+					{
+						Title = "Delete",
+						Variant = "Danger",
+						Callback = function()
+							if destroyed then
+								return
+							end
+							local target = resolveTargetName()
+							if not ArkxiUI or type(ArkxiUI.DeleteTheme) ~= "function" then
+								handleError("Delete Theme Failed", "Theme API unavailable")
+								return
+							end
+							local ok, err = ArkxiUI:DeleteTheme(target)
+							if ok then
+								selectedName = getCurrentThemeName()
+								ThemeManager:Refresh()
+								local msg = "Deleted theme: " .. target
+								addLog(msg, "Warning")
+								notify("Theme Manager", msg, 3)
+							else
+								handleError("Delete Blocked", err, "Cannot delete theme")
+							end
+						end,
+					},
+					{
+						Title = "Refresh",
+						Variant = "Ghost",
+						Callback = function()
+							if destroyed then
+								return
+							end
+							ThemeManager:Refresh()
+							addLog("Refreshed theme list", "TextSecondary")
+						end,
+					},
+				},
+			})
+		end
+
+		if ShowLog and inner.Log then
+			logElem = inner:Log({
+				Title = "History",
+				MaxRows = 4,
+				MaxEntries = 30,
+				ShowClear = true,
+			})
+		end
+	end
+
+	buildControls()
+	suppress = false
+
+	function ThemeManager:Refresh()
+		if destroyed then
+			return ThemeManager
+		end
+		local prevSuppress = suppress
+		suppress = true
+		local list = getThemeList()
+		if not containsName(list, selectedName) then
+			local cur = getCurrentThemeName()
+			selectedName = containsName(list, cur) and cur or list[1]
+		end
+		setDropdownSilent(themeDropdown, list, selectedName)
+		if nameInput and nameInput.Set then
+			nameInput:Set(selectedName, false, true)
+		end
+		syncColorPickersFromTheme(selectedName)
+		updateStatus()
+		suppress = prevSuppress
+		return ThemeManager
+	end
+
+	function ThemeManager:GetSelected()
+		return selectedName
+	end
+
+	function ThemeManager:SetTitle(t)
+		if destroyed then
+			return ThemeManager
+		end
+		ThemeManager.Title = t
+		TitleLabel.Text = (t ~= nil) and tostring(t) or ""
+		refreshHeaderVisibility()
+		return ThemeManager
+	end
+
+	function ThemeManager:SetDesc(d)
+		if destroyed then
+			return ThemeManager
+		end
+		ThemeManager.Desc = d
+		DescLabel.Text = (d ~= nil) and tostring(d) or ""
+		refreshHeaderVisibility()
+		return ThemeManager
+	end
+
+	local function cleanup()
+		if destroyed then
+			return
+		end
+		destroyed = true
+		if themeConn and themeConn.Disconnect then
+			themeConn:Disconnect()
+			themeConn = nil
+		end
+		for i = #conns, 1, -1 do
+			local c = conns[i]
+			conns[i] = nil
+			if Creator.RemoveSignal then
+				Creator.RemoveSignal(c)
+			elseif c and c.Disconnect then
+				pcall(function() c:Disconnect() end)
+			end
+		end
+		if OutlineFrame and Creator.CancelTweens then
+			Creator.CancelTweens(OutlineFrame)
+		end
+		if inner.Elements then
+			local snapshot = {}
+			for i = 1, #inner.Elements do
+				snapshot[i] = inner.Elements[i]
+			end
+			for i = #snapshot, 1, -1 do
+				local el = snapshot[i]
+				if el and el.Destroy then
+					pcall(el.Destroy, el)
+				end
+			end
+			for i = #inner.Elements, 1, -1 do
+				inner.Elements[i] = nil
+			end
+		end
+		purgeCreatorRefs(OutlineFrame)
+		purgeCreatorRefs(TitleLabel)
+		purgeCreatorRefs(DescLabel)
+		purgeCreatorRefs(Main)
+	end
+
+	local setTitleImpl = ThemeManager.SetTitle
+	local setDescImpl = ThemeManager.SetDesc
+	local ThemeManagerFrame
+	ThemeManagerFrame = {
+		UIElements = {
+			Main = Main,
+			Header = HeaderFrame,
+			Title = TitleLabel,
+			Desc = DescLabel,
+			Body = BodyFrame,
+			Status = statusElem,
+			Dropdown = themeDropdown,
+			NameInput = nameInput,
+			Colorpickers = colorPickers,
+			ActionRow1 = actionRow1,
+			ActionRow2 = actionRow2,
+			Log = logElem,
+		},
+		Index = Config.Index,
+		SetTitle = function(_, t)
+			return setTitleImpl(ThemeManager, t)
+		end,
+		SetDesc = function(_, d)
+			return setDescImpl(ThemeManager, d)
+		end,
+		Highlight = function()
+			if destroyed or not OutlineFrame then
+				return
+			end
+			local origColor = getThemeColor("Outline", "#2E2E33")
+			local flashColor = getThemeColor("Text", "#F5F5F7")
+			OutlineFrame.ImageColor3 = flashColor
+			OutlineFrame.ImageTransparency = 0
+			if not isReducedMotion(ArkxiUI) then
+				Tween(OutlineFrame, 0.35, { ImageColor3 = origColor, ImageTransparency = 0.15 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			else
+				OutlineFrame.ImageColor3 = origColor
+				OutlineFrame.ImageTransparency = 0.15
+			end
+		end,
+		Destroy = function()
+			cleanup()
+			if Main then
+				pcall(function() Main:Destroy() end)
+			end
+		end,
+		UpdateShape = function(containerTbl)
+			if not Window.NewElements or not containerTbl or not containerTbl.Elements then
+				return
+			end
+			local newShape = Creator:GetElementPosition(
+				containerTbl.Elements,
+				ThemeManagerFrame.Index or ThemeManager.Index,
+				Config.ParentConfig and Config.ParentConfig.ParentTable and (Config.ParentConfig.ParentTable.__type == "HStack" or Config.ParentConfig.ParentTable.__type == "Group")
+			)
+			if newShape then
+				if MainTable and MainTable.SetType then
+					MainTable:SetType(newShape)
+				end
+				if OutlineTable and OutlineTable.SetType then
+					local outShape = (newShape == "Squircle-TL-TR" and "Squircle-TL-TR-Outline")
+						or (newShape == "Squircle-BL-BR" and "Squircle-BL-BR-Outline")
+						or ((newShape == "Square" or newShape == "SquircleH-TL-TR" or newShape == "SquircleH-BL-BR") and "Square-Outline")
+						or "SquircleOutline"
+					OutlineTable:SetType(outShape)
+				end
+			end
+		end,
+	}
+
+	function ThemeManager:Destroy()
+		ThemeManagerFrame:Destroy()
+	end
+
+	themeConn = Creator:OnThemeChange(function()
+		if destroyed or not Main or not Main.Parent then
+			cleanup()
+			return
+		end
+		if not suppress then
+			updateStatus()
+		end
+	end)
+
+	trackSignal(Main.Destroying, cleanup)
+
+	ThemeManager.ThemeManagerFrame = ThemeManagerFrame
+	ThemeManager.UIElements = ThemeManagerFrame.UIElements
+	ThemeManager.ElementFrame = Main
+
+	return ThemeManager.__type, ThemeManager
+end
+
+return Element
+end
+
+__arkxi_mods.defs["src/elements/ConfigManager.lua"] = function()
+local Creator = __arkxi_mods.load("src/modules/Creator.lua")
+local New = Creator.New
+local NewRoundFrame = Creator.NewRoundFrame
+local Tween = Creator.Tween
+
+local Element = {}
+
+local EMPTY_VALUE = "(none)"
+
+local function trim(s)
+	if s == nil then
+		return ""
+	end
+	return (tostring(s):match("^%s*(.-)%s*$")) or ""
+end
+
+local function getThemeColor(key, fallbackHex)
+	if Creator.GetThemeProperty and Creator.Theme then
+		local ok, val = pcall(Creator.GetThemeProperty, key, Creator.Theme)
+		if ok and typeof(val) == "Color3" then
+			return val
+		end
+	end
+	return Color3.fromHex(fallbackHex)
+end
+
+local function isReducedMotion(ui)
+	if ui and (ui.ReducedMotion == true or ui.ReducedMotionEnabled == true) then
+		return true
+	end
+	return false
+end
+
+local function purgeCreatorRefs(root)
+	if not root then
+		return
+	end
+	local objs = Creator.Objects
+	local fonts = Creator.FontObjects
+	if not objs and not fonts then
+		return
+	end
+	local function drop(inst)
+		if objs then
+			objs[inst] = nil
+		end
+		if fonts then
+			fonts[inst] = nil
+		end
+	end
+	drop(root)
+	local ok, desc = pcall(function()
+		return root:GetDescendants()
+	end)
+	if ok and type(desc) == "table" then
+		for i = 1, #desc do
+			drop(desc[i])
+		end
+	end
+end
+
+local function setDropdownSilent(dd, values, value)
+	if not dd then
+		return
+	end
+	dd.Value = value
+	if dd.Refresh then
+		dd:Refresh(values, true)
+	elseif dd.Display then
+		dd.Values = values
+		dd:Display()
+	end
+end
+
+local function containsName(list, target)
+	if not target or target == "" then
+		return false
+	end
+	for i = 1, #list do
+		if list[i] == target then
+			return true
+		end
+	end
+	return false
+end
+
+function Element:New(Config)
+	Config = Config or {}
+	local Window = Config.Window or {}
+	local ArkxiUI = Config.ArkxiUI
+	local ElementsModule = Config.ElementsModule
+	local ElementConfig = Window.ElementConfig or {}
+	local Corner = ElementConfig.UICorner or 10
+	local ShowLog = Config.ShowLog ~= false
+
+	local ConfigManagerElem = {
+		__type = "ConfigManager",
+		Title = Config.Title or "Config Manager",
+		Desc = Config.Desc or nil,
+		ShowLog = ShowLog,
+		UIElements = {},
+		Index = Config.Index,
+	}
+
+	local destroyed = false
+	local suppress = true
+	local conns = {}
+	local themeConn = nil
+
+	local function trackSignal(sig, fn)
+		if not sig then
+			return nil
+		end
+		local conn = Creator.AddSignal(sig, fn)
+		conns[#conns + 1] = conn
+		return conn
+	end
+
+	local function notify(title, content, duration, icon)
+		if ArkxiUI and type(ArkxiUI.Notify) == "function" then
+			pcall(ArkxiUI.Notify, ArkxiUI, {
+				Title = title,
+				Content = tostring(content or ""),
+				Duration = duration or 3,
+				Icon = icon,
+			})
+		end
+	end
+
+	local function getCM()
+		local cm = Window and Window.ConfigManager
+		if type(cm) == "table" then
+			return cm
+		end
+		return nil
+	end
+
+	local function listConfigs()
+		local cm = getCM()
+		if not cm or type(cm.AllConfigs) ~= "function" then
+			return {}
+		end
+		local ok, files = pcall(cm.AllConfigs, cm)
+		if not ok or type(files) ~= "table" then
+			return {}
+		end
+		local out = {}
+		for i = 1, #files do
+			if type(files[i]) == "string" and files[i] ~= "" then
+				out[#out + 1] = files[i]
+			end
+		end
+		table.sort(out)
+		return out
+	end
+
+	local function getCurrentConfigName()
+		local cur = Window and Window.CurrentConfig
+		if type(cur) == "table" then
+			if type(cur.Name) == "string" and cur.Name ~= "" then
+				return cur.Name
+			end
+			if type(cur.Path) == "string" then
+				local parsed = cur.Path:match("([^\\/]+)%.json$")
+				if parsed then
+					return parsed
+				end
+			end
+		end
+		return nil
+	end
+
+	local function getAutoLoadCount()
+		local cm = getCM()
+		if not cm or type(cm.GetAutoLoadConfigs) ~= "function" then
+			return 0
+		end
+		local ok, list = pcall(cm.GetAutoLoadConfigs, cm)
+		if ok and type(list) == "table" then
+			return #list
+		end
+		return 0
+	end
+
+	local function getConfigAutoLoad(name)
+		if not name or name == "" then
+			return false
+		end
+		local cm = getCM()
+		if not cm then
+			return false
+		end
+		local cur = Window and Window.CurrentConfig
+		if type(cur) == "table" and cur.Name == name then
+			return cur.AutoLoad == true
+		end
+		local mod = nil
+		if type(cm.GetConfig) == "function" then
+			local ok, res = pcall(cm.GetConfig, cm, name)
+			if ok then
+				mod = res
+			end
+		elseif type(cm.Configs) == "table" then
+			mod = cm.Configs[name]
+		end
+		return type(mod) == "table" and mod.AutoLoad == true
+	end
+
+	local function ensureConfigModule(cm, name)
+		local cur = Window and Window.CurrentConfig
+		if type(cur) == "table" and cur.Name == name and type(cur.Save) == "function" and type(cur.Load) == "function" then
+			return cur
+		end
+		if type(cm.Configs) == "table" then
+			local existing = cm.Configs[name]
+			if type(existing) == "table" and type(existing.Save) == "function" and type(existing.Load) == "function" then
+				return existing
+			end
+		end
+		if type(cm.CreateConfig) == "function" then
+			return cm:CreateConfig(name)
+		end
+		return nil, "ConfigManager cannot create config"
+	end
+
+	local initialList = listConfigs()
+	local selectedName = getCurrentConfigName() or (initialList[1] or "")
+
+	local OutlineFrame, OutlineTable = NewRoundFrame(Corner, "SquircleOutline", {
+		Name = "Outline",
+		Size = UDim2.new(1, 0, 1, 0),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.5, 0),
+		ImageColor3 = getThemeColor("Outline", "#2E2E33"),
+		ImageTransparency = 0.15,
+		Active = false,
+		ZIndex = 2,
+		ThemeTag = { ImageColor3 = "Outline" },
+	}, nil, nil, true)
+
+	local Main, MainTable = NewRoundFrame(Corner, "Squircle", {
+		Name = "ConfigManagerCard",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		ImageColor3 = getThemeColor("ElementBackground", "#141417"),
+		ImageTransparency = 0,
+		Parent = Config.Parent,
+		ThemeTag = {
+			ImageColor3 = "ElementBackground",
+			ImageTransparency = "ElementBackgroundTransparency",
+		},
+	}, {
+		OutlineFrame,
+	}, nil, true)
+
+	local Inner = New("Frame", {
+		Name = "Inner",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		BackgroundTransparency = 1,
+		Parent = Main,
+		ZIndex = 3,
+	}, {
+		New("UIPadding", {
+			PaddingTop = UDim.new(0, 10),
+			PaddingBottom = UDim.new(0, 10),
+			PaddingLeft = UDim.new(0, 10),
+			PaddingRight = UDim.new(0, 10),
+		}),
+		New("UIListLayout", {
+			FillDirection = "Vertical",
+			Padding = UDim.new(0, 6),
+			SortOrder = "LayoutOrder",
+		}),
+	})
+
+	local hasTitle = ConfigManagerElem.Title ~= nil and tostring(ConfigManagerElem.Title) ~= ""
+	local hasDesc = ConfigManagerElem.Desc ~= nil and tostring(ConfigManagerElem.Desc) ~= ""
+
+	local HeaderFrame = New("Frame", {
+		Name = "Header",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		BackgroundTransparency = 1,
+		Visible = hasTitle or hasDesc,
+		LayoutOrder = 1,
+		Parent = Inner,
+	}, {
+		New("UIListLayout", {
+			FillDirection = "Vertical",
+			Padding = UDim.new(0, 2),
+			SortOrder = "LayoutOrder",
+		}),
+	})
+
+	local TitleLabel = New("TextLabel", {
+		Name = "Title",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		BackgroundTransparency = 1,
+		Text = hasTitle and tostring(ConfigManagerElem.Title) or "",
+		TextSize = 14,
+		TextXAlignment = "Left",
+		TextTruncate = "AtEnd",
+		FontFace = Font.new(Creator.Font, Enum.FontWeight.SemiBold),
+		TextColor3 = getThemeColor("ElementTitle", "#F5F5F7"),
+		ThemeTag = { TextColor3 = "ElementTitle" },
+		Visible = hasTitle,
+		LayoutOrder = 1,
+		Parent = HeaderFrame,
+	})
+
+	local DescLabel = New("TextLabel", {
+		Name = "Desc",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		BackgroundTransparency = 1,
+		Text = hasDesc and tostring(ConfigManagerElem.Desc) or "",
+		TextSize = 12,
+		TextXAlignment = "Left",
+		TextWrapped = true,
+		FontFace = Font.new(Creator.Font, Enum.FontWeight.Medium),
+		TextColor3 = getThemeColor("ElementDesc", "#A1A1AA"),
+		ThemeTag = { TextColor3 = "ElementDesc" },
+		Visible = hasDesc,
+		LayoutOrder = 2,
+		Parent = HeaderFrame,
+	})
+
+	local BodyFrame = New("Frame", {
+		Name = "Body",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		BackgroundTransparency = 1,
+		LayoutOrder = 2,
+		Parent = Inner,
+	}, {
+		New("UIListLayout", {
+			FillDirection = "Vertical",
+			Padding = UDim.new(0, 6),
+			SortOrder = "LayoutOrder",
+		}),
+	})
+
+	local function refreshHeaderVisibility()
+		local tOk = ConfigManagerElem.Title ~= nil and tostring(ConfigManagerElem.Title) ~= ""
+		local dOk = ConfigManagerElem.Desc ~= nil and tostring(ConfigManagerElem.Desc) ~= ""
+		TitleLabel.Visible = tOk
+		DescLabel.Visible = dOk
+		HeaderFrame.Visible = tOk or dOk
+	end
+
+	local inner = {
+		__type = "ConfigManagerInner",
+		Elements = {},
+		UIElements = (Config.Tab and Config.Tab.UIElements) or {},
+	}
+
+	local statusElem, configDropdown, nameInput, renameInput, autoLoadToggle, logElem
+	local actionRow1, actionRow2
+
+	local function addLog(msg, tone)
+		if logElem and logElem.Add then
+			logElem:Add(msg, tone)
+		end
+	end
+
+	local function updateStatus(customMsg, tone)
+		if not statusElem then
+			return
+		end
+		if customMsg and customMsg ~= "" then
+			statusElem:Set(customMsg, tone or "Danger")
+			return
+		end
+		if not getCM() then
+			statusElem:Set("Unavailable (Studio/no FS)", "Warning")
+			return
+		end
+		local cur = getCurrentConfigName()
+		local autoCount = getAutoLoadCount()
+		local text = (cur or "none") .. " · AutoLoad: " .. tostring(autoCount)
+		statusElem:Set(text, cur and "Success" or "TextSecondary")
+	end
+
+	local function resolveTargetName()
+		local typed = nameInput and trim(nameInput.Value) or ""
+		if typed ~= "" and typed ~= EMPTY_VALUE then
+			return typed
+		end
+		local sel = trim(selectedName)
+		if sel ~= "" and sel ~= EMPTY_VALUE then
+			return sel
+		end
+		return getCurrentConfigName() or ""
+	end
+
+	local function handleError(title, err, defaultErr)
+		local msg = tostring(err or defaultErr or "Operation failed")
+		addLog(msg, "Danger")
+		updateStatus(msg, "Danger")
+		notify(title, msg, 4, "alert-circle")
+	end
+
+	local function requireCM(actionTitle)
+		local cm = getCM()
+		if not cm then
+			local msg = "Unavailable (Studio/no FS)"
+			addLog(msg, "Warning")
+			updateStatus(msg, "Warning")
+			notify(actionTitle or "Config Manager", msg, 3, "alert-circle")
+			return nil
+		end
+		return cm
+	end
+
+	local function syncToggleSilent(val)
+		if autoLoadToggle and autoLoadToggle.Set then
+			local prev = suppress
+			suppress = true
+			autoLoadToggle:Set(val == true, false, false)
+			suppress = prev
+		end
+	end
+
+	if ElementsModule and ElementsModule.Load then
+		ElementsModule.Load(
+			inner,
+			BodyFrame,
+			ElementsModule.Elements,
+			Window,
+			ArkxiUI,
+			nil,
+			ElementsModule,
+			Config.UIScale,
+			inner
+		)
+	end
+
+	local function buildControls()
+		if not inner.Status then
+			return
+		end
+
+		statusElem = inner:Status({
+			Style = "Row",
+			Title = "Config",
+			Value = "Unavailable (Studio/no FS)",
+			Tone = "Warning",
+		})
+		updateStatus()
+
+		local values = (#initialList > 0) and initialList or { EMPTY_VALUE }
+		local ddVal = (#initialList > 0 and containsName(initialList, selectedName)) and selectedName or values[1]
+
+		if inner.Dropdown then
+			configDropdown = inner:Dropdown({
+				Title = "Configs",
+				Values = values,
+				Value = ddVal,
+				Callback = function(v)
+					if destroyed or suppress then
+						return
+					end
+					if type(v) == "string" and v ~= "" and v ~= EMPTY_VALUE then
+						selectedName = v
+						if nameInput and nameInput.Set then
+							nameInput:Set(v, false, true)
+						end
+						syncToggleSilent(getConfigAutoLoad(v))
+					end
+				end,
+			})
+		end
+
+		if inner.Input then
+			nameInput = inner:Input({
+				Title = "Config Name",
+				Placeholder = "Save / create config name...",
+				Value = selectedName,
+				Callback = function(v)
+					if destroyed or suppress then
+						return
+					end
+					local clean = trim(v)
+					if clean ~= "" and clean ~= EMPTY_VALUE then
+						selectedName = clean
+					end
+				end,
+			})
+
+			renameInput = inner:Input({
+				Title = "New Name",
+				Placeholder = "Rename target name...",
+				Value = "",
+				Callback = function() end,
+			})
+		end
+
+		if inner.Toggle then
+			autoLoadToggle = inner:Toggle({
+				Title = "AutoLoad",
+				Desc = "Load selected config on startup",
+				Value = getConfigAutoLoad(selectedName),
+				Callback = function(v)
+					if destroyed or suppress then
+						return
+					end
+					local cm = requireCM("AutoLoad")
+					if not cm then
+						syncToggleSilent(false)
+						return
+					end
+					local target = resolveTargetName()
+					if target == "" then
+						handleError("AutoLoad Failed", "No config selected")
+						syncToggleSilent(false)
+						return
+					end
+					local cfg, err = ensureConfigModule(cm, target)
+					if not cfg or type(cfg.SetAutoLoad) ~= "function" then
+						handleError("AutoLoad Failed", err, "Failed to access config")
+						syncToggleSilent(false)
+						return
+					end
+					cfg:SetAutoLoad(v == true)
+					if type(cfg.Save) == "function" then
+						local okSave, saveErr = pcall(cfg.Save, cfg)
+						if not okSave then
+							handleError("AutoLoad Save Failed", saveErr, "Failed to save config")
+							return
+						end
+					end
+					selectedName = target
+					updateStatus()
+					local msg = "AutoLoad " .. (v and "enabled" or "disabled") .. ": " .. target
+					addLog(msg, v and "Success" or "TextSecondary")
+				end,
+			})
+		end
+
+		if inner.ButtonRow then
+			actionRow1 = inner:ButtonRow({
+				Buttons = {
+					{
+						Title = "Save",
+						Variant = "Primary",
+						Callback = function()
+							if destroyed then
+								return
+							end
+							local cm = requireCM("Save Config")
+							if not cm then
+								return
+							end
+							local target = resolveTargetName()
+							if target == "" then
+								handleError("Save Config Failed", "Enter a config name")
+								return
+							end
+							local cfg, err = ensureConfigModule(cm, target)
+							if not cfg or type(cfg.Save) ~= "function" then
+								handleError("Save Config Failed", err, "Failed to prepare config")
+								return
+							end
+							local ok, saveErr = pcall(cfg.Save, cfg)
+							if ok then
+								selectedName = target
+								ConfigManagerElem:Refresh()
+								local msg = "Saved config: " .. target
+								addLog(msg, "Success")
+								notify("Config Manager", msg, 3)
+							else
+								handleError("Save Config Failed", saveErr, "Failed to save config")
+							end
+						end,
+					},
+					{
+						Title = "Load",
+						Variant = "Secondary",
+						Callback = function()
+							if destroyed then
+								return
+							end
+							local cm = requireCM("Load Config")
+							if not cm then
+								return
+							end
+							local target = resolveTargetName()
+							if target == "" then
+								handleError("Load Config Failed", "Select a config to load")
+								return
+							end
+							local cfg, err = ensureConfigModule(cm, target)
+							if not cfg or type(cfg.Load) ~= "function" then
+								handleError("Load Config Failed", err, "Failed to open config")
+								return
+							end
+							local ok, res, loadErr = pcall(cfg.Load, cfg)
+							if ok and res ~= false then
+								selectedName = target
+								ConfigManagerElem:Refresh()
+								local msg = "Loaded config: " .. target
+								addLog(msg, "Success")
+								notify("Config Manager", msg, 3)
+							else
+								handleError("Load Config Failed", ok and loadErr or res, "Config failed to load")
+							end
+						end,
+					},
+					{
+						Title = "Create",
+						Variant = "Secondary",
+						Callback = function()
+							if destroyed then
+								return
+							end
+							local cm = requireCM("Create Config")
+							if not cm then
+								return
+							end
+							local target = resolveTargetName()
+							if target == "" then
+								handleError("Create Config Failed", "Enter a config name")
+								return
+							end
+							if type(cm.CreateConfig) ~= "function" then
+								handleError("Create Config Failed", "CreateConfig unavailable")
+								return
+							end
+							local wantAuto = autoLoadToggle and autoLoadToggle.Value == true or false
+							local cfg, err = cm:CreateConfig(target, wantAuto)
+							if cfg then
+								if wantAuto and type(cfg.SetAutoLoad) == "function" then
+									cfg:SetAutoLoad(true)
+								end
+								if type(cfg.Save) == "function" then
+									pcall(cfg.Save, cfg)
+								end
+								selectedName = cfg.Name or target
+								ConfigManagerElem:Refresh()
+								local msg = "Created config: " .. selectedName
+								addLog(msg, "Success")
+								notify("Config Manager", msg, 3)
+							else
+								handleError("Create Config Failed", err, "Failed to create config")
+							end
+						end,
+					},
+				},
+			})
+
+			actionRow2 = inner:ButtonRow({
+				Buttons = {
+					{
+						Title = "Rename",
+						Variant = "Secondary",
+						Callback = function()
+							if destroyed then
+								return
+							end
+							local cm = requireCM("Rename Config")
+							if not cm then
+								return
+							end
+							local oldName = resolveTargetName()
+							local newName = renameInput and trim(renameInput.Value) or ""
+							if oldName == "" then
+								handleError("Rename Failed", "Select a config to rename")
+								return
+							end
+							if newName == "" then
+								handleError("Rename Failed", "Enter a new config name")
+								return
+							end
+							if type(cm.RenameConfig) ~= "function" then
+								handleError("Rename Failed", "RenameConfig unavailable")
+								return
+							end
+							local ok, msg = cm:RenameConfig(oldName, newName)
+							if ok then
+								selectedName = newName
+								if renameInput and renameInput.Set then
+									renameInput:Set("", false, true)
+								end
+								ConfigManagerElem:Refresh()
+								local info = "Renamed: " .. oldName .. " -> " .. newName
+								addLog(info, "Success")
+								notify("Config Manager", info, 3)
+							else
+								handleError("Rename Failed", msg, "Failed to rename config")
+							end
+						end,
+					},
+					{
+						Title = "Delete",
+						Variant = "Danger",
+						Callback = function()
+							if destroyed then
+								return
+							end
+							local cm = requireCM("Delete Config")
+							if not cm then
+								return
+							end
+							local target = resolveTargetName()
+							if target == "" then
+								handleError("Delete Failed", "Select a config to delete")
+								return
+							end
+							if type(cm.DeleteConfig) ~= "function" then
+								handleError("Delete Failed", "DeleteConfig unavailable")
+								return
+							end
+							local ok, msg = cm:DeleteConfig(target)
+							if ok then
+								if selectedName == target then
+									selectedName = getCurrentConfigName() or ""
+								end
+								ConfigManagerElem:Refresh()
+								local info = "Deleted config: " .. target
+								addLog(info, "Warning")
+								notify("Config Manager", info, 3)
+							else
+								handleError("Delete Failed", msg, "Failed to delete config")
+							end
+						end,
+					},
+					{
+						Title = "Refresh",
+						Variant = "Ghost",
+						Callback = function()
+							if destroyed then
+								return
+							end
+							ConfigManagerElem:Refresh()
+							addLog("Refreshed config list", "TextSecondary")
+						end,
+					},
+				},
+			})
+		end
+
+		if ShowLog and inner.Log then
+			logElem = inner:Log({
+				Title = "History",
+				MaxRows = 4,
+				MaxEntries = 30,
+				ShowClear = true,
+			})
+		end
+	end
+
+	buildControls()
+	suppress = false
+
+	function ConfigManagerElem:Refresh()
+		if destroyed then
+			return ConfigManagerElem
+		end
+		local prevSuppress = suppress
+		suppress = true
+		local list = listConfigs()
+		if #list == 0 then
+			if not getCurrentConfigName() then
+				selectedName = ""
+			end
+			setDropdownSilent(configDropdown, { EMPTY_VALUE }, EMPTY_VALUE)
+		else
+			if not containsName(list, selectedName) then
+				local cur = getCurrentConfigName()
+				selectedName = (cur and containsName(list, cur)) and cur or list[1]
+			end
+			setDropdownSilent(configDropdown, list, selectedName)
+		end
+		if nameInput and nameInput.Set then
+			nameInput:Set(selectedName, false, true)
+		end
+		syncToggleSilent(getConfigAutoLoad(selectedName))
+		updateStatus()
+		suppress = prevSuppress
+		return ConfigManagerElem
+	end
+
+	function ConfigManagerElem:GetSelected()
+		if selectedName == "" or selectedName == EMPTY_VALUE then
+			return nil
+		end
+		return selectedName
+	end
+
+	function ConfigManagerElem:SetTitle(t)
+		if destroyed then
+			return ConfigManagerElem
+		end
+		ConfigManagerElem.Title = t
+		TitleLabel.Text = (t ~= nil) and tostring(t) or ""
+		refreshHeaderVisibility()
+		return ConfigManagerElem
+	end
+
+	function ConfigManagerElem:SetDesc(d)
+		if destroyed then
+			return ConfigManagerElem
+		end
+		ConfigManagerElem.Desc = d
+		DescLabel.Text = (d ~= nil) and tostring(d) or ""
+		refreshHeaderVisibility()
+		return ConfigManagerElem
+	end
+
+	local function cleanup()
+		if destroyed then
+			return
+		end
+		destroyed = true
+		if themeConn and themeConn.Disconnect then
+			themeConn:Disconnect()
+			themeConn = nil
+		end
+		for i = #conns, 1, -1 do
+			local c = conns[i]
+			conns[i] = nil
+			if Creator.RemoveSignal then
+				Creator.RemoveSignal(c)
+			elseif c and c.Disconnect then
+				pcall(function() c:Disconnect() end)
+			end
+		end
+		if OutlineFrame and Creator.CancelTweens then
+			Creator.CancelTweens(OutlineFrame)
+		end
+		if inner.Elements then
+			local snapshot = {}
+			for i = 1, #inner.Elements do
+				snapshot[i] = inner.Elements[i]
+			end
+			for i = #snapshot, 1, -1 do
+				local el = snapshot[i]
+				if el and el.Destroy then
+					pcall(el.Destroy, el)
+				end
+			end
+			for i = #inner.Elements, 1, -1 do
+				inner.Elements[i] = nil
+			end
+		end
+		purgeCreatorRefs(OutlineFrame)
+		purgeCreatorRefs(TitleLabel)
+		purgeCreatorRefs(DescLabel)
+		purgeCreatorRefs(Main)
+	end
+
+	local setTitleImpl = ConfigManagerElem.SetTitle
+	local setDescImpl = ConfigManagerElem.SetDesc
+	local ConfigManagerFrame
+	ConfigManagerFrame = {
+		UIElements = {
+			Main = Main,
+			Header = HeaderFrame,
+			Title = TitleLabel,
+			Desc = DescLabel,
+			Body = BodyFrame,
+			Status = statusElem,
+			Dropdown = configDropdown,
+			NameInput = nameInput,
+			RenameInput = renameInput,
+			AutoLoadToggle = autoLoadToggle,
+			ActionRow1 = actionRow1,
+			ActionRow2 = actionRow2,
+			Log = logElem,
+		},
+		Index = Config.Index,
+		SetTitle = function(_, t)
+			return setTitleImpl(ConfigManagerElem, t)
+		end,
+		SetDesc = function(_, d)
+			return setDescImpl(ConfigManagerElem, d)
+		end,
+		Highlight = function()
+			if destroyed or not OutlineFrame then
+				return
+			end
+			local origColor = getThemeColor("Outline", "#2E2E33")
+			local flashColor = getThemeColor("Text", "#F5F5F7")
+			OutlineFrame.ImageColor3 = flashColor
+			OutlineFrame.ImageTransparency = 0
+			if not isReducedMotion(ArkxiUI) then
+				Tween(OutlineFrame, 0.35, { ImageColor3 = origColor, ImageTransparency = 0.15 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			else
+				OutlineFrame.ImageColor3 = origColor
+				OutlineFrame.ImageTransparency = 0.15
+			end
+		end,
+		Destroy = function()
+			cleanup()
+			if Main then
+				pcall(function() Main:Destroy() end)
+			end
+		end,
+		UpdateShape = function(containerTbl)
+			if not Window.NewElements or not containerTbl or not containerTbl.Elements then
+				return
+			end
+			local newShape = Creator:GetElementPosition(
+				containerTbl.Elements,
+				ConfigManagerFrame.Index or ConfigManagerElem.Index,
+				Config.ParentConfig and Config.ParentConfig.ParentTable and (Config.ParentConfig.ParentTable.__type == "HStack" or Config.ParentConfig.ParentTable.__type == "Group")
+			)
+			if newShape then
+				if MainTable and MainTable.SetType then
+					MainTable:SetType(newShape)
+				end
+				if OutlineTable and OutlineTable.SetType then
+					local outShape = (newShape == "Squircle-TL-TR" and "Squircle-TL-TR-Outline")
+						or (newShape == "Squircle-BL-BR" and "Squircle-BL-BR-Outline")
+						or ((newShape == "Square" or newShape == "SquircleH-TL-TR" or newShape == "SquircleH-BL-BR") and "Square-Outline")
+						or "SquircleOutline"
+					OutlineTable:SetType(outShape)
+				end
+			end
+		end,
+	}
+
+	function ConfigManagerElem:Destroy()
+		ConfigManagerFrame:Destroy()
+	end
+
+	themeConn = Creator:OnThemeChange(function()
+		if destroyed or not Main or not Main.Parent then
+			cleanup()
+			return
+		end
+		if not suppress then
+			updateStatus()
+		end
+	end)
+
+	trackSignal(Main.Destroying, cleanup)
+
+	ConfigManagerElem.ConfigManagerFrame = ConfigManagerFrame
+	ConfigManagerElem.UIElements = ConfigManagerFrame.UIElements
+	ConfigManagerElem.ElementFrame = Main
+
+	return ConfigManagerElem.__type, ConfigManagerElem
+end
+
+return Element
+end
+
+__arkxi_mods.defs["src/elements/SettingsPanel.lua"] = function()
+local Creator = __arkxi_mods.load("src/modules/Creator.lua")
+local New = Creator.New
+local NewRoundFrame = Creator.NewRoundFrame
+local Tween = Creator.Tween
+
+local Element = {}
+
+local DEFAULT_DENSITIES = { "Compact", "Default", "Comfortable" }
+local DEFAULT_DRAG_STYLES = { "Outline", "Brackets", "Ghost", "Frame", "Off" }
+local DEFAULT_MATERIAL_PROFILES = {
+	"Solid Surface",
+	"Clear Glass",
+	"Frosted Glass",
+	"Dark Glass",
+	"Performance Mode",
+}
+
+local function trim(s)
+	if s == nil then
+		return ""
+	end
+	return (tostring(s):match("^%s*(.-)%s*$")) or ""
+end
+
+local function clamp(val, minVal, maxVal)
+	if val < minVal then
+		return minVal
+	end
+	if val > maxVal then
+		return maxVal
+	end
+	return val
+end
+
+local function copyArray(src, fallback)
+	local out = {}
+	if type(src) == "table" and #src > 0 then
+		for i = 1, #src do
+			out[i] = src[i]
+		end
+		return out
+	end
+	for i = 1, #fallback do
+		out[i] = fallback[i]
+	end
+	return out
+end
+
+local function getThemeColor(key, fallbackHex)
+	if Creator.GetThemeProperty and Creator.Theme then
+		local ok, val = pcall(Creator.GetThemeProperty, key, Creator.Theme)
+		if ok and typeof(val) == "Color3" then
+			return val
+		end
+	end
+	return Color3.fromHex(fallbackHex)
+end
+
+local function isReducedMotion(ui)
+	if ui and (ui.ReducedMotion == true or ui.ReducedMotionEnabled == true) then
+		return true
+	end
+	return false
+end
+
+local function purgeCreatorRefs(root)
+	if not root then
+		return
+	end
+	local objs = Creator.Objects
+	local fonts = Creator.FontObjects
+	if not objs and not fonts then
+		return
+	end
+	local function drop(inst)
+		if objs then
+			objs[inst] = nil
+		end
+		if fonts then
+			fonts[inst] = nil
+		end
+	end
+	drop(root)
+	local ok, desc = pcall(function()
+		return root:GetDescendants()
+	end)
+	if ok and type(desc) == "table" then
+		for i = 1, #desc do
+			drop(desc[i])
+		end
+	end
+end
+
+local function setDropdownSilent(dd, values, value)
+	if not dd then
+		return
+	end
+	dd.Value = value
+	if dd.Refresh then
+		dd:Refresh(values, true)
+	elseif dd.Display then
+		dd.Values = values
+		dd:Display()
+	end
+end
+
+function Element:New(Config)
+	Config = Config or {}
+	local Window = Config.Window or {}
+	local ArkxiUI = Config.ArkxiUI
+	local ElementsModule = Config.ElementsModule
+	local ElementConfig = Window.ElementConfig or {}
+	local Corner = ElementConfig.UICorner or 10
+
+	local SettingsPanel = {
+		__type = "SettingsPanel",
+		Title = Config.Title or "Appearance & Settings",
+		Desc = Config.Desc or nil,
+		UIElements = {},
+		Index = Config.Index,
+	}
+
+	local destroyed = false
+	local suppress = true
+	local conns = {}
+
+	local function trackSignal(sig, fn)
+		if not sig then
+			return nil
+		end
+		local conn = Creator.AddSignal(sig, fn)
+		conns[#conns + 1] = conn
+		return conn
+	end
+
+	local function readUIScale()
+		local raw = nil
+		if Window then
+			if type(Window._userScale) == "number" then
+				raw = Window._userScale
+			elseif type(Window.GetUIScale) == "function" then
+				local ok, v = pcall(Window.GetUIScale, Window)
+				if ok and type(v) == "number" then
+					raw = v
+				end
+			end
+		end
+		if raw == nil and ArkxiUI and type(ArkxiUI.UIScale) == "number" then
+			raw = ArkxiUI.UIScale
+		end
+		return clamp(tonumber(raw) or 1, 0.70, 1.35)
+	end
+
+	local function readDensity()
+		if Window then
+			if type(Window.GetDensity) == "function" then
+				local ok, v = pcall(Window.GetDensity, Window)
+				if ok and type(v) == "string" and v ~= "" then
+					return v
+				end
+			end
+			if type(Window.Density) == "string" and Window.Density ~= "" then
+				return Window.Density
+			end
+		end
+		return "Default"
+	end
+
+	local function readRoundness()
+		local raw = nil
+		if Window then
+			if type(Window.GetRoundness) == "function" then
+				local ok, v = pcall(Window.GetRoundness, Window)
+				if ok and type(v) == "number" then
+					raw = v
+				end
+			end
+			if raw == nil and type(Window.Roundness) == "number" then
+				raw = Window.Roundness
+			end
+		end
+		if raw == nil and ArkxiUI then
+			if type(ArkxiUI.GetRoundness) == "function" then
+				local ok, v = pcall(ArkxiUI.GetRoundness, ArkxiUI)
+				if ok and type(v) == "number" then
+					raw = v
+				end
+			end
+			if raw == nil and type(ArkxiUI.Roundness) == "number" then
+				raw = ArkxiUI.Roundness
+			end
+		end
+		return clamp(tonumber(raw) or 1.0, 0.0, 1.5)
+	end
+
+	local function readDragStyles()
+		return copyArray((Window and Window.DragStyles) or (ArkxiUI and ArkxiUI.DragStyles), DEFAULT_DRAG_STYLES)
+	end
+
+	local function readDragStyle()
+		if Window and type(Window.DragStyle) == "string" and Window.DragStyle ~= "" then
+			return Window.DragStyle
+		end
+		return "Off"
+	end
+
+	local function readMaterialProfiles()
+		if ArkxiUI and type(ArkxiUI.GetMaterialProfiles) == "function" then
+			local ok, list = pcall(ArkxiUI.GetMaterialProfiles, ArkxiUI)
+			if ok and type(list) == "table" and #list > 0 then
+				return copyArray(list, DEFAULT_MATERIAL_PROFILES)
+			end
+		end
+		return copyArray(ArkxiUI and ArkxiUI.MaterialProfileOrder, DEFAULT_MATERIAL_PROFILES)
+	end
+
+	local function readMaterialProfile()
+		if ArkxiUI and type(ArkxiUI.MaterialProfileName) == "string" and ArkxiUI.MaterialProfileName ~= "" then
+			return ArkxiUI.MaterialProfileName
+		end
+		if Window and type(Window.MaterialProfile) == "string" and Window.MaterialProfile ~= "" then
+			return Window.MaterialProfile
+		end
+		return "Solid Surface"
+	end
+
+	local function readGlassAlpha()
+		if Window and type(Window.GlassAlpha) == "number" then
+			return clamp(Window.GlassAlpha, 0, 0.9)
+		end
+		if ArkxiUI and type(ArkxiUI.AcrylicEngine) == "table" and type(ArkxiUI.AcrylicEngine._glassAlpha) == "number" then
+			return clamp(ArkxiUI.AcrylicEngine._glassAlpha, 0, 0.9)
+		end
+		if ArkxiUI and type(ArkxiUI.GlassAlpha) == "number" then
+			return clamp(ArkxiUI.GlassAlpha, 0, 0.9)
+		end
+		if ArkxiUI and ArkxiUI.Transparent == true and type(ArkxiUI.TransparencyValue) == "number" then
+			return clamp(ArkxiUI.TransparencyValue, 0, 0.9)
+		end
+		return 0
+	end
+
+	local function readBgImage()
+		if Window and type(Window.BackgroundImage) == "string" then
+			return Window.BackgroundImage
+		end
+		return ""
+	end
+
+	local function readReducedMotion()
+		if ArkxiUI then
+			if type(ArkxiUI.IsReducedMotion) == "function" then
+				local ok, v = pcall(ArkxiUI.IsReducedMotion, ArkxiUI)
+				if ok then
+					return v == true
+				end
+			end
+			if type(ArkxiUI.ReducedMotion) == "boolean" then
+				return ArkxiUI.ReducedMotion
+			end
+		end
+		return false
+	end
+
+	local function readHighContrast()
+		if ArkxiUI then
+			if type(ArkxiUI.IsHighContrast) == "function" then
+				local ok, v = pcall(ArkxiUI.IsHighContrast, ArkxiUI)
+				if ok then
+					return v == true
+				end
+			end
+			if type(ArkxiUI.HighContrast) == "boolean" then
+				return ArkxiUI.HighContrast
+			end
+		end
+		return false
+	end
+
+	local OutlineFrame, OutlineTable = NewRoundFrame(Corner, "SquircleOutline", {
+		Name = "Outline",
+		Size = UDim2.new(1, 0, 1, 0),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.5, 0),
+		ImageColor3 = getThemeColor("Outline", "#2E2E33"),
+		ImageTransparency = 0.15,
+		Active = false,
+		ZIndex = 2,
+		ThemeTag = { ImageColor3 = "Outline" },
+	}, nil, nil, true)
+
+	local Main, MainTable = NewRoundFrame(Corner, "Squircle", {
+		Name = "SettingsPanelCard",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		ImageColor3 = getThemeColor("ElementBackground", "#141417"),
+		ImageTransparency = 0,
+		Parent = Config.Parent,
+		ThemeTag = {
+			ImageColor3 = "ElementBackground",
+			ImageTransparency = "ElementBackgroundTransparency",
+		},
+	}, {
+		OutlineFrame,
+	}, nil, true)
+
+	local Inner = New("Frame", {
+		Name = "Inner",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		BackgroundTransparency = 1,
+		Parent = Main,
+		ZIndex = 3,
+	}, {
+		New("UIPadding", {
+			PaddingTop = UDim.new(0, 10),
+			PaddingBottom = UDim.new(0, 10),
+			PaddingLeft = UDim.new(0, 10),
+			PaddingRight = UDim.new(0, 10),
+		}),
+		New("UIListLayout", {
+			FillDirection = "Vertical",
+			Padding = UDim.new(0, 6),
+			SortOrder = "LayoutOrder",
+		}),
+	})
+
+	local hasTitle = SettingsPanel.Title ~= nil and tostring(SettingsPanel.Title) ~= ""
+	local hasDesc = SettingsPanel.Desc ~= nil and tostring(SettingsPanel.Desc) ~= ""
+
+	local HeaderFrame = New("Frame", {
+		Name = "Header",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		BackgroundTransparency = 1,
+		Visible = hasTitle or hasDesc,
+		LayoutOrder = 1,
+		Parent = Inner,
+	}, {
+		New("UIListLayout", {
+			FillDirection = "Vertical",
+			Padding = UDim.new(0, 2),
+			SortOrder = "LayoutOrder",
+		}),
+	})
+
+	local TitleLabel = New("TextLabel", {
+		Name = "Title",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		BackgroundTransparency = 1,
+		Text = hasTitle and tostring(SettingsPanel.Title) or "",
+		TextSize = 14,
+		TextXAlignment = "Left",
+		TextTruncate = "AtEnd",
+		FontFace = Font.new(Creator.Font, Enum.FontWeight.SemiBold),
+		TextColor3 = getThemeColor("ElementTitle", "#F5F5F7"),
+		ThemeTag = { TextColor3 = "ElementTitle" },
+		Visible = hasTitle,
+		LayoutOrder = 1,
+		Parent = HeaderFrame,
+	})
+
+	local DescLabel = New("TextLabel", {
+		Name = "Desc",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		BackgroundTransparency = 1,
+		Text = hasDesc and tostring(SettingsPanel.Desc) or "",
+		TextSize = 12,
+		TextXAlignment = "Left",
+		TextWrapped = true,
+		FontFace = Font.new(Creator.Font, Enum.FontWeight.Medium),
+		TextColor3 = getThemeColor("ElementDesc", "#A1A1AA"),
+		ThemeTag = { TextColor3 = "ElementDesc" },
+		Visible = hasDesc,
+		LayoutOrder = 2,
+		Parent = HeaderFrame,
+	})
+
+	local BodyFrame = New("Frame", {
+		Name = "Body",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		BackgroundTransparency = 1,
+		LayoutOrder = 2,
+		Parent = Inner,
+	}, {
+		New("UIListLayout", {
+			FillDirection = "Vertical",
+			Padding = UDim.new(0, 6),
+			SortOrder = "LayoutOrder",
+		}),
+	})
+
+	local function refreshHeaderVisibility()
+		local tOk = SettingsPanel.Title ~= nil and tostring(SettingsPanel.Title) ~= ""
+		local dOk = SettingsPanel.Desc ~= nil and tostring(SettingsPanel.Desc) ~= ""
+		TitleLabel.Visible = tOk
+		DescLabel.Visible = dOk
+		HeaderFrame.Visible = tOk or dOk
+	end
+
+	local inner = {
+		__type = "SettingsPanelInner",
+		Elements = {},
+		UIElements = (Config.Tab and Config.Tab.UIElements) or {},
+	}
+
+	local scaleSlider, densityDropdown, radiusSlider, dragDropdown
+	local materialDropdown, glassSlider, bgInput, bgActionRow
+	local reducedToggle, contrastToggle
+
+	if ElementsModule and ElementsModule.Load then
+		ElementsModule.Load(
+			inner,
+			BodyFrame,
+			ElementsModule.Elements,
+			Window,
+			ArkxiUI,
+			nil,
+			ElementsModule,
+			Config.UIScale,
+			inner
+		)
+	end
+
+	local function buildControls()
+		if inner.Slider then
+			scaleSlider = inner:Slider({
+				Title = "UI Scale",
+				Step = 0.05,
+				Value = {
+					Min = 0.70,
+					Max = 1.35,
+					Default = readUIScale(),
+				},
+				Callback = function(v)
+					if destroyed or suppress then
+						return
+					end
+					if Window and type(Window.SetUIScale) == "function" then
+						Window:SetUIScale(v)
+					end
+				end,
+			})
+		end
+
+		if inner.Dropdown then
+			densityDropdown = inner:Dropdown({
+				Title = "Density",
+				Values = copyArray(nil, DEFAULT_DENSITIES),
+				Value = readDensity(),
+				Callback = function(v)
+					if destroyed or suppress then
+						return
+					end
+					if Window and type(Window.SetDensity) == "function" then
+						Window:SetDensity(v)
+					end
+				end,
+			})
+		end
+
+		if inner.Slider then
+			radiusSlider = inner:Slider({
+				Title = "Corner Radius",
+				Step = 0.05,
+				Value = {
+					Min = 0.0,
+					Max = 1.5,
+					Default = readRoundness(),
+				},
+				Callback = function(v)
+					if destroyed or suppress then
+						return
+					end
+					if Window and type(Window.SetCornerRadius) == "function" then
+						Window:SetCornerRadius(v)
+					elseif ArkxiUI and type(ArkxiUI.SetCornerRadius) == "function" then
+						ArkxiUI:SetCornerRadius(v)
+					end
+				end,
+			})
+		end
+
+		if inner.Dropdown then
+			dragDropdown = inner:Dropdown({
+				Title = "Drag Style",
+				Values = readDragStyles(),
+				Value = readDragStyle(),
+				Callback = function(v)
+					if destroyed or suppress then
+						return
+					end
+					if Window and type(Window.SetDragStyle) == "function" then
+						Window:SetDragStyle(v)
+					end
+				end,
+			})
+
+			materialDropdown = inner:Dropdown({
+				Title = "Material Profile",
+				Values = readMaterialProfiles(),
+				Value = readMaterialProfile(),
+				Callback = function(v)
+					if destroyed or suppress then
+						return
+					end
+					if ArkxiUI and type(ArkxiUI.SetMaterialProfile) == "function" then
+						ArkxiUI:SetMaterialProfile(v)
+					elseif Window and type(Window.SetMaterialProfile) == "function" then
+						Window:SetMaterialProfile(v)
+					end
+				end,
+			})
+		end
+
+		if inner.Slider then
+			glassSlider = inner:Slider({
+				Title = "Glass Transparency",
+				Step = 0.05,
+				Value = {
+					Min = 0,
+					Max = 0.9,
+					Default = readGlassAlpha(),
+				},
+				Callback = function(v)
+					if destroyed or suppress then
+						return
+					end
+					if ArkxiUI and type(ArkxiUI.SetGlassAlpha) == "function" then
+						ArkxiUI:SetGlassAlpha(v)
+					elseif Window and type(Window.SetGlassAlpha) == "function" then
+						Window:SetGlassAlpha(v)
+					end
+				end,
+			})
+		end
+
+		if inner.Input then
+			bgInput = inner:Input({
+				Title = "Background Image URL",
+				Placeholder = "Blank = none",
+				Value = readBgImage(),
+				Callback = function(v)
+					if destroyed or suppress then
+						return
+					end
+					local clean = trim(v)
+					if Window and type(Window.SetBackgroundImage) == "function" then
+						Window:SetBackgroundImage(clean)
+					end
+				end,
+			})
+		end
+
+		if inner.ButtonRow then
+			bgActionRow = inner:ButtonRow({
+				Buttons = {
+					{
+						Title = "Clear Background",
+						Variant = "Secondary",
+						Callback = function()
+							if destroyed then
+								return
+							end
+							if bgInput and bgInput.Set then
+								bgInput:Set("", false, true)
+							end
+							if Window and type(Window.SetBackgroundImage) == "function" then
+								Window:SetBackgroundImage("")
+							end
+						end,
+					},
+					{
+						Title = "Refresh",
+						Variant = "Ghost",
+						Callback = function()
+							if destroyed then
+								return
+							end
+							SettingsPanel:Refresh()
+						end,
+					},
+				},
+			})
+		end
+
+		if inner.Toggle then
+			reducedToggle = inner:Toggle({
+				Title = "Reduced Motion",
+				Desc = "Disable non-essential animations",
+				Value = readReducedMotion(),
+				Callback = function(v)
+					if destroyed or suppress then
+						return
+					end
+					if ArkxiUI and type(ArkxiUI.SetReducedMotion) == "function" then
+						ArkxiUI:SetReducedMotion(v == true)
+					elseif ArkxiUI then
+						ArkxiUI.ReducedMotion = (v == true)
+					end
+				end,
+			})
+
+			contrastToggle = inner:Toggle({
+				Title = "High Contrast",
+				Desc = "Stronger borders and surface contrast",
+				Value = readHighContrast(),
+				Callback = function(v)
+					if destroyed or suppress then
+						return
+					end
+					if ArkxiUI and type(ArkxiUI.SetHighContrast) == "function" then
+						ArkxiUI:SetHighContrast(v == true)
+					elseif ArkxiUI then
+						ArkxiUI.HighContrast = (v == true)
+					end
+				end,
+			})
+		end
+	end
+
+	buildControls()
+	suppress = false
+
+	function SettingsPanel:Refresh()
+		if destroyed then
+			return SettingsPanel
+		end
+		local prevSuppress = suppress
+		suppress = true
+		if scaleSlider and scaleSlider.Set then
+			scaleSlider:Set(readUIScale())
+		end
+		setDropdownSilent(densityDropdown, copyArray(nil, DEFAULT_DENSITIES), readDensity())
+		if radiusSlider and radiusSlider.Set then
+			radiusSlider:Set(readRoundness())
+		end
+		setDropdownSilent(dragDropdown, readDragStyles(), readDragStyle())
+		setDropdownSilent(materialDropdown, readMaterialProfiles(), readMaterialProfile())
+		if glassSlider and glassSlider.Set then
+			glassSlider:Set(readGlassAlpha())
+		end
+		if bgInput and bgInput.Set then
+			bgInput:Set(readBgImage(), false, true)
+		end
+		if reducedToggle and reducedToggle.Set then
+			reducedToggle:Set(readReducedMotion(), false, false)
+		end
+		if contrastToggle and contrastToggle.Set then
+			contrastToggle:Set(readHighContrast(), false, false)
+		end
+		suppress = prevSuppress
+		return SettingsPanel
+	end
+
+	function SettingsPanel:SetTitle(t)
+		if destroyed then
+			return SettingsPanel
+		end
+		SettingsPanel.Title = t
+		TitleLabel.Text = (t ~= nil) and tostring(t) or ""
+		refreshHeaderVisibility()
+		return SettingsPanel
+	end
+
+	function SettingsPanel:SetDesc(d)
+		if destroyed then
+			return SettingsPanel
+		end
+		SettingsPanel.Desc = d
+		DescLabel.Text = (d ~= nil) and tostring(d) or ""
+		refreshHeaderVisibility()
+		return SettingsPanel
+	end
+
+	local function cleanup()
+		if destroyed then
+			return
+		end
+		destroyed = true
+		for i = #conns, 1, -1 do
+			local c = conns[i]
+			conns[i] = nil
+			if Creator.RemoveSignal then
+				Creator.RemoveSignal(c)
+			elseif c and c.Disconnect then
+				pcall(function() c:Disconnect() end)
+			end
+		end
+		if OutlineFrame and Creator.CancelTweens then
+			Creator.CancelTweens(OutlineFrame)
+		end
+		if inner.Elements then
+			local snapshot = {}
+			for i = 1, #inner.Elements do
+				snapshot[i] = inner.Elements[i]
+			end
+			for i = #snapshot, 1, -1 do
+				local el = snapshot[i]
+				if el and el.Destroy then
+					pcall(el.Destroy, el)
+				end
+			end
+			for i = #inner.Elements, 1, -1 do
+				inner.Elements[i] = nil
+			end
+		end
+		purgeCreatorRefs(OutlineFrame)
+		purgeCreatorRefs(TitleLabel)
+		purgeCreatorRefs(DescLabel)
+		purgeCreatorRefs(Main)
+	end
+
+	local setTitleImpl = SettingsPanel.SetTitle
+	local setDescImpl = SettingsPanel.SetDesc
+	local SettingsPanelFrame
+	SettingsPanelFrame = {
+		UIElements = {
+			Main = Main,
+			Header = HeaderFrame,
+			Title = TitleLabel,
+			Desc = DescLabel,
+			Body = BodyFrame,
+			ScaleSlider = scaleSlider,
+			DensityDropdown = densityDropdown,
+			RadiusSlider = radiusSlider,
+			DragDropdown = dragDropdown,
+			MaterialDropdown = materialDropdown,
+			GlassSlider = glassSlider,
+			BgInput = bgInput,
+			BgActionRow = bgActionRow,
+			ReducedToggle = reducedToggle,
+			ContrastToggle = contrastToggle,
+		},
+		Index = Config.Index,
+		SetTitle = function(_, t)
+			return setTitleImpl(SettingsPanel, t)
+		end,
+		SetDesc = function(_, d)
+			return setDescImpl(SettingsPanel, d)
+		end,
+		Highlight = function()
+			if destroyed or not OutlineFrame then
+				return
+			end
+			local origColor = getThemeColor("Outline", "#2E2E33")
+			local flashColor = getThemeColor("Text", "#F5F5F7")
+			OutlineFrame.ImageColor3 = flashColor
+			OutlineFrame.ImageTransparency = 0
+			if not isReducedMotion(ArkxiUI) then
+				Tween(OutlineFrame, 0.35, { ImageColor3 = origColor, ImageTransparency = 0.15 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			else
+				OutlineFrame.ImageColor3 = origColor
+				OutlineFrame.ImageTransparency = 0.15
+			end
+		end,
+		Destroy = function()
+			cleanup()
+			if Main then
+				pcall(function() Main:Destroy() end)
+			end
+		end,
+		UpdateShape = function(containerTbl)
+			if not Window.NewElements or not containerTbl or not containerTbl.Elements then
+				return
+			end
+			local newShape = Creator:GetElementPosition(
+				containerTbl.Elements,
+				SettingsPanelFrame.Index or SettingsPanel.Index,
+				Config.ParentConfig and Config.ParentConfig.ParentTable and (Config.ParentConfig.ParentTable.__type == "HStack" or Config.ParentConfig.ParentTable.__type == "Group")
+			)
+			if newShape then
+				if MainTable and MainTable.SetType then
+					MainTable:SetType(newShape)
+				end
+				if OutlineTable and OutlineTable.SetType then
+					local outShape = (newShape == "Squircle-TL-TR" and "Squircle-TL-TR-Outline")
+						or (newShape == "Squircle-BL-BR" and "Squircle-BL-BR-Outline")
+						or ((newShape == "Square" or newShape == "SquircleH-TL-TR" or newShape == "SquircleH-BL-BR") and "Square-Outline")
+						or "SquircleOutline"
+					OutlineTable:SetType(outShape)
+				end
+			end
+		end,
+	}
+
+	function SettingsPanel:Destroy()
+		SettingsPanelFrame:Destroy()
+	end
+
+	trackSignal(Main.Destroying, cleanup)
+
+	SettingsPanel.SettingsPanelFrame = SettingsPanelFrame
+	SettingsPanel.UIElements = SettingsPanelFrame.UIElements
+	SettingsPanel.ElementFrame = Main
+
+	return SettingsPanel.__type, SettingsPanel
+end
+
+return Element
+end
+
 __arkxi_mods.defs["src/elements/Section.lua"] = function()
 local Creator = __arkxi_mods.load("src/modules/Creator.lua")
 local New = Creator.New
 local Tween = Creator.Tween
 
+local cloneref = (cloneref or clonereference or function(instance)
+	return instance
+end)
+
+local okGuiService, GuiService = pcall(function()
+	return cloneref(game:GetService("GuiService"))
+end)
+if not okGuiService then
+	GuiService = nil
+end
+
 local Element = {}
+
+local POPOUT_BTN_SIZE = 32
+local FLOATING_HEADER_H = 40
+local FLOATING_ZINDEX = 200
+local FLOATING_MIN_W = 240
+local FLOATING_MAX_W = 440
+local FLOATING_MIN_BODY_H = 64
+local FLOATING_MARGIN = 8
+
+local function clampNum(val, minVal, maxVal)
+	if val < minVal then
+		return minVal
+	end
+	if val > maxVal then
+		return maxVal
+	end
+	return val
+end
+
+local function roundInt(val)
+	return math.floor(val + 0.5)
+end
+
+local function getTopInset()
+	if not GuiService then
+		return 0
+	end
+	local ok, inset = pcall(function()
+		return GuiService:GetGuiInset()
+	end)
+	if ok and typeof(inset) == "Vector2" then
+		return math.max(inset.Y, 0)
+	end
+	return 0
+end
+
+local function getViewportSize()
+	local ok, vp = pcall(function()
+		local cam = workspace and workspace.CurrentCamera
+		return cam and cam.ViewportSize
+	end)
+	if ok and typeof(vp) == "Vector2" and vp.X > 0 and vp.Y > 0 then
+		return vp
+	end
+	return Vector2.new(1280, 720)
+end
+
+local function supportsGroupTransparency(obj)
+	if not obj then
+		return false
+	end
+	local okIs, isCg = pcall(function()
+		return obj:IsA("CanvasGroup")
+	end)
+	if not okIs or not isCg then
+		return false
+	end
+	local okProp, val = pcall(function()
+		return obj.GroupTransparency
+	end)
+	return okProp and type(val) == "number"
+end
+
+local function setGroupTransparency(obj, val)
+	if not supportsGroupTransparency(obj) then
+		return
+	end
+	pcall(function()
+		obj.GroupTransparency = val
+	end)
+end
+
+local function createContentContainer(props, children)
+	local cgProps = {}
+	for k, v in pairs(props) do
+		cgProps[k] = v
+	end
+	cgProps.GroupTransparency = 1
+	local ok, obj = pcall(New, "CanvasGroup", cgProps, children)
+	if ok and obj then
+		return obj
+	end
+	return New("Frame", props, children)
+end
+
+local function buildPopOutGlyph()
+	local function bar(w, h, ox, oy, rot)
+		return New("Frame", {
+			Size = UDim2.new(0, w, 0, h),
+			Position = UDim2.new(0.5, ox, 0.5, oy),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Rotation = rot or 0,
+			BorderSizePixel = 0,
+			BackgroundColor3 = Color3.fromHex("#A1A1AA"),
+			ThemeTag = { BackgroundColor3 = "SectionExpandIcon" },
+		})
+	end
+	return New("Frame", {
+		Name = "PopOutGlyph",
+		Size = UDim2.new(0, 14, 0, 14),
+		Position = UDim2.new(0.5, 0, 0.5, 0),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		BackgroundTransparency = 1,
+	}, {
+		bar(10, 1.5, -1, 5), -- bottom
+		bar(1.5, 10, -5.5, 0.5), -- left
+		bar(5, 1.5, -3.5, -4), -- top-left stub
+		bar(1.5, 5, 3.5, 3), -- right-bottom stub
+		bar(7, 1.5, 2.5, -2.5, -45), -- diagonal arrow shaft
+		bar(4.5, 1.5, 3.5, -5), -- arrow head top
+		bar(1.5, 4.5, 5, -3.5), -- arrow head right
+	})
+end
+
+local function buildGripDots(zIndex)
+	local dots = {}
+	for row = 0, 2 do
+		for col = 0, 1 do
+			table.insert(dots, New("Frame", {
+				Size = UDim2.new(0, 2.5, 0, 2.5),
+				Position = UDim2.new(0.5, col == 0 and -3 or 3, 0.5, (row - 1) * 4),
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				BorderSizePixel = 0,
+				BackgroundColor3 = Color3.fromHex("#A1A1AA"),
+				BackgroundTransparency = 0.25,
+				ZIndex = zIndex,
+				ThemeTag = { BackgroundColor3 = "TextSecondary" },
+			}, {
+				New("UICorner", { CornerRadius = UDim.new(1, 0) }),
+			}))
+		end
+	end
+	return New("Frame", {
+		Name = "GripDots",
+		Size = UDim2.new(0, 12, 0, 16),
+		Position = UDim2.new(0, 10, 0.5, 0),
+		AnchorPoint = Vector2.new(0, 0.5),
+		BackgroundTransparency = 1,
+		ZIndex = zIndex,
+	}, dots)
+end
+
+local function safeDisconnectList(list)
+	for i = #list, 1, -1 do
+		local c = list[i]
+		list[i] = nil
+		if c then
+			Creator.RemoveSignal(c)
+		end
+	end
+end
+
+local function purgeCreatorRefs(root)
+	if not root then
+		return
+	end
+	local objects = Creator.Objects
+	local fontObjects = Creator.FontObjects
+	if not objects and not fontObjects then
+		return
+	end
+	local function purgeOne(obj)
+		if not obj then
+			return
+		end
+		if objects then
+			objects[obj] = nil
+		end
+		if fontObjects then
+			fontObjects[obj] = nil
+		end
+	end
+	local function walkChildren(node)
+		purgeOne(node)
+		local okCh, children = pcall(function()
+			return node:GetChildren()
+		end)
+		if okCh and type(children) == "table" then
+			for _, ch in ipairs(children) do
+				walkChildren(ch)
+			end
+		end
+	end
+	local okDesc, desc = pcall(function()
+		return root:GetDescendants()
+	end)
+	if okDesc and type(desc) == "table" then
+		purgeOne(root)
+		for _, d in ipairs(desc) do
+			purgeOne(d)
+		end
+	else
+		walkChildren(root)
+	end
+end
 
 function Element:New(Config)
 	local function GetUIScale()
@@ -13480,6 +19729,10 @@ function Element:New(Config)
 			return 1
 		end
 		return s
+	end
+
+	local function isReducedMotion()
+		return (Config.ArkxiUI and (Config.ArkxiUI.ReducedMotion or Config.ArkxiUI.ReducedMotionEnabled)) == true
 	end
 
 	local Section = {
@@ -13498,6 +19751,7 @@ function Element:New(Config)
 		TextTransparency = Config.TextTransparency or 0.04,
 		DescTextTransparency = Config.DescTextTransparency or 0.35,
 		Opened = Config.Opened or false,
+		PopOutEnabled = (Config.PopOut == true),
 		UIElements = {},
 
 		HeaderSize = math.max(Config.HeaderSize or 48, 44),
@@ -13509,27 +19763,42 @@ function Element:New(Config)
 	}
 
 	local Icon
+	local Main
+	local TitleContainer
+	local PopOutBtn
 	local destroyed = false
+	local deferredDone = false
+	local collapseGen = 0
+	local poppedOut = false
+	local popOutState = nil
+	local conns = {}
+	local popOutConns = {}
 
-	function Section:SetIcon(i)
-		Section.Icon = i or nil
-		if Icon then
-			Icon:Destroy()
-			Icon = nil
+	local function trackConn(sig, fn)
+		if not sig then
+			return nil
 		end
-		if i then
-			Icon = Creator.Image(
-				i,
-				i .. ":" .. Section.Title,
-				0,
-				Config.Window.Folder,
-				Section.__type,
-				true,
-				Section.IconThemed,
-				"SectionIcon"
-			)
-			Icon.Size = UDim2.new(0, Section.IconSize, 0, Section.IconSize)
+		local c = Creator.AddSignal(sig, fn)
+		conns[#conns + 1] = c
+		return c
+	end
+
+	local function trackPopOutConn(sig, fn)
+		if not sig then
+			return nil
 		end
+		local c = Creator.AddSignal(sig, fn)
+		popOutConns[#popOutConns + 1] = c
+		return c
+	end
+
+	local function clearPopOutConns()
+		safeDisconnectList(popOutConns)
+	end
+
+	local function clearAllConns()
+		clearPopOutConns()
+		safeDisconnectList(conns)
 	end
 
 	local ChevronIconData = Creator.Icon("alt-arrow-down-linear")
@@ -13553,12 +19822,14 @@ function Element:New(Config)
 			Size = UDim2.new(0, Section.IconSize, 0, Section.IconSize),
 			BackgroundTransparency = 1,
 			Visible = false,
+			LayoutOrder = 4,
 		}, { img })
 	else
 		ChevronIconFrame = New("Frame", {
 			Size = UDim2.new(0, Section.IconSize, 0, Section.IconSize),
 			BackgroundTransparency = 1,
 			Visible = false,
+			LayoutOrder = 4,
 		}, {
 			New("Frame", {
 				Size = UDim2.new(0, 6, 0, 1.5),
@@ -13582,13 +19853,58 @@ function Element:New(Config)
 		ChevronRotateTarget = ChevronIconFrame
 	end
 
+	local function UpdateTitleSize()
+		if not TitleContainer then
+			return
+		end
+		local offset = 0
+		if Icon then
+			offset = offset - (Section.IconSize + 8)
+		end
+		if PopOutBtn and PopOutBtn.Visible then
+			offset = offset - (POPOUT_BTN_SIZE + 8)
+		end
+		if ChevronIconFrame.Visible then
+			offset = offset - (Section.IconSize + 8)
+		end
+		TitleContainer.Size = UDim2.new(1, offset, 0, 0)
+	end
+
+	function Section:SetIcon(i)
+		Section.Icon = i or nil
+		if Icon then
+			Icon:Destroy()
+			Icon = nil
+		end
+		if i then
+			local folder = (Config.Window and Config.Window.Folder) or "ArkxiUI"
+			Icon = Creator.Image(
+				i,
+				i .. ":" .. Section.Title,
+				0,
+				folder,
+				Section.__type,
+				true,
+				Section.IconThemed,
+				"SectionIcon"
+			)
+			Icon.Size = UDim2.new(0, Section.IconSize, 0, Section.IconSize)
+			Icon.LayoutOrder = 1
+			if Main and Main.Outline and Main.Outline.Top then
+				Icon.Parent = Main.Outline.Top
+			end
+		end
+		UpdateTitleSize()
+	end
+
 	if Section.Icon then
 		Section:SetIcon(Section.Icon)
 	end
 
-	local TitleContainer = New("Frame", {
+	TitleContainer = New("Frame", {
 		Size = UDim2.new(1, 0, 1, 0),
 		BackgroundTransparency = 1,
+		LayoutOrder = 2,
 	}, {
 		New("UIListLayout", {
 			FillDirection = "Vertical",
@@ -13623,18 +19939,28 @@ function Element:New(Config)
 		DescFrame = createTitle(Section.Desc, "Desc")
 	end
 
-	local function UpdateTitleSize()
-		local offset = 0
-		if Icon then
-			offset = offset - (Section.IconSize + 8)
-		end
-		if ChevronIconFrame.Visible then
-			offset = offset - (Section.IconSize + 8)
-		end
-		TitleContainer.Size = UDim2.new(1, offset, 0, 0)
-	end
+	local ContentContainer = createContentContainer({
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		Name = "Content",
+		Visible = false,
+		ClipsDescendants = true,
+		Position = UDim2.new(0, 0, 0, Section.HeaderSize + 10),
+	}, {
+		Section.Box and New("UIPadding", {
+			PaddingLeft = UDim.new(0, Config.Window.ElementConfig.UIPadding / 1.5),
+			PaddingRight = UDim.new(0, Config.Window.ElementConfig.UIPadding / 1.5),
+			PaddingBottom = UDim.new(0, Config.Window.ElementConfig.UIPadding / 1.5),
+		}) or nil,
+		New("UIListLayout", {
+			FillDirection = "Vertical",
+			Padding = UDim.new(0, Config.Tab.Gap),
+			VerticalAlignment = "Top",
+		}),
+	})
 
-	local Main = Creator.NewRoundFrame(Config.Window.ElementConfig.UICorner, "Squircle", {
+	Main = Creator.NewRoundFrame(Config.Window.ElementConfig.UICorner, "Squircle", {
 		Size = UDim2.new(1, 0, 0, 0),
 		BackgroundTransparency = 1,
 		Parent = Config.Parent,
@@ -13690,35 +20016,193 @@ function Element:New(Config)
 				}),
 				ChevronIconFrame,
 			}),
-			New("Frame", {
-				BackgroundTransparency = 1,
-				Size = UDim2.new(1, 0, 0, 0),
-				AutomaticSize = "Y",
-				Name = "Content",
-				Visible = false,
-				Position = UDim2.new(0, 0, 0, Section.HeaderSize + 10),
-			}, {
-				Section.Box and New("UIPadding", {
-					PaddingLeft = UDim.new(0, Config.Window.ElementConfig.UIPadding / 1.5),
-					PaddingRight = UDim.new(0, Config.Window.ElementConfig.UIPadding / 1.5),
-					PaddingBottom = UDim.new(0, Config.Window.ElementConfig.UIPadding / 1.5),
-				}) or nil,
-				New("UIListLayout", {
-					FillDirection = "Vertical",
-					Padding = UDim.new(0, Config.Tab.Gap),
-					VerticalAlignment = "Top",
-				}),
-			}),
+			ContentContainer,
 		}),
 	})
 
 	Section.ElementFrame = Main
 
-	Creator.AddSignal(Main.Outline.Top:GetPropertyChangedSignal("AbsoluteSize"), function()
-		if destroyed or not Main or not Main.Parent then
+	local function getHeaderHeight(scale)
+		local absY = (Main.Outline.Top.AbsoluteSize and Main.Outline.Top.AbsoluteSize.Y) or 0
+		if absY > 0 then
+			return absY / scale
+		end
+		return DescFrame and (Section.HeaderSize + 18) or Section.HeaderSize
+	end
+
+	local function getContentHeight(scale)
+		local content = Main.Outline.Content
+		local absY = (content.AbsoluteSize and content.AbsoluteSize.Y) or 0
+		local layout = content:FindFirstChildOfClass("UIListLayout")
+		local layoutY = (layout and layout.AbsoluteContentSize and layout.AbsoluteContentSize.Y) or 0
+		local padBottom = 0
+		if Section.Box and Config.Window and Config.Window.ElementConfig and Config.Window.ElementConfig.UIPadding then
+			padBottom = Config.Window.ElementConfig.UIPadding / 1.5
+		end
+		if absY > 0 and absY >= layoutY then
+			return absY / scale
+		end
+		if layoutY > 0 then
+			return (layoutY / scale) + padBottom
+		end
+		return 0
+	end
+
+	local function computeClampedPanelPos(x, y, panelW, panelH, scale)
+		local vp = getViewportSize()
+		local topInset = getTopInset()
+		local renderedW = panelW * scale
+		local renderedH = panelH * scale
+		local minX = FLOATING_MARGIN
+		local minY = math.max(topInset + FLOATING_MARGIN, FLOATING_MARGIN)
+		local maxX = math.max(minX, vp.X - renderedW - FLOATING_MARGIN)
+		local maxY = math.max(minY, vp.Y - renderedH - FLOATING_MARGIN)
+		return clampNum(roundInt(x), minX, maxX), clampNum(roundInt(y), minY, maxY)
+	end
+
+	local function computePanelSize(scale)
+		local vp = getViewportSize()
+		local topInset = getTopInset()
+		local maxUnscaledW = math.max(180, (vp.X - (FLOATING_MARGIN * 2)) / scale)
+		local maxUnscaledH = math.max(FLOATING_HEADER_H + FLOATING_MIN_BODY_H + 1, (vp.Y - topInset - (FLOATING_MARGIN * 2)) / scale)
+		local rawW = (Main.AbsoluteSize and Main.AbsoluteSize.X > 40) and (Main.AbsoluteSize.X / scale) or 320
+		local panelW = math.min(clampNum(roundInt(rawW), FLOATING_MIN_W, FLOATING_MAX_W), roundInt(maxUnscaledW))
+		local bodyPad = 16
+		local contentH = Section.Opened and getContentHeight(scale) or 0
+		local desiredBodyH = math.max(FLOATING_MIN_BODY_H, roundInt(contentH + bodyPad))
+		local panelH = math.min(FLOATING_HEADER_H + 1 + desiredBodyH, roundInt(maxUnscaledH))
+		return panelW, panelH, contentH + bodyPad
+	end
+
+	local function syncFloatingLayout(recomputeScale)
+		if not poppedOut or not popOutState or not popOutState.panel then
 			return
 		end
-		Main.Outline.Content.Position = UDim2.new(0, 0, 0, (Main.Outline.Top.AbsoluteSize.Y / GetUIScale()) + 10)
+		local state = popOutState
+		local scale = GetUIScale()
+		if recomputeScale and state.panelScale then
+			state.panelScale.Scale = scale
+		end
+		local panelW, panelH, canvasH = computePanelSize(scale)
+		state.panel.Size = UDim2.new(0, panelW, 0, panelH)
+		if state.body then
+			state.body.CanvasSize = UDim2.new(0, 0, 0, math.max(0, roundInt(canvasH)))
+		end
+		local curPos = state.panel.Position
+		local curX = curPos and curPos.X.Offset or FLOATING_MARGIN
+		local curY = curPos and curPos.Y.Offset or (getTopInset() + FLOATING_MARGIN)
+		local cx, cy = computeClampedPanelPos(curX, curY, panelW, panelH, scale)
+		state.panel.Position = UDim2.new(0, cx, 0, cy)
+	end
+
+	local function destroyPopOutResources(reparentBack)
+		local state = popOutState
+		if not state then
+			poppedOut = false
+			return
+		end
+		poppedOut = false
+		popOutState = nil
+		clearPopOutConns()
+
+		if state.dragModule and state.dragModule.Destroy then
+			pcall(function()
+				state.dragModule:Destroy()
+			end)
+		end
+
+		if reparentBack and not destroyed and Main then
+			pcall(function()
+				if state.origParent then
+					Main.Parent = state.origParent
+				end
+				Main.LayoutOrder = state.origLayoutOrder
+				Main.AnchorPoint = state.origAnchorPoint
+				Main.Position = state.origPosition
+				Main.Size = state.origSize
+				Main.AutomaticSize = state.origAutomaticSize
+				if Main.Outline and Main.Outline.Top then
+					Main.Outline.Top.Visible = state.origTopVisible
+				end
+				if Main.Outline and Main.Outline.Content then
+					Main.Outline.Content.Position = state.origContentPos
+					Main.Outline.Content.Visible = state.origContentVisible
+				end
+			end)
+		end
+
+		if state.panel then
+			purgeCreatorRefs(state.panel)
+			pcall(function()
+				state.panel:Destroy()
+			end)
+		end
+
+		return state
+	end
+
+	local function ensurePopOutButton()
+		if destroyed or PopOutBtn then
+			return PopOutBtn
+		end
+		if not Main or not Main.Outline or not Main.Outline.Top then
+			return nil
+		end
+		PopOutBtn = New("TextButton", {
+			Name = "PopOutButton",
+			Size = UDim2.new(0, POPOUT_BTN_SIZE, 0, POPOUT_BTN_SIZE),
+			BackgroundColor3 = Color3.fromHex("#222226"),
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			AutoButtonColor = false,
+			Text = "",
+			LayoutOrder = 3,
+			Visible = true,
+			Parent = Main.Outline.Top,
+			ThemeTag = { BackgroundColor3 = "Control" },
+		}, {
+			New("UICorner", { CornerRadius = UDim.new(0, 8) }),
+			buildPopOutGlyph(),
+		})
+		trackConn(PopOutBtn.MouseEnter, function()
+			if destroyed or not PopOutBtn then
+				return
+			end
+			if isReducedMotion() then
+				PopOutBtn.BackgroundTransparency = 0.15
+			else
+				Tween(PopOutBtn, 0.14, { BackgroundTransparency = 0.15 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			end
+		end)
+		trackConn(PopOutBtn.MouseLeave, function()
+			if destroyed or not PopOutBtn then
+				return
+			end
+			if isReducedMotion() then
+				PopOutBtn.BackgroundTransparency = 1
+			else
+				Tween(PopOutBtn, 0.16, { BackgroundTransparency = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			end
+		end)
+		trackConn(PopOutBtn.MouseButton1Click, function()
+			if destroyed then
+				return
+			end
+			Section:PopOut()
+		end)
+		UpdateTitleSize()
+		return PopOutBtn
+	end
+
+	if Section.PopOutEnabled then
+		ensurePopOutButton()
+	end
+
+	trackConn(Main.Outline.Top:GetPropertyChangedSignal("AbsoluteSize"), function()
+		if destroyed or poppedOut or not Main or not Main.Parent then
+			return
+		end
+		Main.Outline.Content.Position = UDim2.new(0, 0, 0, getHeaderHeight(GetUIScale()) + 10)
 
 		if Section.Opened then
 			Section:Open(true)
@@ -13734,6 +20218,16 @@ function Element:New(Config)
 			Section.Expandable = true
 			ChevronIconFrame.Visible = true
 			UpdateTitleSize()
+			if deferredDone and not poppedOut and not destroyed then
+				Main.AutomaticSize = "None"
+				Main.Outline.Top.Size = UDim2.new(1, 0, 0, (not DescFrame and Section.HeaderSize or 0))
+				Main.Outline.Top.AutomaticSize = DescFrame and "Y" or "None"
+				if Section.Opened then
+					Section:Open(true)
+				else
+					Section:Close(true)
+				end
+			end
 		end
 	end, ElementsModule, Config.UIScale, Config.Tab)
 
@@ -13742,6 +20236,9 @@ function Element:New(Config)
 	function Section:SetTitle(Title)
 		Section.Title = Title
 		TitleFrame.Text = Title
+		if popOutState and popOutState.titleLabel then
+			popOutState.titleLabel.Text = Title
+		end
 	end
 
 	function Section:SetDesc(Desc)
@@ -13752,11 +20249,426 @@ function Element:New(Config)
 		DescFrame.Text = Desc
 	end
 
+	function Section:Open(IsNotAnim)
+		if destroyed or not Section.Expandable then
+			return Section
+		end
+		collapseGen = collapseGen + 1
+		local myGen = collapseGen
+		Section.Opened = true
+		local content = Main.Outline.Content
+		if poppedOut then
+			content.Visible = true
+			setGroupTransparency(content, 0)
+			ChevronRotateTarget.Rotation = 180
+			syncFloatingLayout(false)
+			return Section
+		end
+		local scale = GetUIScale()
+		local instant = (IsNotAnim == true) or isReducedMotion()
+		if not content.Visible then
+			if not instant then
+				setGroupTransparency(content, 1)
+			end
+			content.Visible = true
+		end
+		local headerH = getHeaderHeight(scale)
+		local contentH = getContentHeight(scale)
+		content.Position = UDim2.new(0, 0, 0, headerH + 10)
+		local targetH = headerH + contentH + 10
+		local targetSize = UDim2.new(Main.Size.X.Scale, Main.Size.X.Offset, 0, targetH)
+		if instant then
+			Creator.CancelTweens(Main)
+			Creator.CancelTweens(ChevronRotateTarget)
+			if supportsGroupTransparency(content) then
+				Creator.CancelTweens(content)
+			end
+			Main.Size = targetSize
+			ChevronRotateTarget.Rotation = 180
+			setGroupTransparency(content, 0)
+		else
+			Tween(Main, 0.28, { Size = targetSize }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			Tween(ChevronRotateTarget, 0.2, { Rotation = 180 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			if supportsGroupTransparency(content) then
+				Tween(content, 0.22, { GroupTransparency = 0 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			end
+			if collapseGen == myGen then
+				content.Visible = true
+			end
+		end
+		return Section
+	end
+
+	function Section:Close(IsNotAnim)
+		if destroyed or not Section.Expandable then
+			return Section
+		end
+		collapseGen = collapseGen + 1
+		local myGen = collapseGen
+		Section.Opened = false
+		local content = Main.Outline.Content
+		if poppedOut then
+			setGroupTransparency(content, 1)
+			content.Visible = false
+			ChevronRotateTarget.Rotation = 0
+			syncFloatingLayout(false)
+			return Section
+		end
+		local scale = GetUIScale()
+		local instant = (IsNotAnim == true) or isReducedMotion()
+		local targetH = getHeaderHeight(scale)
+		local targetSize = UDim2.new(Main.Size.X.Scale, Main.Size.X.Offset, 0, targetH)
+		if instant then
+			Creator.CancelTweens(Main)
+			Creator.CancelTweens(ChevronRotateTarget)
+			if supportsGroupTransparency(content) then
+				Creator.CancelTweens(content)
+			end
+			Main.Size = targetSize
+			ChevronRotateTarget.Rotation = 0
+			setGroupTransparency(content, 1)
+			content.Visible = false
+		else
+			Tween(Main, 0.22, { Size = targetSize }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			Tween(ChevronRotateTarget, 0.18, { Rotation = 0 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			if supportsGroupTransparency(content) then
+				Tween(content, 0.14, { GroupTransparency = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			end
+			task.delay(0.22, function()
+				if destroyed or poppedOut or collapseGen ~= myGen or Section.Opened then
+					return
+				end
+				content.Visible = false
+			end)
+		end
+		return Section
+	end
+
+	function Section:ToggleCollapse(IsNotAnim)
+		if destroyed or not Section.Expandable then
+			return Section
+		end
+		if Section.Opened then
+			return Section:Close(IsNotAnim)
+		end
+		return Section:Open(IsNotAnim)
+	end
+
+	function Section:IsCollapsed()
+		return not Section.Opened
+	end
+
+	function Section:IsPoppedOut()
+		return poppedOut
+	end
+
+	function Section:Dock()
+		if not poppedOut then
+			return Section
+		end
+		local state = destroyPopOutResources(true)
+		if not state or destroyed then
+			return Section
+		end
+		collapseGen = collapseGen + 1
+		Section.Opened = state.wasOpened
+		if Section.Expandable and Main and Main.Outline and Main.Outline.Content then
+			if state.wasOpened then
+				Main.Outline.Content.Visible = true
+				setGroupTransparency(Main.Outline.Content, 0)
+				ChevronRotateTarget.Rotation = 180
+			else
+				Main.Outline.Content.Visible = false
+				setGroupTransparency(Main.Outline.Content, 1)
+				ChevronRotateTarget.Rotation = 0
+			end
+		end
+		return Section
+	end
+
+	function Section:PopOut()
+		if destroyed or poppedOut or not Main then
+			return Section
+		end
+		local overlayParent = (Config.ArkxiUI and Config.ArkxiUI.ScreenGui)
+			or (Config.Window and Config.Window.UIElements and Config.Window.UIElements.Main and Config.Window.UIElements.Main.Parent)
+			or Main.Parent
+		if not overlayParent then
+			return Section
+		end
+
+		Section.PopOutEnabled = true
+		ensurePopOutButton()
+
+		local origParent = Main.Parent
+		local origLayoutOrder = Main.LayoutOrder
+		local origSize = Main.Size
+		local origPosition = Main.Position
+		local origAnchorPoint = Main.AnchorPoint
+		local origAutomaticSize = Main.AutomaticSize
+		local origTopVisible = Main.Outline.Top.Visible
+		local origContentPos = Main.Outline.Content.Position
+		local origContentVisible = Main.Outline.Content.Visible
+		local wasOpened = Section.Opened
+
+		local scale = GetUIScale()
+		local panelW, panelH, canvasH = computePanelSize(scale)
+		if Section.Expandable and not wasOpened then
+			-- Auto-open measurement before computing initial height
+			local prevGen = collapseGen
+			collapseGen = prevGen + 1
+			Section.Opened = true
+			panelW, panelH, canvasH = computePanelSize(scale)
+		end
+
+		local absPos = Main.AbsolutePosition
+		local vp = getViewportSize()
+		local startX = (absPos and absPos.X > 0 and absPos.X < vp.X - 40) and absPos.X or ((vp.X - panelW * scale) * 0.5)
+		local startY = (absPos and absPos.Y > 0 and absPos.Y < vp.Y - 40) and absPos.Y or ((vp.Y - panelH * scale) * 0.5)
+		startX, startY = computeClampedPanelPos(startX, startY, panelW, panelH, scale)
+
+		local panelScale = New("UIScale", { Scale = scale })
+
+		local titleLabel = New("TextLabel", {
+			Name = "Title",
+			Size = UDim2.new(1, -30, 1, 0),
+			Position = UDim2.new(0, 28, 0, 0),
+			BackgroundTransparency = 1,
+			Text = Section.Title,
+			TextColor3 = Color3.fromHex("#F5F5F7"),
+			TextSize = 14,
+			TextXAlignment = "Left",
+			TextTruncate = Enum.TextTruncate and Enum.TextTruncate.AtEnd or nil,
+			FontFace = Font.new(Creator.Font, Enum.FontWeight.SemiBold),
+			ZIndex = FLOATING_ZINDEX + 3,
+			ThemeTag = { TextColor3 = "Text" },
+		})
+
+		local dragHandle = New("Frame", {
+			Name = "DragHandle",
+			Size = UDim2.new(1, -76, 1, 0),
+			Position = UDim2.new(0, 0, 0, 0),
+			BackgroundTransparency = 1,
+			Active = true,
+			ZIndex = FLOATING_ZINDEX + 2,
+		}, {
+			buildGripDots(FLOATING_ZINDEX + 3),
+			titleLabel,
+		})
+
+		local dockButton = New("TextButton", {
+			Name = "DockButton",
+			Size = UDim2.new(0, 60, 0, 30),
+			Position = UDim2.new(1, -8, 0.5, 0),
+			AnchorPoint = Vector2.new(1, 0.5),
+			BackgroundColor3 = Color3.fromHex("#222226"),
+			BorderSizePixel = 0,
+			AutoButtonColor = false,
+			Text = "Dock",
+			TextColor3 = Color3.fromHex("#F5F5F7"),
+			TextSize = 12,
+			FontFace = Font.new(Creator.Font, Enum.FontWeight.SemiBold),
+			ZIndex = FLOATING_ZINDEX + 3,
+			ThemeTag = {
+				BackgroundColor3 = "Control",
+				TextColor3 = "Text",
+			},
+		}, {
+			New("UICorner", { CornerRadius = UDim.new(0, 8) }),
+			New("UIStroke", {
+				Color = Color3.fromHex("#2E2E33"),
+				Thickness = 1,
+				Transparency = 0.25,
+				ThemeTag = { Color = "Border" },
+			}),
+		})
+
+		local headerBar = New("Frame", {
+			Name = "Header",
+			Size = UDim2.new(1, 0, 0, FLOATING_HEADER_H),
+			BackgroundColor3 = Color3.fromHex("#141417"),
+			BorderSizePixel = 0,
+			ZIndex = FLOATING_ZINDEX + 1,
+			ThemeTag = { BackgroundColor3 = "Card" },
+		}, {
+			dragHandle,
+			dockButton,
+		})
+
+		local headerDivider = New("Frame", {
+			Name = "Divider",
+			Size = UDim2.new(1, 0, 0, 1),
+			Position = UDim2.new(0, 0, 0, FLOATING_HEADER_H),
+			BackgroundColor3 = Color3.fromHex("#222226"),
+			BorderSizePixel = 0,
+			ZIndex = FLOATING_ZINDEX + 2,
+			ThemeTag = { BackgroundColor3 = "Outline" },
+		})
+
+		local body = New("ScrollingFrame", {
+			Name = "Body",
+			Position = UDim2.new(0, 0, 0, FLOATING_HEADER_H + 1),
+			Size = UDim2.new(1, 0, 1, -(FLOATING_HEADER_H + 1)),
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			ScrollBarThickness = 3,
+			ScrollBarImageTransparency = 0.5,
+			ScrollBarImageColor3 = Color3.fromHex("#A1A1AA"),
+			CanvasSize = UDim2.new(0, 0, 0, math.max(0, roundInt(canvasH))),
+			ClipsDescendants = true,
+			ZIndex = FLOATING_ZINDEX + 1,
+		}, {
+			New("UIPadding", {
+				PaddingLeft = UDim.new(0, 8),
+				PaddingRight = UDim.new(0, 8),
+				PaddingTop = UDim.new(0, 8),
+				PaddingBottom = UDim.new(0, 8),
+			}),
+		})
+
+		local floatingPanel = New("Frame", {
+			Name = "ArkxiFloatingSection_" .. tostring(Section.Title),
+			Parent = overlayParent,
+			AnchorPoint = Vector2.new(0, 0),
+			Position = UDim2.new(0, startX, 0, startY),
+			Size = UDim2.new(0, panelW, 0, panelH),
+			BackgroundColor3 = Color3.fromHex("#0C0C0E"),
+			BackgroundTransparency = 0,
+			BorderSizePixel = 0,
+			ClipsDescendants = true,
+			Active = true,
+			ZIndex = FLOATING_ZINDEX,
+			ThemeTag = { BackgroundColor3 = "Background" },
+		}, {
+			New("UICorner", { CornerRadius = UDim.new(0, 12) }),
+			New("UIStroke", {
+				Color = Color3.fromHex("#2E2E33"),
+				Thickness = 1,
+				Transparency = 0.15,
+				ThemeTag = { Color = "Border" },
+			}),
+			panelScale,
+			headerBar,
+			headerDivider,
+			body,
+		})
+
+		local dragModule = Creator.Drag(floatingPanel, { dragHandle }, nil, {
+			Enabled = true,
+			BackgroundAlpha = 0.65,
+			ContentAlpha = 0.45,
+		})
+
+		poppedOut = true
+		popOutState = {
+			panel = floatingPanel,
+			panelScale = panelScale,
+			body = body,
+			titleLabel = titleLabel,
+			dragModule = dragModule,
+			origParent = origParent,
+			origLayoutOrder = origLayoutOrder,
+			origSize = origSize,
+			origPosition = origPosition,
+			origAnchorPoint = origAnchorPoint,
+			origAutomaticSize = origAutomaticSize,
+			origTopVisible = origTopVisible,
+			origContentPos = origContentPos,
+			origContentVisible = origContentVisible,
+			wasOpened = wasOpened,
+		}
+
+		Creator.CancelTweens(Main)
+		Creator.CancelTweens(ChevronRotateTarget)
+		if supportsGroupTransparency(Main.Outline.Content) then
+			Creator.CancelTweens(Main.Outline.Content)
+		end
+
+		Main.Parent = body
+		Main.LayoutOrder = 0
+		Main.AnchorPoint = Vector2.new(0, 0)
+		Main.Position = UDim2.new(0, 0, 0, 0)
+		Main.Size = UDim2.new(1, 0, 0, 0)
+		Main.AutomaticSize = "Y"
+		Main.Outline.Top.Visible = false
+		Main.Outline.Content.Position = UDim2.new(0, 0, 0, 0)
+		Main.Outline.Content.Visible = true
+		setGroupTransparency(Main.Outline.Content, 0)
+		if Section.Expandable then
+			ChevronRotateTarget.Rotation = 180
+		end
+		syncFloatingLayout(true)
+
+		trackPopOutConn(dockButton.MouseButton1Click, function()
+			if not destroyed and poppedOut then
+				Section:Dock()
+			end
+		end)
+
+		local function onHostDestroying()
+			if destroyed or not poppedOut then
+				return
+			end
+			Section:Destroy()
+		end
+
+		trackPopOutConn(floatingPanel.Destroying, onHostDestroying)
+
+		local screenGui = Config.ArkxiUI and Config.ArkxiUI.ScreenGui
+		if screenGui and screenGui.Destroying and screenGui ~= floatingPanel then
+			trackPopOutConn(screenGui.Destroying, onHostDestroying)
+		end
+
+		local winMain = Config.Window and Config.Window.UIElements and Config.Window.UIElements.Main
+		if winMain and winMain.Destroying and winMain ~= screenGui and winMain ~= origParent then
+			trackPopOutConn(winMain.Destroying, onHostDestroying)
+		end
+
+		if origParent and origParent.Destroying and origParent ~= screenGui and origParent ~= overlayParent then
+			trackPopOutConn(origParent.Destroying, onHostDestroying)
+		end
+
+		local scaleObj = Config.ArkxiUI and Config.ArkxiUI.UIScaleObj
+		if scaleObj and scaleObj.GetPropertyChangedSignal then
+			local okSig, sig = pcall(function()
+				return scaleObj:GetPropertyChangedSignal("Scale")
+			end)
+			if okSig and sig then
+				trackPopOutConn(sig, function()
+					if not destroyed and poppedOut then
+						syncFloatingLayout(true)
+					end
+				end)
+			end
+		end
+
+		local okCam, cam = pcall(function()
+			return workspace and workspace.CurrentCamera
+		end)
+		if okCam and cam and cam.GetPropertyChangedSignal then
+			local okVpSig, vpSig = pcall(function()
+				return cam:GetPropertyChangedSignal("ViewportSize")
+			end)
+			if okVpSig and vpSig then
+				trackPopOutConn(vpSig, function()
+					if not destroyed and poppedOut then
+						syncFloatingLayout(true)
+					end
+				end)
+			end
+		end
+
+		return Section
+	end
+
 	function Section:Destroy()
 		if destroyed then
 			return
 		end
 		destroyed = true
+		collapseGen = collapseGen + 1
+		destroyPopOutResources(false)
+		clearAllConns()
 		local snapshot = {}
 		for _, element in next, Section.Elements do
 			table.insert(snapshot, element)
@@ -13766,60 +20678,31 @@ function Element:New(Config)
 				element:Destroy()
 			end
 		end
+		if Icon then
+			pcall(function()
+				Icon:Destroy()
+			end)
+			Icon = nil
+		end
 		if Main then
-			Main:Destroy()
+			pcall(function()
+				Main:Destroy()
+			end)
 		end
 	end
 
-	function Section:Open(IsNotAnim)
-		if destroyed or not Section.Expandable then
-			return
-		end
-		Section.Opened = true
-		local scale = GetUIScale()
-		local targetH = (Main.Outline.Top.AbsoluteSize.Y / scale)
-			+ (Main.Outline.Content.AbsoluteSize.Y / scale)
-			+ 10
-		if IsNotAnim or (Config.ArkxiUI and Config.ArkxiUI.ReducedMotion) then
-			Main.Size = UDim2.new(Main.Size.X.Scale, Main.Size.X.Offset, 0, targetH)
-			ChevronRotateTarget.Rotation = 180
-		else
-			Tween(Main, 0.28, {
-				Size = UDim2.new(Main.Size.X.Scale, Main.Size.X.Offset, 0, targetH),
-			}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-			Tween(ChevronRotateTarget, 0.2, { Rotation = 180 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-		end
-	end
-
-	function Section:Close(IsNotAnim)
-		if destroyed or not Section.Expandable then
-			return
-		end
-		Section.Opened = false
-		local targetH = Main.Outline.Top.AbsoluteSize.Y / GetUIScale()
-		if IsNotAnim or (Config.ArkxiUI and Config.ArkxiUI.ReducedMotion) then
-			Main.Size = UDim2.new(Main.Size.X.Scale, Main.Size.X.Offset, 0, targetH)
-			ChevronRotateTarget.Rotation = 0
-		else
-			Tween(Main, 0.22, {
-				Size = UDim2.new(Main.Size.X.Scale, Main.Size.X.Offset, 0, targetH),
-			}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-			Tween(ChevronRotateTarget, 0.18, { Rotation = 0 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-		end
-	end
-
-	Creator.AddSignal(Main.Outline.Top.MouseButton1Click, function()
-		if Section.Expandable then
-			if Section.Opened then
-				Section:Close()
-			else
-				Section:Open()
-			end
+	trackConn(Main.Outline.Top.MouseButton1Click, function()
+		if Section.Expandable and not poppedOut then
+			Section:ToggleCollapse()
 		end
 	end)
 
-	Creator.AddSignal(Main.Outline.Content.UIListLayout:GetPropertyChangedSignal("AbsoluteContentSize"), function()
+	trackConn(Main.Outline.Content.UIListLayout:GetPropertyChangedSignal("AbsoluteContentSize"), function()
 		if destroyed then
+			return
+		end
+		if poppedOut then
+			syncFloatingLayout(false)
 			return
 		end
 		if Section.Opened then
@@ -13829,20 +20712,25 @@ function Element:New(Config)
 		end
 	end)
 
-	Creator.AddSignal(Main.Destroying, function()
-		destroyed = true
+	trackConn(Main.Destroying, function()
+		if not destroyed then
+			destroyed = true
+			collapseGen = collapseGen + 1
+			destroyPopOutResources(false)
+			clearAllConns()
+		end
 	end)
 
 	task.defer(function()
-		if destroyed or not Main or not Main.Parent then
+		deferredDone = true
+		if destroyed or poppedOut or not Main or not Main.Parent then
 			return
 		end
 		if Section.Expandable then
-			Main.Size = UDim2.new(Main.Size.X.Scale, Main.Size.X.Offset, 0, Main.Outline.Top.AbsoluteSize.Y / GetUIScale())
+			Main.Size = UDim2.new(Main.Size.X.Scale, Main.Size.X.Offset, 0, getHeaderHeight(GetUIScale()))
 			Main.AutomaticSize = "None"
 			Main.Outline.Top.Size = UDim2.new(1, 0, 0, (not DescFrame and Section.HeaderSize or 0))
 			Main.Outline.Top.AutomaticSize = (not Section.Expandable or DescFrame) and "Y" or "None"
-			Main.Outline.Content.Visible = true
 		end
 		if Section.Opened then
 			Section:Open()
@@ -13852,6 +20740,908 @@ function Element:New(Config)
 	end)
 
 	return Section.__type, Section
+end
+
+return Element
+end
+
+__arkxi_mods.defs["src/elements/Tabbox.lua"] = function()
+local Creator = __arkxi_mods.load("src/modules/Creator.lua")
+local Motion = __arkxi_mods.load("src/modules/Motion.lua")
+local New = Creator.New
+local NewRoundFrame = Creator.NewRoundFrame
+local Tween = Creator.Tween
+
+local Element = {}
+
+local TabFactory
+local function getTabFactory()
+	if not TabFactory then
+		TabFactory = __arkxi_mods.load("src/components/window/Tab.lua")
+	end
+	return TabFactory
+end
+
+local function getThemeColor(key, fallbackHex)
+	if Creator.GetThemeProperty and Creator.Theme then
+		local ok, val = pcall(Creator.GetThemeProperty, key, Creator.Theme)
+		if ok and typeof(val) == "Color3" then
+			return val
+		end
+	end
+	return Color3.fromHex(fallbackHex)
+end
+
+local function getThemeNumber(key, fallback)
+	if Creator.GetThemeProperty and Creator.Theme then
+		local ok, val = pcall(Creator.GetThemeProperty, key, Creator.Theme)
+		if ok and type(val) == "number" then
+			return val
+		end
+	end
+	return fallback
+end
+
+local function isReducedMotion(ui)
+	if ui and (ui.ReducedMotion == true or ui.ReducedMotionEnabled == true) then
+		return true
+	end
+	return false
+end
+
+local function setGroupTransparency(obj, val)
+	if obj then
+		pcall(function()
+			obj.GroupTransparency = val
+		end)
+	end
+end
+
+local function cancelPageMotion(obj)
+	if not obj then
+		return
+	end
+	if Creator.CancelTweens then
+		Creator.CancelTweens(obj)
+	end
+	if Motion.Cancel then
+		Motion.Cancel(obj, "Position")
+		Motion.Cancel(obj, "AnchorPoint")
+		Motion.Cancel(obj, "GroupTransparency")
+	end
+end
+
+function Element:New(Config)
+	Config = Config or {}
+	local Window = Config.Window or {}
+	local ElementConfig = Window.ElementConfig or {}
+	local Corner = ElementConfig.UICorner or 10
+	local WellRadius = math.max(Corner - 2, 7)
+	local PillRadius = math.max(Corner - 4, 6)
+	local Gap = (Config.Tab and Config.Tab.Gap) or (Window.NewElements and 1 or 6)
+
+	local hasTitle = Config.Title ~= nil and tostring(Config.Title) ~= ""
+	local hasDesc = Config.Desc ~= nil and tostring(Config.Desc) ~= ""
+
+	local Tabbox = {
+		__type = "Tabbox",
+		Title = Config.Title or nil,
+		Desc = Config.Desc or nil,
+		Tabs = {},
+		UIElements = {},
+		Index = Config.Index,
+	}
+
+	local subTabs = Tabbox.Tabs
+	local state = {
+		_tabGen = 0,
+		SelectedTab = nil,
+		Containers = {},
+	}
+	local destroyed = false
+	local conns = {}
+	local themeObjects = {}
+	local themeConn = nil
+
+	local function trackSignal(sig, fn)
+		if not sig then
+			return nil
+		end
+		local conn = Creator.AddSignal(sig, fn)
+		conns[#conns + 1] = conn
+		return conn
+	end
+
+	local function trackThemeObj(obj)
+		if obj then
+			themeObjects[#themeObjects + 1] = obj
+		end
+		return obj
+	end
+
+	local OutlineFrame, OutlineTable = NewRoundFrame(Corner, "SquircleOutline", {
+		Name = "Outline",
+		Size = UDim2.new(1, 0, 1, 0),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.5, 0),
+		ImageColor3 = getThemeColor("Outline", "#2E2E33"),
+		ImageTransparency = 0.15,
+		Active = false,
+		ZIndex = 2,
+		ThemeTag = { ImageColor3 = "Outline" },
+	}, nil, nil, true)
+	trackThemeObj(OutlineFrame)
+
+	local Main, MainTable = NewRoundFrame(Corner, "Squircle", {
+		Name = "TabboxCard",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		ImageColor3 = getThemeColor("ElementBackground", "#141417"),
+		ImageTransparency = getThemeNumber("ElementBackgroundTransparency", 0),
+		Parent = Config.Parent,
+		ThemeTag = {
+			ImageColor3 = "ElementBackground",
+			ImageTransparency = "ElementBackgroundTransparency",
+		},
+	}, {
+		OutlineFrame,
+	}, nil, true)
+	trackThemeObj(Main)
+
+	local Inner = New("Frame", {
+		Name = "Inner",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		BackgroundTransparency = 1,
+		Parent = Main,
+		ZIndex = 3,
+	}, {
+		New("UIPadding", {
+			PaddingTop = UDim.new(0, 8),
+			PaddingBottom = UDim.new(0, 8),
+			PaddingLeft = UDim.new(0, 10),
+			PaddingRight = UDim.new(0, 10),
+		}),
+		New("UIListLayout", {
+			FillDirection = "Vertical",
+			Padding = UDim.new(0, 8),
+			SortOrder = "LayoutOrder",
+		}),
+	})
+
+	local HeaderFrame = New("Frame", {
+		Name = "Header",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		BackgroundTransparency = 1,
+		Visible = hasTitle or hasDesc,
+		LayoutOrder = 1,
+		Parent = Inner,
+	}, {
+		New("UIListLayout", {
+			FillDirection = "Vertical",
+			Padding = UDim.new(0, 1),
+			SortOrder = "LayoutOrder",
+		}),
+	})
+
+	local TitleLabel = trackThemeObj(New("TextLabel", {
+		Name = "Title",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		BackgroundTransparency = 1,
+		Text = hasTitle and tostring(Tabbox.Title) or "",
+		TextSize = 13.5,
+		TextXAlignment = "Left",
+		TextTruncate = "AtEnd",
+		FontFace = Font.new(Creator.Font, Enum.FontWeight.SemiBold),
+		TextColor3 = getThemeColor("ElementTitle", "#F5F5F7"),
+		ThemeTag = { TextColor3 = "ElementTitle" },
+		Visible = hasTitle,
+		LayoutOrder = 1,
+		Parent = HeaderFrame,
+	}))
+
+	local DescLabel = trackThemeObj(New("TextLabel", {
+		Name = "Desc",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		BackgroundTransparency = 1,
+		Text = hasDesc and tostring(Tabbox.Desc) or "",
+		TextSize = 11.5,
+		TextXAlignment = "Left",
+		TextWrapped = true,
+		FontFace = Font.new(Creator.Font, Enum.FontWeight.Medium),
+		TextColor3 = getThemeColor("ElementDesc", "#A1A1AA"),
+		ThemeTag = { TextColor3 = "ElementDesc" },
+		Visible = hasDesc,
+		LayoutOrder = 2,
+		Parent = HeaderFrame,
+	}))
+
+	local PillWellOutline = trackThemeObj(NewRoundFrame(WellRadius, "SquircleOutline", {
+		Name = "WellOutline",
+		Size = UDim2.new(1, 0, 1, 0),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.5, 0),
+		ImageColor3 = getThemeColor("Outline", "#2E2E33"),
+		ImageTransparency = 0.35,
+		Active = false,
+		ZIndex = 2,
+		ThemeTag = { ImageColor3 = "Outline" },
+	}))
+
+	local PillWell = trackThemeObj(NewRoundFrame(WellRadius, "Squircle", {
+		Name = "TabBar",
+		Size = UDim2.new(1, 0, 0, 38),
+		ImageColor3 = getThemeColor("Background", "#0C0C0E"),
+		ImageTransparency = 0,
+		LayoutOrder = 2,
+		Parent = Inner,
+		ZIndex = 3,
+		ThemeTag = { ImageColor3 = "Background" },
+	}, {
+		New("UISizeConstraint", {
+			MinSize = Vector2.new(0, 36),
+		}),
+		PillWellOutline,
+	}))
+
+	local PillScroll = New("ScrollingFrame", {
+		Name = "TabScroll",
+		Size = UDim2.new(1, 0, 1, 0),
+		BackgroundTransparency = 1,
+		ScrollBarThickness = 0,
+		ElasticBehavior = "Never",
+		CanvasSize = UDim2.new(0, 0, 0, 0),
+		AutomaticCanvasSize = "X",
+		ScrollingDirection = "X",
+		ClipsDescendants = true,
+		ZIndex = 4,
+		Parent = PillWell,
+	}, {
+		New("UIPadding", {
+			PaddingTop = UDim.new(0, 3),
+			PaddingBottom = UDim.new(0, 3),
+			PaddingLeft = UDim.new(0, 3),
+			PaddingRight = UDim.new(0, 3),
+		}),
+		New("UIListLayout", {
+			FillDirection = "Horizontal",
+			HorizontalAlignment = "Left",
+			VerticalAlignment = "Center",
+			Padding = UDim.new(0, 4),
+			SortOrder = "LayoutOrder",
+		}),
+	})
+
+	local PagesHolder = New("Frame", {
+		Name = "Pages",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = "Y",
+		BackgroundTransparency = 1,
+		ClipsDescendants = true,
+		LayoutOrder = 3,
+		ZIndex = 3,
+		Parent = Inner,
+	})
+
+	local function refreshHeaderVisibility()
+		local tOk = Tabbox.Title ~= nil and tostring(Tabbox.Title) ~= ""
+		local dOk = Tabbox.Desc ~= nil and tostring(Tabbox.Desc) ~= ""
+		TitleLabel.Visible = tOk
+		DescLabel.Visible = dOk
+		HeaderFrame.Visible = tOk or dOk
+	end
+
+	local function applyPillVisual(subTab, isTarget, isInstant, dur)
+		local ui = subTab.UIElements
+		if not ui then
+			return
+		end
+		if ui.Background then
+			local bgKey = isTarget and "TabBackgroundActive" or "TabBackgroundHover"
+			local bgTrans = isTarget and getThemeNumber("TabBackgroundActiveTransparency", 0) or 1
+			local bgColor = getThemeColor(bgKey, isTarget and "#222226" or "#1C1C20")
+			if Creator.AddThemeObject then
+				Creator.AddThemeObject(ui.Background, { ImageColor3 = bgKey }, true)
+			end
+			if isInstant then
+				if Creator.CancelTweens then
+					Creator.CancelTweens(ui.Background)
+				end
+				ui.Background.ImageColor3 = bgColor
+				ui.Background.ImageTransparency = bgTrans
+			else
+				Tween(ui.Background, dur, {
+					ImageColor3 = bgColor,
+					ImageTransparency = bgTrans,
+				}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			end
+		end
+		if ui.Outline then
+			local outTrans = isTarget and 0.12 or 1
+			if isInstant then
+				if Creator.CancelTweens then
+					Creator.CancelTweens(ui.Outline)
+				end
+				ui.Outline.ImageTransparency = outTrans
+			else
+				Tween(ui.Outline, dur, {
+					ImageTransparency = outTrans,
+				}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			end
+		end
+		if ui.Label then
+			local textKey = isTarget and "Text" or "TextSecondary"
+			local textTransKey = isTarget and "TabTextTransparencyActive" or "TabTextTransparency"
+			if isInstant then
+				if Creator.CancelTweens then
+					Creator.CancelTweens(ui.Label)
+				end
+				if Creator.AddThemeObject then
+					Creator.AddThemeObject(ui.Label, {
+						TextColor3 = textKey,
+						TextTransparency = textTransKey,
+					}, true)
+				end
+				ui.Label.TextColor3 = getThemeColor(textKey, isTarget and "#F5F5F7" or "#A1A1AA")
+				ui.Label.TextTransparency = getThemeNumber(textTransKey, isTarget and 0 or 0.3)
+			else
+				Creator.SetThemeTag(ui.Label, {
+					TextColor3 = textKey,
+					TextTransparency = textTransKey,
+				}, dur)
+			end
+		end
+		if ui.Icon and not subTab.IconColor then
+			local iconTransKey = isTarget and "TabIconTransparencyActive" or "TabIconTransparency"
+			if isInstant then
+				if Creator.CancelTweens then
+					Creator.CancelTweens(ui.Icon)
+				end
+				if Creator.AddThemeObject then
+					Creator.AddThemeObject(ui.Icon, {
+						ImageTransparency = iconTransKey,
+					}, true)
+				end
+				ui.Icon.ImageTransparency = getThemeNumber(iconTransKey, isTarget and 0.1 or 0.4)
+			else
+				Creator.SetThemeTag(ui.Icon, {
+					ImageTransparency = iconTransKey,
+				}, dur)
+			end
+		end
+	end
+
+	local function resolveTabIndex(idxOrTitle)
+		if type(idxOrTitle) == "number" then
+			if subTabs[idxOrTitle] then
+				return idxOrTitle
+			end
+			return nil
+		end
+		if type(idxOrTitle) == "table" and type(idxOrTitle.Index) == "number" and subTabs[idxOrTitle.Index] == idxOrTitle then
+			return idxOrTitle.Index
+		end
+		if type(idxOrTitle) == "string" then
+			for i = 1, #subTabs do
+				if subTabs[i].Title == idxOrTitle then
+					return i
+				end
+			end
+			local low = string.lower(idxOrTitle)
+			for i = 1, #subTabs do
+				if string.lower(tostring(subTabs[i].Title or "")) == low then
+					return i
+				end
+			end
+		end
+		return nil
+	end
+
+	function Tabbox:SelectTab(idxOrTitle)
+		if destroyed then
+			return nil
+		end
+		local idx = resolveTabIndex(idxOrTitle)
+		if not idx then
+			return nil
+		end
+		local targetTab = subTabs[idx]
+		if not targetTab or targetTab.Locked then
+			return nil
+		end
+
+		local prevIdx = state.SelectedTab
+		local isInstant = isReducedMotion(Config.ArkxiUI) or Motion.IsReduced() or (prevIdx == nil)
+		local dur = isInstant and 0 or 0.18
+
+		for i = 1, #subTabs do
+			local t = subTabs[i]
+			if not t.Locked then
+				local isTarget = (i == idx)
+				t.Selected = isTarget
+				applyPillVisual(t, isTarget, isInstant, dur)
+			end
+		end
+
+		getTabFactory().AnimateSwitch(state, idx, targetTab.UIElements.Page, {
+			prevIdx = prevIdx,
+			instant = isInstant,
+			reducedMotion = isReducedMotion(Config.ArkxiUI),
+		})
+
+		return targetTab
+	end
+
+	local function createSubTab(cfg, skipAutoSelect)
+		if destroyed then
+			return nil
+		end
+		if type(cfg) == "string" then
+			cfg = { Title = cfg }
+		elseif type(cfg) ~= "table" then
+			cfg = {}
+		end
+
+		local idx = #subTabs + 1
+		local title = cfg.Title or cfg.Name or cfg.Text or ("Tab " .. tostring(idx))
+		local locked = cfg.Locked == true
+
+		local pillBg = trackThemeObj(NewRoundFrame(PillRadius, "Squircle", {
+			Name = "Bg",
+			Size = UDim2.new(1, 0, 1, 0),
+			ImageColor3 = getThemeColor("TabBackgroundHover", "#1C1C20"),
+			ImageTransparency = 1,
+			ZIndex = 4,
+			ThemeTag = { ImageColor3 = "TabBackgroundHover" },
+		}))
+
+		local pillOutline = trackThemeObj(NewRoundFrame(PillRadius, "SquircleOutline", {
+			Name = "Outline",
+			Size = UDim2.new(1, 0, 1, 0),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0.5, 0, 0.5, 0),
+			ImageColor3 = getThemeColor("ControlBorder", "#36363D"),
+			ImageTransparency = 1,
+			Active = false,
+			ZIndex = 5,
+			ThemeTag = { ImageColor3 = "ControlBorder" },
+		}))
+
+		local pillIcon
+		if cfg.Icon and cfg.Icon ~= "" then
+			local iconImg, rectSize, rectOffset
+			if Creator.Icon then
+				local okIcon, iconData = pcall(Creator.Icon, cfg.Icon)
+				if okIcon and iconData and iconData[1] and iconData[1] ~= "" then
+					iconImg = iconData[1]
+					rectSize = (iconData[2] and iconData[2].ImageRectSize) or Vector2.new(0, 0)
+					rectOffset = (iconData[2] and iconData[2].ImageRectPosition) or Vector2.new(0, 0)
+				end
+			end
+			if not iconImg and type(cfg.Icon) == "string" and (cfg.Icon:find("rbxassetid://") or cfg.Icon:find("rbxasset://")) then
+				iconImg = cfg.Icon
+			end
+			if iconImg then
+				pillIcon = trackThemeObj(New("ImageLabel", {
+					Name = "Icon",
+					Image = iconImg,
+					ImageRectSize = rectSize or Vector2.new(0, 0),
+					ImageRectOffset = rectOffset or Vector2.new(0, 0),
+					Size = UDim2.new(0, 14, 0, 14),
+					BackgroundTransparency = 1,
+					ImageColor3 = cfg.IconColor or getThemeColor("TabIcon", "#D4D4D8"),
+					ImageTransparency = locked and 0.72 or 0.4,
+					LayoutOrder = 1,
+					ZIndex = 6,
+					ThemeTag = (not cfg.IconColor) and { ImageColor3 = "TabIcon" } or nil,
+				}))
+			end
+		end
+
+		local pillLabel = trackThemeObj(New("TextLabel", {
+			Name = "Label",
+			Size = UDim2.new(0, 0, 1, 0),
+			AutomaticSize = "X",
+			BackgroundTransparency = 1,
+			Text = tostring(title),
+			TextSize = 12.5,
+			TextXAlignment = "Center",
+			FontFace = Font.new(Creator.Font, Enum.FontWeight.Medium),
+			TextColor3 = getThemeColor("TextSecondary", "#A1A1AA"),
+			TextTransparency = locked and 0.72 or 0.3,
+			LayoutOrder = 2,
+			ZIndex = 6,
+			ThemeTag = { TextColor3 = "TextSecondary" },
+		}))
+
+		local pillContent = New("Frame", {
+			Name = "Content",
+			Size = UDim2.new(0, 0, 1, 0),
+			AutomaticSize = "X",
+			BackgroundTransparency = 1,
+			ZIndex = 6,
+		}, {
+			New("UIPadding", {
+				PaddingLeft = UDim.new(0, 12),
+				PaddingRight = UDim.new(0, 12),
+			}),
+			New("UIListLayout", {
+				FillDirection = "Horizontal",
+				HorizontalAlignment = "Center",
+				VerticalAlignment = "Center",
+				Padding = UDim.new(0, 5),
+				SortOrder = "LayoutOrder",
+			}),
+			pillIcon,
+			pillLabel,
+		})
+
+		local pillBtn = New("TextButton", {
+			Name = "TabPill_" .. tostring(idx),
+			Size = UDim2.new(0, 0, 0, 32),
+			AutomaticSize = "X",
+			BackgroundTransparency = 1,
+			Text = "",
+			AutoButtonColor = false,
+			LayoutOrder = idx,
+			ZIndex = 4,
+			Parent = PillScroll,
+		}, {
+			New("UISizeConstraint", {
+				MinSize = Vector2.new(44, 32),
+			}),
+			pillBg,
+			pillOutline,
+			pillContent,
+		})
+
+		local pageContent = New("Frame", {
+			Name = "Content",
+			Size = UDim2.new(1, 0, 0, 0),
+			AutomaticSize = "Y",
+			BackgroundTransparency = 1,
+			ZIndex = 5,
+		}, {
+			New("UIListLayout", {
+				FillDirection = "Vertical",
+				HorizontalAlignment = "Center",
+				Padding = UDim.new(0, Gap),
+				SortOrder = "LayoutOrder",
+			}),
+		})
+
+		local okCanvas, pageFrame = pcall(function()
+			return New("CanvasGroup", {
+				Name = "Page_" .. tostring(idx),
+				Size = UDim2.new(1, 0, 0, 0),
+				AutomaticSize = "Y",
+				Position = UDim2.new(0, 0, 0, 0),
+				AnchorPoint = Vector2.new(0, 0),
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+				Visible = false,
+				ZIndex = 5,
+				Parent = PagesHolder,
+			}, {
+				pageContent,
+			})
+		end)
+		if not okCanvas or not pageFrame then
+			pageFrame = New("Frame", {
+				Name = "Page_" .. tostring(idx),
+				Size = UDim2.new(1, 0, 0, 0),
+				AutomaticSize = "Y",
+				Position = UDim2.new(0, 0, 0, 0),
+				AnchorPoint = Vector2.new(0, 0),
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+				Visible = false,
+				ZIndex = 5,
+				Parent = PagesHolder,
+			}, {
+				pageContent,
+			})
+		end
+		setGroupTransparency(pageFrame, 0)
+
+		local subTab = {
+			__type = "SubTab",
+			Title = tostring(title),
+			Icon = cfg.Icon,
+			IconColor = cfg.IconColor,
+			IconThemed = cfg.IconThemed,
+			Locked = locked,
+			Selected = false,
+			Index = idx,
+			Elements = {},
+			ContainerFrame = pageContent,
+			UIElements = {
+				Main = pillBtn,
+				Background = pillBg,
+				Outline = pillOutline,
+				Label = pillLabel,
+				Icon = pillIcon,
+				Page = pageFrame,
+				Content = pageContent,
+			},
+		}
+
+		function subTab:Select()
+			return Tabbox:SelectTab(subTab.Index)
+		end
+
+		subTabs[idx] = subTab
+		state.Containers[idx] = pageFrame
+
+		if Config.ElementsModule and Config.ElementsModule.Load then
+			Config.ElementsModule.Load(
+				subTab,
+				pageContent,
+				Config.ElementsModule.Elements,
+				Config.Window,
+				Config.ArkxiUI,
+				nil,
+				Config.ElementsModule,
+				Config.UIScale,
+				Config.Tab
+			)
+		end
+
+		trackSignal(pillBtn.MouseButton1Click, function()
+			if not destroyed and not subTab.Locked then
+				Tabbox:SelectTab(subTab.Index)
+			end
+		end)
+		trackSignal(pillBtn.MouseEnter, function()
+			if not destroyed and not subTab.Locked and not subTab.Selected then
+				local d = (isReducedMotion(Config.ArkxiUI) or Motion.IsReduced()) and 0 or 0.1
+				if d <= 0 then
+					pillBg.ImageColor3 = getThemeColor("TabBackgroundHover", "#1C1C20")
+					pillBg.ImageTransparency = 0
+				else
+					Tween(pillBg, d, {
+						ImageColor3 = getThemeColor("TabBackgroundHover", "#1C1C20"),
+						ImageTransparency = 0,
+					}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+				end
+			end
+		end)
+		trackSignal(pillBtn.MouseLeave, function()
+			if not destroyed and not subTab.Locked and not subTab.Selected then
+				local d = (isReducedMotion(Config.ArkxiUI) or Motion.IsReduced()) and 0 or 0.1
+				if d <= 0 then
+					pillBg.ImageTransparency = 1
+				else
+					Tween(pillBg, d, {
+						ImageTransparency = 1,
+					}, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+				end
+			end
+		end)
+
+		if not skipAutoSelect and state.SelectedTab == nil and not subTab.Locked then
+			Tabbox:SelectTab(idx)
+		end
+
+		return subTab
+	end
+
+	function Tabbox:Tab(cfg)
+		return createSubTab(cfg, false)
+	end
+	Tabbox.AddTab = Tabbox.Tab
+	Tabbox.CreateTab = Tabbox.Tab
+
+	function Tabbox:GetCurrentTab()
+		if state.SelectedTab then
+			return subTabs[state.SelectedTab]
+		end
+		return nil
+	end
+
+	function Tabbox:GetTabs()
+		local copy = {}
+		for i = 1, #subTabs do
+			copy[i] = subTabs[i]
+		end
+		return copy
+	end
+
+	function Tabbox:SetTitle(t)
+		if destroyed then
+			return Tabbox
+		end
+		Tabbox.Title = t
+		TitleLabel.Text = (t ~= nil) and tostring(t) or ""
+		refreshHeaderVisibility()
+		return Tabbox
+	end
+
+	function Tabbox:SetDesc(d)
+		if destroyed then
+			return Tabbox
+		end
+		Tabbox.Desc = d
+		DescLabel.Text = (d ~= nil) and tostring(d) or ""
+		refreshHeaderVisibility()
+		return Tabbox
+	end
+
+	local function cleanup()
+		if destroyed then
+			return
+		end
+		destroyed = true
+		state._tabGen = (state._tabGen or 0) + 1
+		if themeConn and themeConn.Disconnect then
+			themeConn:Disconnect()
+			themeConn = nil
+		end
+		for i = #conns, 1, -1 do
+			local c = conns[i]
+			conns[i] = nil
+			if Creator.RemoveSignal then
+				Creator.RemoveSignal(c)
+			elseif c and c.Disconnect then
+				pcall(function() c:Disconnect() end)
+			end
+		end
+		for i = 1, #subTabs do
+			local t = subTabs[i]
+			if t and t.UIElements then
+				local ui = t.UIElements
+				cancelPageMotion(ui.Page)
+				if Creator.CancelTweens then
+					if ui.Background then Creator.CancelTweens(ui.Background) end
+					if ui.Outline then Creator.CancelTweens(ui.Outline) end
+					if ui.Label then Creator.CancelTweens(ui.Label) end
+					if ui.Icon then Creator.CancelTweens(ui.Icon) end
+				end
+			end
+			if t and t.Elements then
+				for j = #t.Elements, 1, -1 do
+					local el = t.Elements[j]
+					if el and el.Destroy then
+						pcall(el.Destroy, el)
+					end
+				end
+			end
+		end
+		if OutlineFrame and Creator.CancelTweens then
+			Creator.CancelTweens(OutlineFrame)
+		end
+		if Creator.Objects then
+			for i = #themeObjects, 1, -1 do
+				local obj = themeObjects[i]
+				themeObjects[i] = nil
+				if obj then
+					Creator.Objects[obj] = nil
+				end
+			end
+		end
+		for i = #subTabs, 1, -1 do
+			subTabs[i] = nil
+		end
+		for k in next, state.Containers do
+			state.Containers[k] = nil
+		end
+		state.SelectedTab = nil
+	end
+
+	local setTitleImpl = Tabbox.SetTitle
+	local setDescImpl = Tabbox.SetDesc
+	local TabboxFrame
+	TabboxFrame = {
+		UIElements = {
+			Main = Main,
+			Header = HeaderFrame,
+			Title = TitleLabel,
+			Desc = DescLabel,
+			TabBar = PillWell,
+			TabScroll = PillScroll,
+			Pages = PagesHolder,
+		},
+		Index = Config.Index,
+		SetTitle = function(_, t)
+			return setTitleImpl(Tabbox, t)
+		end,
+		SetDesc = function(_, d)
+			return setDescImpl(Tabbox, d)
+		end,
+		Highlight = function()
+			if destroyed or not OutlineFrame then
+				return
+			end
+			local origColor = getThemeColor("Outline", "#2E2E33")
+			local flashColor = getThemeColor("Text", "#F5F5F7")
+			OutlineFrame.ImageColor3 = flashColor
+			OutlineFrame.ImageTransparency = 0
+			if not isReducedMotion(Config.ArkxiUI) and not Motion.IsReduced() then
+				Tween(OutlineFrame, 0.35, { ImageColor3 = origColor, ImageTransparency = 0.15 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			else
+				OutlineFrame.ImageColor3 = origColor
+				OutlineFrame.ImageTransparency = 0.15
+			end
+		end,
+		Destroy = function()
+			cleanup()
+			if Main then
+				pcall(function() Main:Destroy() end)
+			end
+		end,
+		UpdateShape = function(containerTbl)
+			if not Window.NewElements or not containerTbl or not containerTbl.Elements then
+				return
+			end
+			local newShape = Creator:GetElementPosition(
+				containerTbl.Elements,
+				TabboxFrame.Index or Tabbox.Index,
+				Config.ParentConfig and Config.ParentConfig.ParentTable and (Config.ParentConfig.ParentTable.__type == "HStack" or Config.ParentConfig.ParentTable.__type == "Group")
+			)
+			if newShape then
+				if MainTable and MainTable.SetType then
+					MainTable:SetType(newShape)
+				end
+				if OutlineTable and OutlineTable.SetType then
+					local outShape = (newShape == "Squircle-TL-TR" and "Squircle-TL-TR-Outline")
+						or (newShape == "Squircle-BL-BR" and "Squircle-BL-BR-Outline")
+						or ((newShape == "Square" or newShape == "SquircleH-TL-TR" or newShape == "SquircleH-BL-BR") and "Square-Outline")
+						or "SquircleOutline"
+					OutlineTable:SetType(outShape)
+				end
+			end
+		end,
+	}
+
+	function Tabbox:Destroy()
+		TabboxFrame:Destroy()
+	end
+
+	themeConn = Creator:OnThemeChange(function()
+		if destroyed or not Main or not Main.Parent then
+			cleanup()
+			return
+		end
+		for i = 1, #subTabs do
+			local t = subTabs[i]
+			if t and not t.Locked then
+				applyPillVisual(t, t.Selected == true, true, 0)
+			end
+		end
+	end)
+
+	trackSignal(Main.Destroying, cleanup)
+
+	local defaultSpec = Config.DefaultTab
+	if defaultSpec == nil then
+		defaultSpec = Config.Selected
+	end
+	if type(Config.Tabs) == "table" and #Config.Tabs > 0 then
+		for i = 1, #Config.Tabs do
+			createSubTab(Config.Tabs[i], true)
+		end
+		local selected = nil
+		if defaultSpec ~= nil then
+			selected = Tabbox:SelectTab(defaultSpec)
+		end
+		if not selected then
+			for i = 1, #subTabs do
+				if not subTabs[i].Locked then
+					Tabbox:SelectTab(i)
+					break
+				end
+			end
+		end
+	end
+
+	Tabbox.TabboxFrame = TabboxFrame
+	Tabbox.UIElements = TabboxFrame.UIElements
+	Tabbox.ElementFrame = Main
+
+	return Tabbox.__type, Tabbox
 end
 
 return Element
@@ -14565,7 +22355,14 @@ return {
 		Dropdown = __arkxi_mods.load("src/elements/Dropdown.lua"),
 		Code = __arkxi_mods.load("src/elements/Code.lua"),
 		Colorpicker = __arkxi_mods.load("src/elements/Colorpicker.lua"),
+		Status = __arkxi_mods.load("src/elements/Status.lua"),
+		Log = __arkxi_mods.load("src/elements/Log.lua"),
+		ButtonRow = __arkxi_mods.load("src/elements/ButtonRow.lua"),
+		ThemeManager = __arkxi_mods.load("src/elements/ThemeManager.lua"),
+		ConfigManager = __arkxi_mods.load("src/elements/ConfigManager.lua"),
+		SettingsPanel = __arkxi_mods.load("src/elements/SettingsPanel.lua"),
 		Section = __arkxi_mods.load("src/elements/Section.lua"),
+		Tabbox = __arkxi_mods.load("src/elements/Tabbox.lua"),
 		Divider = __arkxi_mods.load("src/elements/Divider.lua"),
 		Space = __arkxi_mods.load("src/elements/Space.lua"),
 		Image = __arkxi_mods.load("src/elements/Image.lua"),
@@ -14753,6 +22550,195 @@ local function getLiveScale(Window, fallback)
 		return fallback
 	end
 	return 1
+end
+
+local function supportsGroupTransparency(obj)
+	if not obj then
+		return false
+	end
+	local ok, isCg = pcall(function()
+		return obj:IsA("CanvasGroup")
+	end)
+	if ok and isCg then
+		return true
+	end
+	local okProp, val = pcall(function()
+		return obj.GroupTransparency
+	end)
+	return okProp and val ~= nil
+end
+
+local function setGroupTransparency(obj, val)
+	if obj then
+		pcall(function()
+			obj.GroupTransparency = val
+		end)
+	end
+end
+
+local function cancelContainerMotion(container)
+	if not container then
+		return
+	end
+	if Creator.CancelTweens then
+		Creator.CancelTweens(container)
+	end
+	if Motion.Cancel then
+		Motion.Cancel(container, "Position")
+		Motion.Cancel(container, "AnchorPoint")
+		Motion.Cancel(container, "GroupTransparency")
+	end
+end
+
+function TabFactory.AnimateSwitch(state, nextIdx, nextContainer, opts)
+	opts = opts or {}
+	local prevIdx = opts.prevIdx
+	if prevIdx == nil then
+		prevIdx = state.SelectedTab
+	end
+	local isSame = (prevIdx == nextIdx)
+	local dir = opts.dir
+	if dir == nil then
+		dir = (prevIdx ~= nil and type(nextIdx) == "number" and type(prevIdx) == "number" and nextIdx < prevIdx) and -1 or 1
+	end
+
+	local myGen
+	if opts.gen ~= nil then
+		myGen = opts.gen
+		state._tabGen = myGen
+	else
+		state._tabGen = (state._tabGen or 0) + 1
+		myGen = state._tabGen
+	end
+	state.SelectedTab = nextIdx
+
+	local isInstant = (opts.instant == true)
+		or (opts.reducedMotion == true)
+		or Motion.IsReduced()
+		or (prevIdx == nil)
+
+	local containers = state.Containers or {}
+	local baseZ = opts.baseZIndex or 5
+	local activeZ = opts.activeZIndex or (baseZ + 1)
+	local prevContainer = (prevIdx ~= nil and not isSame) and containers[prevIdx] or nil
+	local activeContainer = nextContainer or containers[nextIdx]
+
+	-- Immediately hide any older outgoing containers so at most 2 are ever visible
+	for idx, ContainerObject in next, containers do
+		if idx ~= nextIdx and ContainerObject ~= activeContainer and not (not isInstant and idx == prevIdx and ContainerObject == prevContainer) then
+			cancelContainerMotion(ContainerObject)
+			setGroupTransparency(ContainerObject, 0)
+			ContainerObject.Position = UDim2.new(0, 0, 0, 0)
+			ContainerObject.AnchorPoint = Vector2.new(0, 0)
+			ContainerObject.ZIndex = baseZ
+			ContainerObject.Visible = false
+		end
+	end
+
+	local function fireSettled()
+		if opts.onSettled and state._tabGen == myGen then
+			opts.onSettled(myGen)
+		end
+	end
+
+	if prevContainer and prevContainer ~= activeContainer and not isInstant then
+		cancelContainerMotion(prevContainer)
+		prevContainer.ZIndex = baseZ
+		local prevHasCg = supportsGroupTransparency(prevContainer)
+		local outProps = { Position = UDim2.new(0, 0, 0, -14 * dir) }
+		if prevHasCg then
+			outProps.GroupTransparency = 1
+		end
+		local outDone = false
+		local function hideOutgoing()
+			if outDone then
+				return
+			end
+			outDone = true
+			if state._tabGen == myGen and prevContainer and prevContainer.Parent and state.SelectedTab ~= prevIdx then
+				prevContainer.Visible = false
+				setGroupTransparency(prevContainer, 0)
+				prevContainer.Position = UDim2.new(0, 0, 0, 0)
+				prevContainer.AnchorPoint = Vector2.new(0, 0)
+			end
+		end
+		local twOut = Tween(prevContainer, 0.14, outProps, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+		local hooked = false
+		if twOut and twOut.Completed then
+			hooked = pcall(function()
+				local c
+				c = twOut.Completed:Connect(function()
+					if c then
+						pcall(function() c:Disconnect() end)
+						c = nil
+					end
+					hideOutgoing()
+				end)
+			end)
+		end
+		if twOut and twOut.Play then
+			twOut:Play()
+		end
+		if not hooked then
+			hideOutgoing()
+		end
+	end
+
+	if activeContainer then
+		cancelContainerMotion(activeContainer)
+		activeContainer.ZIndex = activeZ
+		activeContainer.Visible = true
+		if opts.onBeforeShow then
+			opts.onBeforeShow(activeContainer, myGen)
+		end
+		if isInstant or isSame then
+			setGroupTransparency(activeContainer, 0)
+			activeContainer.Position = UDim2.new(0, 0, 0, 0)
+			activeContainer.AnchorPoint = Vector2.new(0, 0)
+			fireSettled()
+		else
+			local hasCg = supportsGroupTransparency(activeContainer)
+			setGroupTransparency(activeContainer, hasCg and 1 or 0)
+			activeContainer.Position = UDim2.new(0, 0, 0, 16 * dir)
+			activeContainer.AnchorPoint = Vector2.new(0, 0)
+			if hasCg then
+				local twIn = Tween(activeContainer, 0.22, { GroupTransparency = 0 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+				if twIn and twIn.Completed then
+					pcall(function()
+						local c
+						c = twIn.Completed:Connect(function()
+							if c then
+								pcall(function() c:Disconnect() end)
+								c = nil
+							end
+							if state._tabGen == myGen and activeContainer and activeContainer.Parent then
+								setGroupTransparency(activeContainer, 0)
+							end
+						end)
+					end)
+				end
+				if twIn and twIn.Play then
+					twIn:Play()
+				end
+			end
+			Motion.Spring(activeContainer, "Position", UDim2.new(0, 0, 0, 0), {
+				response = 0.28,
+				damping = 0.84,
+				onComplete = function()
+					if state._tabGen == myGen and activeContainer and activeContainer.Parent then
+						activeContainer.Position = UDim2.new(0, 0, 0, 0)
+						activeContainer.AnchorPoint = Vector2.new(0, 0)
+						setGroupTransparency(activeContainer, 0)
+						fireSettled()
+					end
+				end,
+			})
+		end
+	else
+		fireSettled()
+	end
+
+	return myGen, dir
 end
 
 local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
@@ -14991,13 +22977,7 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 			}),
 		})
 
-		Tab.UIElements.ContainerFrameCanvas = New("Frame", {
-			Size = UDim2.new(1, 0, 1, 0),
-			BackgroundTransparency = 1,
-			Visible = false,
-			Parent = Window.UIElements.MainBar,
-			ZIndex = 5,
-		}, {
+		local canvasChildren = {
 			Tab.UIElements.ContainerFrame,
 			New("Frame", {
 				Name = "TopEdgeScrim",
@@ -15088,7 +23068,34 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 				Position = UDim2.new(0, 0, 0, ((Window.UIPadding * 2.4) + 12)),
 				Visible = Tab.ShowTabTitle or false,
 			}),
-		})
+		}
+
+		local okCanvas, canvasInst = pcall(function()
+			return New("CanvasGroup", {
+				Size = UDim2.new(1, 0, 1, 0),
+				Position = UDim2.new(0, 0, 0, 0),
+				AnchorPoint = Vector2.new(0, 0),
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+				Visible = false,
+				Parent = Window.UIElements.MainBar,
+				ZIndex = 5,
+			}, canvasChildren)
+		end)
+		if not okCanvas or not canvasInst then
+			canvasInst = New("Frame", {
+				Size = UDim2.new(1, 0, 1, 0),
+				Position = UDim2.new(0, 0, 0, 0),
+				AnchorPoint = Vector2.new(0, 0),
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+				Visible = false,
+				Parent = Window.UIElements.MainBar,
+				ZIndex = 5,
+			}, canvasChildren)
+		end
+		setGroupTransparency(canvasInst, 0)
+		Tab.UIElements.ContainerFrameCanvas = canvasInst
 
 		TabModule.Containers[TabIndex] = Tab.UIElements.ContainerFrameCanvas
 		TabModule.Tabs[TabIndex] = Tab
@@ -15377,11 +23384,10 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 		if not targetTab or targetTab.Locked then
 			return
 		end
-		TabModule._tabGen = (TabModule._tabGen or 0) + 1
-		local myGen = TabModule._tabGen
-		TabModule.SelectedTab = TabIndex
+		local prevIdx = TabModule.SelectedTab
 
 		local dur = getDur(0.18)
+		local isInstant = (dur <= 0) or Motion.IsReduced() or (prevIdx == nil)
 		for _, TabObject in next, TabModule.Tabs do
 			if not TabObject.Locked then
 				local isTarget = (TabObject == targetTab)
@@ -15416,7 +23422,7 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 				local targetY = mainPos.Y - (parentPos and parentPos.Y or 0)
 				local curX = bar.Position and bar.Position.X
 				local nextPos = UDim2.new(curX and curX.Scale or 0, curX and curX.Offset or 0, 0, targetY)
-				if dur <= 0 or Motion.IsReduced() then
+				if isInstant then
 					bar.Position = nextPos
 					bar.Visible = true
 				else
@@ -15426,42 +23432,22 @@ local function createTabController(Window, ArkxiUI, ToolTipParent, TabHighlight)
 			end
 		end
 
-		for idx, ContainerObject in next, TabModule.Containers do
-			if idx ~= TabIndex then
-				if Motion.Cancel then
-					Motion.Cancel(ContainerObject, "AnchorPoint")
+		TabFactory.AnimateSwitch(TabModule, TabIndex, TabModule.Containers[TabIndex], {
+			prevIdx = prevIdx,
+			instant = isInstant,
+			reducedMotion = (dur <= 0),
+			onBeforeShow = function(activeContainer)
+				local topScrim = activeContainer:FindFirstChild("TopEdgeScrim")
+				local botScrim = activeContainer:FindFirstChild("BottomEdgeScrim")
+				local scroller = targetTab.UIElements and targetTab.UIElements.ContainerFrame
+				if scroller and (topScrim or botScrim) then
+					local yPos = (scroller.CanvasPosition and scroller.CanvasPosition.Y) or 0
+					if topScrim then topScrim.BackgroundTransparency = yPos > 4 and 0.14 or 1 end
+					local maxY = math.max(0, (scroller.AbsoluteCanvasSize and scroller.AbsoluteCanvasSize.Y or 0) - (scroller.AbsoluteSize and scroller.AbsoluteSize.Y or 0))
+					if botScrim then botScrim.BackgroundTransparency = (maxY > 4 and yPos < maxY - 4) and 0.20 or 1 end
 				end
-				ContainerObject.AnchorPoint = Vector2.new(0, 0.03)
-				ContainerObject.Visible = false
-			end
-		end
-		local activeContainer = TabModule.Containers[TabIndex]
-		if activeContainer then
-			activeContainer.Visible = true
-			local topScrim = activeContainer:FindFirstChild("TopEdgeScrim")
-			local botScrim = activeContainer:FindFirstChild("BottomEdgeScrim")
-			local scroller = targetTab.UIElements and targetTab.UIElements.ContainerFrame
-			if scroller and (topScrim or botScrim) then
-				local yPos = (scroller.CanvasPosition and scroller.CanvasPosition.Y) or 0
-				if topScrim then topScrim.BackgroundTransparency = yPos > 4 and 0.14 or 1 end
-				local maxY = math.max(0, (scroller.AbsoluteCanvasSize and scroller.AbsoluteCanvasSize.Y or 0) - (scroller.AbsoluteSize and scroller.AbsoluteSize.Y or 0))
-				if botScrim then botScrim.BackgroundTransparency = (maxY > 4 and yPos < maxY - 4) and 0.20 or 1 end
-			end
-			if dur <= 0 or Motion.IsReduced() then
-				activeContainer.AnchorPoint = Vector2.new(0, 0)
-			else
-				activeContainer.AnchorPoint = Vector2.new(0, 0.028)
-				Motion.Spring(activeContainer, "AnchorPoint", Vector2.new(0, 0), {
-					response = 0.26,
-					damping = 0.85,
-					onComplete = function()
-						if TabModule._tabGen == myGen and activeContainer and activeContainer.Parent then
-							activeContainer.AnchorPoint = Vector2.new(0, 0)
-						end
-					end,
-				})
-			end
-		end
+			end,
+		})
 
 		if TabModule.OnChangeFunc then
 			TabModule.OnChangeFunc(TabIndex)
@@ -16386,6 +24372,7 @@ end
 local Acrylic = __arkxi_mods.load("src/utils/Acrylic/Init.lua")
 
 local Creator = __arkxi_mods.load("src/modules/Creator.lua")
+local DynamicShapeModule = __arkxi_mods.load("src/modules/DynamicShape.lua")
 local New = Creator.New
 local Tween = Creator.Tween
 
@@ -16399,7 +24386,68 @@ local ConfigManager = __arkxi_mods.load("src/config/Init.lua")
 
 local Notified = false
 
+local function normalizeDragStyle(style)
+	local list = Creator.DragStyles
+	if type(style) == "string" and type(list) == "table" then
+		for _, valid in ipairs(list) do
+			if valid == style then
+				return valid
+			end
+		end
+	end
+	return "Off"
+end
+
+local function normalizeDensity(mode)
+	if mode == "Compact" or mode == "Default" or mode == "Comfortable" then
+		return mode
+	end
+	return "Default"
+end
+
 return function(Config)
+	if Config.ArkxiUI and Config.ArkxiUI.DragStyles == nil then
+		Config.ArkxiUI.DragStyles = Creator.DragStyles
+	end
+
+	if Config.Roundness ~= nil then
+		DynamicShapeModule:SetRoundness(Config.Roundness)
+	end
+	local initialRoundness = DynamicShapeModule:GetRoundness()
+
+	local isNewElements = Config.NewElements ~= false
+	local densityMode = normalizeDensity(Config.Density)
+	local densityPresets = {
+		Compact = {
+			Scale = 0.78,
+			UIPadding = 9,
+			Gap = 4,
+			ElementPadding = isNewElements and 8 or 10,
+			ElementInnerY = isNewElements and 4 or 0,
+			MinRowHeightPC = 33,
+			MinRowHeightTouch = 34,
+		},
+		Default = {
+			Scale = 1.0,
+			UIPadding = 12,
+			Gap = 5,
+			ElementPadding = isNewElements and 10 or 13,
+			ElementInnerY = isNewElements and 5 or 0,
+			MinRowHeightPC = 42,
+			MinRowHeightTouch = 44,
+		},
+		Comfortable = {
+			Scale = 1.25,
+			UIPadding = 15,
+			Gap = 6,
+			ElementPadding = isNewElements and 13 or 16,
+			ElementInnerY = isNewElements and 6 or 0,
+			MinRowHeightPC = 53,
+			MinRowHeightTouch = 55,
+		},
+	}
+	local initialPreset = densityPresets[densityMode]
+
 	local Window = {
 		Title = Config.Title or "UI Library",
 		Author = Config.Author,
@@ -16437,10 +24485,15 @@ return function(Config)
 		AutoScale = Config.AutoScale ~= false,
 		OpenButton = Config.OpenButton,
 		DragFrameSize = 160,
+		DragStyle = normalizeDragStyle(Config.DragStyle),
+		DragStyles = Creator.DragStyles,
 
 		Position = UDim2.new(0.5, 0, 0.5, 0),
 		UICorner = 16, -- Window.Radius (16)
-		UIPadding = 12,
+		Roundness = initialRoundness,
+		Density = densityMode,
+		DensityPresets = densityPresets,
+		UIPadding = initialPreset.UIPadding,
 		UIElements = {},
 		CanDropdown = true,
 		Closed = false,
@@ -16462,7 +24515,7 @@ return function(Config)
 
 		IsPC = false,
 
-		Gap = 5,
+		Gap = initialPreset.Gap,
 
 		TopBarButtons = {},
 		AllElements = {},
@@ -16472,6 +24525,12 @@ return function(Config)
 		PendingFlags = {},
 
 		IsToggleDragging = false,
+
+		_densityListeners = {},
+		_userScale = (Config.ArkxiUI and typeof(Config.ArkxiUI.UIScale) == "number" and Config.ArkxiUI.UIScale > 0) and Config.ArkxiUI.UIScale or 1,
+		_fitScale = 1,
+		_userPositioned = false,
+		FitScale = 1,
 	}
 
 	Window.UICorner = Window.Radius
@@ -16479,9 +24538,44 @@ return function(Config)
 	Window.TopBarButtonIconSize = Window.TopBarButtonIconSize or (Window.Topbar.ButtonsType == "Mac" and 11 or 16)
 
 	Window.ElementConfig = {
-		UIPadding = (Window.NewElements and 10 or 13),
+		UIPadding = initialPreset.ElementPadding,
 		UICorner = Window.ElementsRadius or 12,
 	}
+
+	if Config.ArkxiUI then
+		Config.ArkxiUI.Roundness = initialRoundness
+	end
+
+	local _windowCorners = {}
+	local function trackWindowCorner(corner, baseRadius)
+		if corner and type(baseRadius) == "number" and baseRadius > 0 and baseRadius < 99 then
+			_windowCorners[#_windowCorners + 1] = { inst = corner, base = baseRadius }
+		end
+		return corner
+	end
+	local function scaledCornerRadius(baseRadius)
+		return UDim.new(0, math.floor(baseRadius * (Window.Roundness or 1) + 0.5))
+	end
+	local function applyWindowCornerRadius(mult)
+		local r = (type(mult) == "number" and mult == mult and mult ~= math.huge and mult ~= -math.huge) and mult or DynamicShapeModule:GetRoundness()
+		Window.Roundness = r
+		if Config.ArkxiUI then
+			Config.ArkxiUI.Roundness = r
+		end
+		for i = #_windowCorners, 1, -1 do
+			local item = _windowCorners[i]
+			local corner = item and item.inst
+			local base = item and item.base
+			if corner and type(base) == "number" and base > 0 and base < 99 then
+				local ok = pcall(function()
+					corner.CornerRadius = UDim.new(0, math.floor(base * r + 0.5))
+				end)
+				if not ok then
+					table.remove(_windowCorners, i)
+				end
+			end
+		end
+	end
 
 	local WindowSize = Window.Size or UDim2.new(0, 580, 0, 460)
 	Window.Size = UDim2.new(
@@ -16490,6 +24584,77 @@ return function(Config)
 		WindowSize.Y.Scale,
 		math.clamp(WindowSize.Y.Offset, Window.MinSize.Y, Window.MaxSize.Y)
 	)
+
+	local function IsIgnoreGuiInset()
+		local sg = Config.ArkxiUI and Config.ArkxiUI.ScreenGui
+		if sg then
+			local ok, val = pcall(function()
+				return sg.IgnoreGuiInset
+			end)
+			if ok then
+				return val == true
+			end
+		end
+		return false
+	end
+
+	local function GetCenterPosition()
+		local insetTop = IsIgnoreGuiInset() and GetGuiTopInset() or 0
+		return UDim2.new(0.5, 0, 0.5, math.floor(insetTop * 0.5 + 0.5))
+	end
+
+	local function ComputeFitScale()
+		if not Window.AutoScale then
+			return 1
+		end
+		local cam = GetCurrentCamera()
+		local vp = cam and cam.ViewportSize
+		if not vp or vp.X <= 0 or vp.Y <= 0 then
+			return 1
+		end
+		local winW = (Window.Size and Window.Size.X and Window.Size.X.Offset) or 0
+		local winH = (Window.Size and Window.Size.Y and Window.Size.Y.Offset) or 0
+		if winW <= 0 or winH <= 0 then
+			return 1
+		end
+		local insetTop = GetGuiTopInset()
+		local usableW = math.max(vp.X - 32, 260)
+		local usableH = math.max(vp.Y - insetTop - 20, 220)
+		return math.clamp(math.min(1, usableW / winW, usableH / winH), 0.55, 1)
+	end
+
+	local function GetTargetScale()
+		return math.clamp((Window._userScale or 1) * (Window._fitScale or 1), 0.3, 2)
+	end
+
+	local function ApplyEffectiveScale(instant)
+		local effective = GetTargetScale()
+		Config.ArkxiUI.UIScale = effective
+		Window.FitScale = Window._fitScale or 1
+		if Creator.SetUIScale then
+			Creator.SetUIScale(effective)
+		else
+			Creator.UIScale = effective
+		end
+		if Config.ArkxiUI.UIScaleObj then
+			local reduced = Config.ArkxiUI and (Config.ArkxiUI.ReducedMotion or Config.ArkxiUI.ReducedMotionEnabled)
+			local dur = (instant or reduced) and 0 or 0.2
+			if dur == 0 then
+				if Creator.CancelTweens then
+					Creator.CancelTweens(Config.ArkxiUI.UIScaleObj)
+				end
+				Config.ArkxiUI.UIScaleObj.Scale = effective
+			else
+				Tween(Config.ArkxiUI.UIScaleObj, dur, { Scale = effective }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			end
+		end
+		if Config.ArkxiUI.DropdownScaleObj then
+			Config.ArkxiUI.DropdownScaleObj.Scale = effective
+		end
+		return effective
+	end
+
+	Window.Position = GetCenterPosition()
 
 	if typeof(Window.Topbar) ~= "table" or next(Window.Topbar) == nil then
 		Window.Topbar = { Height = 52, ButtonsType = "Default" }
@@ -16505,9 +24670,9 @@ return function(Config)
 		end)
 	end
 
-	local UICorner = New("UICorner", {
-		CornerRadius = UDim.new(0, Window.UICorner),
-	})
+	local UICorner = trackWindowCorner(New("UICorner", {
+		CornerRadius = scaledCornerRadius(Window.UICorner),
+	}), Window.UICorner)
 
 	if Window.Folder then
 		Window.ConfigManager = ConfigManager:Init(Window)
@@ -16604,6 +24769,23 @@ return function(Config)
 	--     }
 	-- })
 
+	local SideBarFramePadding = New("UIPadding", {
+		--PaddingTop = UDim.new(0,Window.UIPadding/2),
+		--PaddingLeft = UDim.new(0,4+(Window.UIPadding/2)),
+		--PaddingRight = UDim.new(0,4+(Window.UIPadding/2)),
+		PaddingBottom = UDim.new(0, Window.UIPadding / 2),
+	})
+	local SideBarListLayout = New("UIListLayout", {
+		SortOrder = "LayoutOrder",
+		Padding = UDim.new(0, Window.Gap),
+	})
+	local SideBarPadding = New("UIPadding", {
+		--PaddingTop = UDim.new(0,4),
+		PaddingLeft = UDim.new(0, Window.UIPadding / 2),
+		PaddingRight = UDim.new(0, Window.UIPadding / 2),
+		PaddingBottom = UDim.new(0, Window.UIPadding / 2),
+	})
+
 	Window.UIElements.SideBar = New("ScrollingFrame", {
 		Size = UDim2.new(
 			1,
@@ -16628,23 +24810,10 @@ return function(Config)
 			Size = UDim2.new(1, 0, 0, 0),
 			Name = "Frame",
 		}, {
-			New("UIPadding", {
-				--PaddingTop = UDim.new(0,Window.UIPadding/2),
-				--PaddingLeft = UDim.new(0,4+(Window.UIPadding/2)),
-				--PaddingRight = UDim.new(0,4+(Window.UIPadding/2)),
-				PaddingBottom = UDim.new(0, Window.UIPadding / 2),
-			}),
-			New("UIListLayout", {
-				SortOrder = "LayoutOrder",
-				Padding = UDim.new(0, Window.Gap),
-			}),
+			SideBarFramePadding,
+			SideBarListLayout,
 		}),
-		New("UIPadding", {
-			--PaddingTop = UDim.new(0,4),
-			PaddingLeft = UDim.new(0, Window.UIPadding / 2),
-			PaddingRight = UDim.new(0, Window.UIPadding / 2),
-			PaddingBottom = UDim.new(0, Window.UIPadding / 2),
-		}),
+		SideBarPadding,
 		--TabHighlight
 	})
 
@@ -16679,6 +24848,13 @@ return function(Config)
 		)
 	end
 
+	local MainBarPadding = New("UIPadding", {
+		--PaddingTop = UDim.new(0,Window.UIPadding/2),
+		PaddingLeft = UDim.new(0, Window.UIPadding / 2),
+		PaddingRight = UDim.new(0, Window.UIPadding / 2),
+		PaddingBottom = UDim.new(0, Window.UIPadding / 2),
+	})
+
 	Window.UIElements.MainBar = New("Frame", {
 		Size = UDim2.new(1, -Window.SideBarWidth, 1, -Window.Topbar.Height),
 		Position = UDim2.new(1, 0, 1, 0),
@@ -16698,12 +24874,7 @@ return function(Config)
 			Name = "Background",
 			Visible = not Window.HidePanelBackground,
 		}),
-		New("UIPadding", {
-			--PaddingTop = UDim.new(0,Window.UIPadding/2),
-			PaddingLeft = UDim.new(0, Window.UIPadding / 2),
-			PaddingRight = UDim.new(0, Window.UIPadding / 2),
-			PaddingBottom = UDim.new(0, Window.UIPadding / 2),
-		}),
+		MainBarPadding,
 	})
 
 	local Blur = New("ImageLabel", { -- Shadow
@@ -16990,9 +25161,9 @@ return function(Config)
 			Looped = true,
 			Volume = 0,
 		}, {
-			New("UICorner", {
-				CornerRadius = UDim.new(0, Window.UICorner),
-			}),
+			trackWindowCorner(New("UICorner", {
+				CornerRadius = scaledCornerRadius(Window.UICorner),
+			}), Window.UICorner),
 		})
 		if resolvedVideo ~= "" then
 			pcall(function()
@@ -17049,9 +25220,9 @@ return function(Config)
 			ImageTransparency = 0,
 			ScaleType = "Crop",
 		}, {
-			New("UICorner", {
-				CornerRadius = UDim.new(0, Window.UICorner),
-			}),
+			trackWindowCorner(New("UICorner", {
+				CornerRadius = scaledCornerRadius(Window.UICorner),
+			}), Window.UICorner),
 		})
 	elseif BGRobloxImage then
 		BGImage = New("ImageLabel", {
@@ -17061,9 +25232,9 @@ return function(Config)
 			ImageTransparency = 0,
 			ScaleType = "Crop",
 		}, {
-			New("UICorner", {
-				CornerRadius = UDim.new(0, Window.UICorner),
-			}),
+			trackWindowCorner(New("UICorner", {
+				CornerRadius = scaledCornerRadius(Window.UICorner),
+			}), Window.UICorner),
 		})
 	elseif Window.Background then
 		BGImage = New("ImageLabel", {
@@ -17073,9 +25244,9 @@ return function(Config)
 			ImageTransparency = 1,
 			ScaleType = "Crop",
 		}, {
-			New("UICorner", {
-				CornerRadius = UDim.new(0, Window.UICorner),
-			}),
+			trackWindowCorner(New("UICorner", {
+				CornerRadius = scaledCornerRadius(Window.UICorner),
+			}), Window.UICorner),
 		})
 	end
 
@@ -17177,9 +25348,9 @@ return function(Config)
 			Visible = false,
 			ZIndex = 97,
 		}, {
-			New("UICorner", {
-				CornerRadius = UDim.new(0, Window.UICorner),
-			}),
+			trackWindowCorner(New("UICorner", {
+				CornerRadius = scaledCornerRadius(Window.UICorner),
+			}), Window.UICorner),
 			Window.UIElements.SideBarContainer,
 			Window.UIElements.MainBar,
 
@@ -17586,19 +25757,100 @@ return function(Config)
 	local WindowDragModule = Creator.Drag(
 		Window.UIElements.Main,
 		{ Window.UIElements.Main.Main.Topbar, BottomDragFrame.Frame },
-		function(dragging, frame) -- On drag
+		function(dragging, frame, targetPos) -- On drag
 			if not Window.Closed then
+				if dragging then
+					Window._userPositioned = true
+				end
 				if dragging and frame == BottomDragFrame.Frame then
 					Tween(BottomDragFrame, 0.1, { ImageTransparency = 0.35 }):Play()
 				else
 					Tween(BottomDragFrame, 0.2, { ImageTransparency = 0.8 }):Play()
 				end
-				Window.Position = Window.UIElements.Main.Position
+				Window.Position = targetPos or Window.UIElements.Main.Position
 				Window.Dragging = dragging
 			end
 		end,
-		{ Enabled = true, BackgroundAlpha = 0.56, ContentAlpha = 0.44, Duration = 0.16, RestoreDuration = 0.22 }
+		{ Enabled = true, BackgroundAlpha = 0.56, ContentAlpha = 0.44, Duration = 0.16, RestoreDuration = 0.22, DragStyle = Window.DragStyle }
 	)
+
+	function Window:SetDragStyle(style)
+		local normalized = normalizeDragStyle(style)
+		Window.DragStyle = normalized
+		if WindowDragModule and WindowDragModule.SetStyle then
+			normalized = WindowDragModule:SetStyle(normalized)
+			Window.DragStyle = normalized
+		end
+		return normalized
+	end
+
+	function Window:_syncWindowRoundness(value)
+		applyWindowCornerRadius(value)
+		return Window.Roundness
+	end
+
+	function Window:SetRoundness(multiplier)
+		local value = DynamicShapeModule:SetRoundness(multiplier)
+		applyWindowCornerRadius(value)
+		return value
+	end
+	Window.SetCornerRadius = Window.SetRoundness
+
+	function Window:GetRoundness()
+		return DynamicShapeModule:GetRoundness()
+	end
+	Window.GetCornerRadius = Window.GetRoundness
+
+	function Window:SetDensity(mode)
+		local normalized = normalizeDensity(mode)
+		local preset = Window.DensityPresets[normalized] or Window.DensityPresets.Default
+		Window.Density = normalized
+		Window.UIPadding = preset.UIPadding
+		Window.Gap = preset.Gap
+		if Window.ElementConfig then
+			Window.ElementConfig.UIPadding = preset.ElementPadding
+		end
+
+		if SideBarListLayout then
+			SideBarListLayout.Padding = UDim.new(0, preset.Gap)
+		end
+		if SideBarFramePadding then
+			SideBarFramePadding.PaddingBottom = UDim.new(0, preset.UIPadding / 2)
+		end
+		if SideBarPadding then
+			SideBarPadding.PaddingLeft = UDim.new(0, preset.UIPadding / 2)
+			SideBarPadding.PaddingRight = UDim.new(0, preset.UIPadding / 2)
+			SideBarPadding.PaddingBottom = UDim.new(0, preset.UIPadding / 2)
+		end
+		if MainBarPadding then
+			MainBarPadding.PaddingLeft = UDim.new(0, preset.UIPadding / 2)
+			MainBarPadding.PaddingRight = UDim.new(0, preset.UIPadding / 2)
+			MainBarPadding.PaddingBottom = UDim.new(0, preset.UIPadding / 2)
+		end
+
+		local listeners = Window._densityListeners
+		if type(listeners) == "table" then
+			local snapshot = {}
+			for key, fn in pairs(listeners) do
+				if type(fn) == "function" then
+					snapshot[#snapshot + 1] = { key = key, fn = fn }
+				end
+			end
+			for i = 1, #snapshot do
+				local item = snapshot[i]
+				local ok = pcall(item.fn, preset, normalized)
+				if not ok then
+					listeners[item.key] = nil
+				end
+			end
+		end
+
+		return normalized
+	end
+
+	function Window:GetDensity()
+		return Window.Density
+	end
 
 	if not IsVideoBG and Window.Background and typeof(Window.Background) == "table" then
 		local BackgroundGradient = New("UIGradient")
@@ -17694,6 +25946,10 @@ return function(Config)
 			Window.Size = size
 
 			Tween(Window.UIElements.Main, 0.08, { Size = size }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			if not Window.IsFullscreen and Window.AutoScale then
+				Window._fitScale = ComputeFitScale()
+				ApplyEffectiveScale(false)
+			end
 		end
 	end
 
@@ -17879,13 +26135,32 @@ return function(Config)
 			Window.Closed = false
 
 			local dur = (Config.ArkxiUI and (Config.ArkxiUI.ReducedMotion or Config.ArkxiUI.ReducedMotionEnabled)) and 0 or 0.26
-			local winScale = Window.UIElements.Main:FindFirstChildOfClass("UIScale")
+			if not Window.IsFullscreen and Window.AutoScale then
+				Window._fitScale = ComputeFitScale()
+				Window.FitScale = Window._fitScale
+			end
+			local targetScale = GetTargetScale()
+			Config.ArkxiUI.UIScale = targetScale
+			if Creator.SetUIScale then
+				Creator.SetUIScale(targetScale)
+			else
+				Creator.UIScale = targetScale
+			end
+			if Config.ArkxiUI.DropdownScaleObj then
+				Config.ArkxiUI.DropdownScaleObj.Scale = targetScale
+			end
+			local winScale = Config.ArkxiUI.UIScaleObj or Window.UIElements.Main:FindFirstChildOfClass("UIScale")
 			if not winScale then
-				winScale = New("UIScale", { Parent = Window.UIElements.Main, Scale = 1 })
+				winScale = New("UIScale", { Parent = Window.UIElements.Main, Scale = targetScale })
 			end
 			Window.UIElements.Main.Size = Window.Size
-			winScale.Scale = dur == 0 and 1 or 0.94
-			Tween(winScale, dur, { Scale = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			if not Window.IsFullscreen and not Window._userPositioned then
+				local centerPos = GetCenterPosition()
+				Window.Position = centerPos
+				Window.UIElements.Main.Position = centerPos
+			end
+			winScale.Scale = dur == 0 and targetScale or (targetScale * 0.94)
+			Tween(winScale, dur, { Scale = targetScale }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 
 			if Window.UIElements.BackgroundGradient then
 				Tween(Window.UIElements.BackgroundGradient, 0.2, {
@@ -17913,7 +26188,11 @@ return function(Config)
 			end
 
 			if Window.OpenButtonMain and Window.IsOpenButtonEnabled then
-				Window.OpenButtonMain:Visible(false)
+				if Window.OpenButtonMain.MorphRestore then
+					Window.OpenButtonMain:MorphRestore()
+				else
+					Window.OpenButtonMain:Visible(false)
+				end
 			end
 
 			Tween(
@@ -17979,9 +26258,10 @@ return function(Config)
 		Window.Closed = true
 
 		local dur = (Config.ArkxiUI and (Config.ArkxiUI.ReducedMotion or Config.ArkxiUI.ReducedMotionEnabled)) and 0 or 0.20
-		local winScale = Window.UIElements.Main:FindFirstChildOfClass("UIScale")
+		local targetScale = GetTargetScale()
+		local winScale = Config.ArkxiUI.UIScaleObj or Window.UIElements.Main:FindFirstChildOfClass("UIScale")
 		if winScale then
-			Tween(winScale, dur, { Scale = 0.94 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			Tween(winScale, dur, { Scale = targetScale * 0.94 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 		else
 			Tween(Window.UIElements.Main, dur, {
 				Size = UDim2.new(Window.Size.X.Scale, Window.Size.X.Offset, 0, 0),
@@ -18030,7 +26310,11 @@ return function(Config)
 
 			-- Always show OpenPill if no ToggleKey is bound (even on PC) so user can reopen
 			if Window.OpenButtonMain and Window.IsOpenButtonEnabled and (not Window.IsPC or not Window.ToggleKey) then
-				Window.OpenButtonMain:Visible(true)
+				if Window.OpenButtonMain.MorphMinimize then
+					Window.OpenButtonMain:MorphMinimize(Window.UIElements.Main.Position, Window.UIElements.Main.AbsoluteSize)
+				else
+					Window.OpenButtonMain:Visible(true)
+				end
 			end
 		end)
 
@@ -18041,6 +26325,8 @@ return function(Config)
 			destroyedExecuted = true
 			Window.Destroyed = true
 			openToken = openToken + 1
+			Window._densityListeners = {}
+			_windowCorners = {}
 
 			if resizeEndConn then
 				pcall(function()
@@ -18155,25 +26441,19 @@ return function(Config)
 	end
 
 	function Window:SetUIScale(v)
-		local clamped = math.clamp(tonumber(v) or 1, 0.3, 2)
-		Config.ArkxiUI.UIScale = clamped
-		if Creator.SetUIScale then
-			Creator.SetUIScale(clamped)
-		else
-			Creator.UIScale = clamped
-		end
-		Tween(Config.ArkxiUI.UIScaleObj, 0.2, { Scale = clamped }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-		if Config.ArkxiUI.DropdownScaleObj then
-			Config.ArkxiUI.DropdownScaleObj.Scale = clamped
-		end
+		Window._userScale = math.clamp(tonumber(v) or 1, 0.3, 2)
+		ApplyEffectiveScale(false)
 		return Window
 	end
 
 	function Window:SetToTheCenter()
+		Window._userPositioned = false
+		local centerPos = GetCenterPosition()
+		Window.Position = centerPos
 		Tween(
 			Window.UIElements.Main,
 			0.45,
-			{ Position = UDim2.new(0.5, 0, 0.5, 0) },
+			{ Position = centerPos },
 			Enum.EasingStyle.Quint,
 			Enum.EasingDirection.Out
 		):Play()
@@ -18186,7 +26466,7 @@ return function(Config)
 
 	do
 		local vpConn = nil
-		local function applyAutoScale()
+		local function applyAutoScale(instant)
 			local cam = GetCurrentCamera()
 			if not cam or Window.Destroyed then
 				return
@@ -18198,20 +26478,20 @@ return function(Config)
 				Window.CanResize = not compact
 			end
 
-			if not Window.IsFullscreen and Window.AutoScale then
-				local Margin = 32
-				local topInset = GetGuiTopInset()
-				local wSize = Vector2.new(Window.Size.X.Offset, Window.Size.Y.Offset)
-				if wSize.X <= 0 or wSize.Y <= 0 then
-					return
+			if not Window.IsFullscreen then
+				local newFit = ComputeFitScale()
+				local prevFit = Window._fitScale or 1
+				Window._fitScale = newFit
+				Window.FitScale = newFit
+				local targetEffective = GetTargetScale()
+				local currentScale = Window:GetUIScale() or 1
+				if instant or math.abs(newFit - prevFit) > 0.005 or math.abs(targetEffective - currentScale) > 0.005 then
+					ApplyEffectiveScale(instant == true)
 				end
-				local AvailableWidth = math.max(200, ViewportSize.X - (Margin * 2))
-				local AvailableHeight = math.max(160, ViewportSize.Y - topInset - (Margin * 2))
-
-				local FinalScale = math.clamp(math.min(AvailableWidth / wSize.X, AvailableHeight / wSize.Y), 0.3, 1.0)
-				local CurrentScale = Window:GetUIScale() or 1
-				if math.abs(FinalScale - CurrentScale) > 0.04 then
-					Window:SetUIScale(FinalScale)
+				if not Window._userPositioned then
+					local centerPos = GetCenterPosition()
+					Window.Position = centerPos
+					Window.UIElements.Main.Position = centerPos
 				end
 			end
 		end
@@ -18223,9 +26503,11 @@ return function(Config)
 			end
 			local cam = GetCurrentCamera()
 			if cam then
-				vpConn = Creator.AddSignal(cam:GetPropertyChangedSignal("ViewportSize"), applyAutoScale)
+				vpConn = Creator.AddSignal(cam:GetPropertyChangedSignal("ViewportSize"), function()
+					applyAutoScale(false)
+				end)
 			end
-			applyAutoScale()
+			applyAutoScale(true)
 		end
 
 		bindCamera()
@@ -20779,11 +29061,15 @@ local ArkxiUI = {
 	LocalizationModule = __arkxi_mods.load("src/modules/Localization.lua"),
 	NotificationModule = __arkxi_mods.load("src/components/Notification.lua"),
 	Themes = nil,
+	_builtinThemes = nil,
+	_defaultThemeName = "Arkxi-Theme",
+	ThemeFolder = "ArkxiUI/themes/",
 	Transparent = false,
 
 	TransparencyValue = 0.15,
 
 	UIScale = 1,
+	Roundness = 1.0,
 
 	ConfigManager = nil,
 	Version = "2.1.0-Arkxi",
@@ -20798,6 +29084,8 @@ local ArkxiUI = {
 	CreateWindow = nil,
 
 	CurrentInput = nil,
+	_inputLock = nil,
+	DragStyles = { "Outline", "Brackets", "Ghost", "Frame", "Off" },
 }
 
 local cloneref = (cloneref or clonereference or function(instance)
@@ -20818,6 +29106,47 @@ end
 
 local CurInput = ArkxiUI.GenerateGUID()
 
+function ArkxiUI:ClaimInput(token, inputObj, onForceRelease)
+	local lock = self._inputLock
+	if lock and lock.token ~= token then
+		local state = nil
+		if lock.input ~= nil then
+			local ok, s = pcall(function()
+				return lock.input.UserInputState
+			end)
+			if ok then
+				state = s
+			end
+		end
+		local isDead = (lock.input == nil)
+			or (state == Enum.UserInputState.End)
+			or (state == Enum.UserInputState.Cancel)
+		if not isDead then
+			return false
+		end
+		if type(lock.release) == "function" then
+			pcall(lock.release)
+		end
+	end
+	self._inputLock = {
+		token = token,
+		input = inputObj,
+		release = onForceRelease,
+		startedAt = os.clock(),
+	}
+	self.CurrentInput = token
+	return true
+end
+
+function ArkxiUI:ReleaseInput(token)
+	if self._inputLock and self._inputLock.token == token then
+		self._inputLock = nil
+	end
+	if self.CurrentInput == token then
+		self.CurrentInput = nil
+	end
+end
+
 ArkxiUI.Creator.AddSignal(UserInputService.InputBegan, function(Input, GameProcessed)
 	--[[if GameProcessed then
 		return
@@ -20828,23 +29157,28 @@ ArkxiUI.Creator.AddSignal(UserInputService.InputBegan, function(Input, GameProce
 			Input.UserInputType == Enum.UserInputType.MouseButton1
 			or Input.UserInputType == Enum.UserInputType.Touch
 		then
-			if ArkxiUI.CurrentInput and ArkxiUI.CurrentInput ~= CurInput then
-				return
+			local state = Input.UserInputState
+			if state ~= Enum.UserInputState.End and state ~= Enum.UserInputState.Cancel then
+				ArkxiUI:ClaimInput(CurInput, Input)
 			end
-
-			ArkxiUI.CurrentInput = CurInput
 		end
 	end)
 end)
 ArkxiUI.Creator.AddSignal(UserInputService.InputEnded, function(Input, GameProcessed)
 	if Input.UserInputType == Enum.UserInputType.MouseButton1 or Input.UserInputType == Enum.UserInputType.Touch then
-		if ArkxiUI.CurrentInput and ArkxiUI.CurrentInput ~= CurInput then
-			return
-		end
-
-		ArkxiUI.CurrentInput = nil
+		ArkxiUI:ReleaseInput(CurInput)
 	end
 end)
+if UserInputService.WindowFocusReleased then
+	ArkxiUI.Creator.AddSignal(UserInputService.WindowFocusReleased, function()
+		local lock = ArkxiUI._inputLock
+		ArkxiUI._inputLock = nil
+		ArkxiUI.CurrentInput = nil
+		if lock and type(lock.release) == "function" then
+			pcall(lock.release)
+		end
+	end)
+end
 
 local LocalPlayer = Players.LocalPlayer or nil
 
@@ -20856,6 +29190,7 @@ end
 local KeySystem = __arkxi_mods.load("src/components/KeySystem.lua")
 
 local Creator = ArkxiUI.Creator
+local DynamicShapeModule = __arkxi_mods.load("src/modules/DynamicShape.lua")
 
 local New = Creator.New
 
@@ -20979,6 +29314,171 @@ function ArkxiUI:SetFont(FontId)
 	Creator.UpdateFont(FontId)
 end
 
+function ArkxiUI:SetRoundness(multiplier)
+	local value = DynamicShapeModule:SetRoundness(multiplier)
+	ArkxiUI.Roundness = value
+	if ArkxiUI.Window and ArkxiUI.Window._syncWindowRoundness then
+		ArkxiUI.Window:_syncWindowRoundness(value)
+	end
+	return value
+end
+
+ArkxiUI.SetCornerRadius = ArkxiUI.SetRoundness
+
+function ArkxiUI:GetRoundness()
+	return DynamicShapeModule:GetRoundness()
+end
+
+ArkxiUI.GetCornerRadius = ArkxiUI.GetRoundness
+
+local function getValueType(value)
+	if type(typeof) == "function" then
+		return typeof(value)
+	end
+	return type(value)
+end
+
+local function sanitizeStoreName(name)
+	if type(name) ~= "string" then
+		return nil, "Invalid name"
+	end
+	local trimmed = name:match("^%s*(.-)%s*$")
+	if not trimmed or trimmed == "" or #trimmed > 64 then
+		return nil, "Invalid name"
+	end
+	if trimmed == "." or trimmed:find("/", 1, true) or trimmed:find("\\", 1, true) or trimmed:find("..", 1, true) or trimmed:find("[%c]") then
+		return nil, "Invalid name"
+	end
+	return trimmed
+end
+
+local function isHexColorString(value)
+	return type(value) == "string" and (value:match("^#%x%x%x%x%x%x$") ~= nil or value:match("^#%x%x%x$") ~= nil)
+end
+
+local function color3ToHex(color)
+	local ok, hex = pcall(function()
+		return color:ToHex()
+	end)
+	if ok and type(hex) == "string" and hex:match("^%x%x%x%x%x%x$") then
+		return "#" .. hex:upper()
+	end
+	local r = math.min(255, math.max(0, math.floor((color.R or 0) * 255 + 0.5)))
+	local g = math.min(255, math.max(0, math.floor((color.G or 0) * 255 + 0.5)))
+	local b = math.min(255, math.max(0, math.floor((color.B or 0) * 255 + 0.5)))
+	return string.format("#%02X%02X%02X", r, g, b)
+end
+
+local function parseOverrideValue(value)
+	if isHexColorString(value) then
+		local ok, color = pcall(Color3.fromHex, value)
+		if ok and color ~= nil then
+			return color
+		end
+	end
+	return value
+end
+
+local function cloneThemeTable(source)
+	local copy = {}
+	if type(source) ~= "table" then
+		return copy
+	end
+	for key, value in pairs(source) do
+		if type(value) == "table" then
+			local nested = {}
+			for nk, nv in pairs(value) do
+				nested[nk] = nv
+			end
+			copy[key] = nested
+		else
+			copy[key] = value
+		end
+	end
+	return copy
+end
+
+local function serializeThemeTable(themeTable)
+	local data = {}
+	local skipped = 0
+	for key, value in pairs(themeTable) do
+		if type(key) == "string" then
+			local vt = getValueType(value)
+			if vt == "Color3" then
+				data[key] = color3ToHex(value)
+			elseif vt == "number" then
+				if value == value and value ~= math.huge and value ~= -math.huge then
+					data[key] = value
+				else
+					skipped = skipped + 1
+				end
+			elseif vt == "string" or vt == "boolean" then
+				data[key] = value
+			else
+				skipped = skipped + 1
+			end
+		end
+	end
+	if skipped > 0 and type(warn) == "function" then
+		warn("[ArkxiUI] SaveTheme skipped " .. tostring(skipped) .. " non-serializable field(s)")
+	end
+	return data
+end
+
+local function deserializeThemeTable(rawTable, themeName)
+	local theme = {}
+	for key, value in pairs(rawTable) do
+		if type(key) == "string" then
+			local vt = getValueType(value)
+			if vt == "string" then
+				theme[key] = parseOverrideValue(value)
+			elseif vt == "number" or vt == "boolean" or vt == "Color3" then
+				theme[key] = value
+			end
+		end
+	end
+	theme.Name = themeName or theme.Name
+	return theme
+end
+
+local function ensureFolderPath(folderPath)
+	if type(isfolder) ~= "function" or type(makefolder) ~= "function" then
+		return
+	end
+	local current = ""
+	for segment in tostring(folderPath):gmatch("[^/\\]+") do
+		current = (current == "") and segment or (current .. "/" .. segment)
+		local okEx, exists = pcall(isfolder, current)
+		if okEx and not exists then
+			pcall(makefolder, current)
+		end
+	end
+end
+
+local function getThemeFilePath(name)
+	return ArkxiUI.ThemeFolder .. name .. ".json"
+end
+
+local function getDefaultThemeFilePath()
+	return ArkxiUI.ThemeFolder .. "_default.txt"
+end
+
+function ArkxiUI:SetThemePath(path)
+	if type(path) ~= "string" then
+		return false, "Invalid theme path"
+	end
+	local trimmed = path:match("^%s*(.-)%s*$")
+	if not trimmed or trimmed == "" or trimmed:find("..", 1, true) or trimmed:find("[%c]") then
+		return false, "Invalid theme path"
+	end
+	if not trimmed:match("/$") then
+		trimmed = trimmed .. "/"
+	end
+	ArkxiUI.ThemeFolder = trimmed
+	pcall(ensureFolderPath, ArkxiUI.ThemeFolder)
+	return true
+end
+
 function ArkxiUI:OnThemeChange(func)
 	ArkxiUI.OnThemeChangeFunction = func
 end
@@ -21004,6 +29504,182 @@ end
 
 function ArkxiUI:GetThemes()
 	return ArkxiUI.Themes
+end
+
+function ArkxiUI:ListThemes()
+	local names = {}
+	if type(ArkxiUI.Themes) == "table" then
+		for name in pairs(ArkxiUI.Themes) do
+			if type(name) == "string" then
+				table.insert(names, name)
+			end
+		end
+	end
+	table.sort(names)
+	return names
+end
+
+function ArkxiUI:GetTheme(name)
+	if type(ArkxiUI.Themes) ~= "table" then
+		return nil
+	end
+	local key = name or (ArkxiUI.Theme and ArkxiUI.Theme.Name)
+	if not key then
+		return nil
+	end
+	return ArkxiUI.Themes[key]
+end
+
+function ArkxiUI:CreateTheme(name, overrides, baseName)
+	local cleanName, err = sanitizeStoreName(name)
+	if not cleanName then
+		return nil, err
+	end
+	local resolvedBase = baseName or "Arkxi-Theme"
+	local baseTheme = type(ArkxiUI.Themes) == "table" and ArkxiUI.Themes[resolvedBase] or nil
+	if type(baseTheme) ~= "table" then
+		return nil, "Base theme not found"
+	end
+	local theme = cloneThemeTable(baseTheme)
+	if type(overrides) == "table" then
+		for key, value in pairs(overrides) do
+			if key ~= "Name" then
+				theme[key] = parseOverrideValue(value)
+			end
+		end
+	end
+	theme.Name = cleanName
+	return ArkxiUI:AddTheme(theme)
+end
+
+function ArkxiUI:SaveTheme(name, themeTable)
+	local cleanName, err = sanitizeStoreName(name)
+	if not cleanName then
+		return false, err
+	end
+	local target = themeTable or (type(ArkxiUI.Themes) == "table" and ArkxiUI.Themes[cleanName] or nil)
+	if type(target) ~= "table" then
+		return false, "Theme not found"
+	end
+	local serialized = serializeThemeTable(target)
+	serialized.Name = cleanName
+	local ok, jsonData = pcall(function()
+		return HttpService:JSONEncode(serialized)
+	end)
+	if not ok or type(jsonData) ~= "string" then
+		return false, "Failed to encode theme: " .. tostring(jsonData)
+	end
+	if type(writefile) == "function" then
+		pcall(ensureFolderPath, ArkxiUI.ThemeFolder)
+		local wok, werr = pcall(writefile, getThemeFilePath(cleanName), jsonData)
+		if not wok then
+			return false, "Failed to write theme: " .. tostring(werr)
+		end
+	end
+	return true, jsonData
+end
+
+function ArkxiUI:LoadTheme(name, apply)
+	local cleanName, err = sanitizeStoreName(name)
+	if not cleanName then
+		return nil, err
+	end
+	local path = getThemeFilePath(cleanName)
+	if type(isfile) == "function" and type(readfile) == "function" then
+		local okEx, exists = pcall(isfile, path)
+		if okEx and exists then
+			local rok, raw = pcall(readfile, path)
+			if not rok or type(raw) ~= "string" then
+				return nil, "Failed to read theme: " .. tostring(raw)
+			end
+			local dok, decoded = pcall(function()
+				return HttpService:JSONDecode(raw)
+			end)
+			if not dok or type(decoded) ~= "table" then
+				return nil, "Failed to parse theme: " .. tostring(decoded)
+			end
+			local theme = deserializeThemeTable(decoded, cleanName)
+			ArkxiUI:AddTheme(theme)
+			if apply ~= false then
+				ArkxiUI:SetTheme(cleanName)
+			end
+			return theme
+		end
+	end
+	local existing = type(ArkxiUI.Themes) == "table" and ArkxiUI.Themes[cleanName] or nil
+	if existing then
+		if apply ~= false then
+			ArkxiUI:SetTheme(cleanName)
+		end
+		return existing
+	end
+	return nil, "Theme not found"
+end
+
+function ArkxiUI:GetDefaultTheme()
+	if type(ArkxiUI.Themes) == "table" and ArkxiUI._defaultThemeName and ArkxiUI.Themes[ArkxiUI._defaultThemeName] then
+		return ArkxiUI._defaultThemeName
+	end
+	return "Arkxi-Theme"
+end
+
+function ArkxiUI:SetDefaultTheme(name)
+	local cleanName, err = sanitizeStoreName(name)
+	if not cleanName then
+		return false, err
+	end
+	if type(ArkxiUI.Themes) ~= "table" or not ArkxiUI.Themes[cleanName] then
+		return false, "Theme not found"
+	end
+	ArkxiUI._defaultThemeName = cleanName
+	if type(writefile) == "function" then
+		pcall(ensureFolderPath, ArkxiUI.ThemeFolder)
+		local wok, werr = pcall(writefile, getDefaultThemeFilePath(), cleanName)
+		if not wok then
+			return false, "Failed to persist default theme: " .. tostring(werr)
+		end
+	end
+	return true
+end
+
+function ArkxiUI:DeleteTheme(name)
+	local cleanName, err = sanitizeStoreName(name)
+	if not cleanName then
+		return false, err
+	end
+	if ArkxiUI._builtinThemes and ArkxiUI._builtinThemes[cleanName] then
+		return false, "Cannot delete built-in theme"
+	end
+	local inMem = type(ArkxiUI.Themes) == "table" and ArkxiUI.Themes[cleanName] ~= nil
+	local path = getThemeFilePath(cleanName)
+	local onDisk = false
+	if type(isfile) == "function" then
+		local okEx, exists = pcall(isfile, path)
+		onDisk = okEx and exists == true
+	end
+	if not inMem and not onDisk then
+		return false, "Theme not found"
+	end
+	if onDisk and type(delfile) == "function" then
+		local dok, derr = pcall(delfile, path)
+		if not dok then
+			return false, "Failed to delete theme: " .. tostring(derr)
+		end
+	end
+	if type(ArkxiUI.Themes) == "table" then
+		ArkxiUI.Themes[cleanName] = nil
+	end
+	if ArkxiUI._defaultThemeName == cleanName then
+		ArkxiUI._defaultThemeName = "Arkxi-Theme"
+		if type(writefile) == "function" then
+			pcall(ensureFolderPath, ArkxiUI.ThemeFolder)
+			pcall(writefile, getDefaultThemeFilePath(), "Arkxi-Theme")
+		end
+	end
+	if ArkxiUI.Theme and ArkxiUI.Theme.Name == cleanName then
+		ArkxiUI:SetTheme(ArkxiUI:GetDefaultTheme())
+	end
+	return true
 end
 function ArkxiUI:GetCurrentTheme()
 	return ArkxiUI.Theme and ArkxiUI.Theme.Name or nil
@@ -21092,9 +29768,37 @@ end
 
 ArkxiUI.Themes = __arkxi_mods.load("src/themes/Init.lua")(ArkxiUI, Creator)
 
+ArkxiUI._builtinThemes = {}
+if type(ArkxiUI.Themes) == "table" then
+	for themeName in pairs(ArkxiUI.Themes) do
+		ArkxiUI._builtinThemes[themeName] = true
+	end
+end
+
+if type(isfile) == "function" and type(readfile) == "function" then
+	local defaultPath = getDefaultThemeFilePath()
+	local okEx, exists = pcall(isfile, defaultPath)
+	if okEx and exists then
+		local okRead, rawDefault = pcall(readfile, defaultPath)
+		if okRead and type(rawDefault) == "string" then
+			local cleanDefault = sanitizeStoreName(rawDefault)
+			if cleanDefault then
+				if not ArkxiUI.Themes[cleanDefault] then
+					pcall(function()
+						ArkxiUI:LoadTheme(cleanDefault, false)
+					end)
+				end
+				if ArkxiUI.Themes[cleanDefault] then
+					ArkxiUI._defaultThemeName = cleanDefault
+				end
+			end
+		end
+	end
+end
+
 Creator.Themes = ArkxiUI.Themes
 
-ArkxiUI:SetTheme("Arkxi-Theme")
+ArkxiUI:SetTheme(ArkxiUI:GetDefaultTheme())
 ArkxiUI:SetLanguage(Creator.Language)
 
 function ArkxiUI:CreateWindow(Config)
@@ -21122,7 +29826,8 @@ function ArkxiUI:CreateWindow(Config)
 
 	local CanLoadWindow = true
 
-	local Theme = ArkxiUI.Themes[Config.Theme or "Arkxi-Theme"] or ArkxiUI.Themes["Arkxi-Theme"]
+	local defaultTheme = ArkxiUI:GetDefaultTheme()
+	local Theme = ArkxiUI.Themes[Config.Theme or defaultTheme] or ArkxiUI.Themes["Arkxi-Theme"]
 
 	if Theme then
 		ArkxiUI.Theme = Theme

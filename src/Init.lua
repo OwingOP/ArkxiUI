@@ -5,11 +5,15 @@ local ArkxiUI = {
 	LocalizationModule = require("./modules/Localization"),
 	NotificationModule = require("./components/Notification"),
 	Themes = nil,
+	_builtinThemes = nil,
+	_defaultThemeName = "Arkxi-Theme",
+	ThemeFolder = "ArkxiUI/themes/",
 	Transparent = false,
 
 	TransparencyValue = 0.15,
 
 	UIScale = 1,
+	Roundness = 1.0,
 
 	ConfigManager = nil,
 	Version = "2.1.0-Arkxi",
@@ -24,6 +28,8 @@ local ArkxiUI = {
 	CreateWindow = nil,
 
 	CurrentInput = nil,
+	_inputLock = nil,
+	DragStyles = { "Outline", "Brackets", "Ghost", "Frame", "Off" },
 }
 
 local cloneref = (cloneref or clonereference or function(instance)
@@ -44,6 +50,47 @@ end
 
 local CurInput = ArkxiUI.GenerateGUID()
 
+function ArkxiUI:ClaimInput(token, inputObj, onForceRelease)
+	local lock = self._inputLock
+	if lock and lock.token ~= token then
+		local state = nil
+		if lock.input ~= nil then
+			local ok, s = pcall(function()
+				return lock.input.UserInputState
+			end)
+			if ok then
+				state = s
+			end
+		end
+		local isDead = (lock.input == nil)
+			or (state == Enum.UserInputState.End)
+			or (state == Enum.UserInputState.Cancel)
+		if not isDead then
+			return false
+		end
+		if type(lock.release) == "function" then
+			pcall(lock.release)
+		end
+	end
+	self._inputLock = {
+		token = token,
+		input = inputObj,
+		release = onForceRelease,
+		startedAt = os.clock(),
+	}
+	self.CurrentInput = token
+	return true
+end
+
+function ArkxiUI:ReleaseInput(token)
+	if self._inputLock and self._inputLock.token == token then
+		self._inputLock = nil
+	end
+	if self.CurrentInput == token then
+		self.CurrentInput = nil
+	end
+end
+
 ArkxiUI.Creator.AddSignal(UserInputService.InputBegan, function(Input, GameProcessed)
 	--[[if GameProcessed then
 		return
@@ -54,23 +101,28 @@ ArkxiUI.Creator.AddSignal(UserInputService.InputBegan, function(Input, GameProce
 			Input.UserInputType == Enum.UserInputType.MouseButton1
 			or Input.UserInputType == Enum.UserInputType.Touch
 		then
-			if ArkxiUI.CurrentInput and ArkxiUI.CurrentInput ~= CurInput then
-				return
+			local state = Input.UserInputState
+			if state ~= Enum.UserInputState.End and state ~= Enum.UserInputState.Cancel then
+				ArkxiUI:ClaimInput(CurInput, Input)
 			end
-
-			ArkxiUI.CurrentInput = CurInput
 		end
 	end)
 end)
 ArkxiUI.Creator.AddSignal(UserInputService.InputEnded, function(Input, GameProcessed)
 	if Input.UserInputType == Enum.UserInputType.MouseButton1 or Input.UserInputType == Enum.UserInputType.Touch then
-		if ArkxiUI.CurrentInput and ArkxiUI.CurrentInput ~= CurInput then
-			return
-		end
-
-		ArkxiUI.CurrentInput = nil
+		ArkxiUI:ReleaseInput(CurInput)
 	end
 end)
+if UserInputService.WindowFocusReleased then
+	ArkxiUI.Creator.AddSignal(UserInputService.WindowFocusReleased, function()
+		local lock = ArkxiUI._inputLock
+		ArkxiUI._inputLock = nil
+		ArkxiUI.CurrentInput = nil
+		if lock and type(lock.release) == "function" then
+			pcall(lock.release)
+		end
+	end)
+end
 
 local LocalPlayer = Players.LocalPlayer or nil
 
@@ -82,6 +134,7 @@ end
 local KeySystem = require("./components/KeySystem")
 
 local Creator = ArkxiUI.Creator
+local DynamicShapeModule = require("./modules/DynamicShape")
 
 local New = Creator.New
 
@@ -205,6 +258,171 @@ function ArkxiUI:SetFont(FontId)
 	Creator.UpdateFont(FontId)
 end
 
+function ArkxiUI:SetRoundness(multiplier)
+	local value = DynamicShapeModule:SetRoundness(multiplier)
+	ArkxiUI.Roundness = value
+	if ArkxiUI.Window and ArkxiUI.Window._syncWindowRoundness then
+		ArkxiUI.Window:_syncWindowRoundness(value)
+	end
+	return value
+end
+
+ArkxiUI.SetCornerRadius = ArkxiUI.SetRoundness
+
+function ArkxiUI:GetRoundness()
+	return DynamicShapeModule:GetRoundness()
+end
+
+ArkxiUI.GetCornerRadius = ArkxiUI.GetRoundness
+
+local function getValueType(value)
+	if type(typeof) == "function" then
+		return typeof(value)
+	end
+	return type(value)
+end
+
+local function sanitizeStoreName(name)
+	if type(name) ~= "string" then
+		return nil, "Invalid name"
+	end
+	local trimmed = name:match("^%s*(.-)%s*$")
+	if not trimmed or trimmed == "" or #trimmed > 64 then
+		return nil, "Invalid name"
+	end
+	if trimmed == "." or trimmed:find("/", 1, true) or trimmed:find("\\", 1, true) or trimmed:find("..", 1, true) or trimmed:find("[%c]") then
+		return nil, "Invalid name"
+	end
+	return trimmed
+end
+
+local function isHexColorString(value)
+	return type(value) == "string" and (value:match("^#%x%x%x%x%x%x$") ~= nil or value:match("^#%x%x%x$") ~= nil)
+end
+
+local function color3ToHex(color)
+	local ok, hex = pcall(function()
+		return color:ToHex()
+	end)
+	if ok and type(hex) == "string" and hex:match("^%x%x%x%x%x%x$") then
+		return "#" .. hex:upper()
+	end
+	local r = math.min(255, math.max(0, math.floor((color.R or 0) * 255 + 0.5)))
+	local g = math.min(255, math.max(0, math.floor((color.G or 0) * 255 + 0.5)))
+	local b = math.min(255, math.max(0, math.floor((color.B or 0) * 255 + 0.5)))
+	return string.format("#%02X%02X%02X", r, g, b)
+end
+
+local function parseOverrideValue(value)
+	if isHexColorString(value) then
+		local ok, color = pcall(Color3.fromHex, value)
+		if ok and color ~= nil then
+			return color
+		end
+	end
+	return value
+end
+
+local function cloneThemeTable(source)
+	local copy = {}
+	if type(source) ~= "table" then
+		return copy
+	end
+	for key, value in pairs(source) do
+		if type(value) == "table" then
+			local nested = {}
+			for nk, nv in pairs(value) do
+				nested[nk] = nv
+			end
+			copy[key] = nested
+		else
+			copy[key] = value
+		end
+	end
+	return copy
+end
+
+local function serializeThemeTable(themeTable)
+	local data = {}
+	local skipped = 0
+	for key, value in pairs(themeTable) do
+		if type(key) == "string" then
+			local vt = getValueType(value)
+			if vt == "Color3" then
+				data[key] = color3ToHex(value)
+			elseif vt == "number" then
+				if value == value and value ~= math.huge and value ~= -math.huge then
+					data[key] = value
+				else
+					skipped = skipped + 1
+				end
+			elseif vt == "string" or vt == "boolean" then
+				data[key] = value
+			else
+				skipped = skipped + 1
+			end
+		end
+	end
+	if skipped > 0 and type(warn) == "function" then
+		warn("[ArkxiUI] SaveTheme skipped " .. tostring(skipped) .. " non-serializable field(s)")
+	end
+	return data
+end
+
+local function deserializeThemeTable(rawTable, themeName)
+	local theme = {}
+	for key, value in pairs(rawTable) do
+		if type(key) == "string" then
+			local vt = getValueType(value)
+			if vt == "string" then
+				theme[key] = parseOverrideValue(value)
+			elseif vt == "number" or vt == "boolean" or vt == "Color3" then
+				theme[key] = value
+			end
+		end
+	end
+	theme.Name = themeName or theme.Name
+	return theme
+end
+
+local function ensureFolderPath(folderPath)
+	if type(isfolder) ~= "function" or type(makefolder) ~= "function" then
+		return
+	end
+	local current = ""
+	for segment in tostring(folderPath):gmatch("[^/\\]+") do
+		current = (current == "") and segment or (current .. "/" .. segment)
+		local okEx, exists = pcall(isfolder, current)
+		if okEx and not exists then
+			pcall(makefolder, current)
+		end
+	end
+end
+
+local function getThemeFilePath(name)
+	return ArkxiUI.ThemeFolder .. name .. ".json"
+end
+
+local function getDefaultThemeFilePath()
+	return ArkxiUI.ThemeFolder .. "_default.txt"
+end
+
+function ArkxiUI:SetThemePath(path)
+	if type(path) ~= "string" then
+		return false, "Invalid theme path"
+	end
+	local trimmed = path:match("^%s*(.-)%s*$")
+	if not trimmed or trimmed == "" or trimmed:find("..", 1, true) or trimmed:find("[%c]") then
+		return false, "Invalid theme path"
+	end
+	if not trimmed:match("/$") then
+		trimmed = trimmed .. "/"
+	end
+	ArkxiUI.ThemeFolder = trimmed
+	pcall(ensureFolderPath, ArkxiUI.ThemeFolder)
+	return true
+end
+
 function ArkxiUI:OnThemeChange(func)
 	ArkxiUI.OnThemeChangeFunction = func
 end
@@ -230,6 +448,182 @@ end
 
 function ArkxiUI:GetThemes()
 	return ArkxiUI.Themes
+end
+
+function ArkxiUI:ListThemes()
+	local names = {}
+	if type(ArkxiUI.Themes) == "table" then
+		for name in pairs(ArkxiUI.Themes) do
+			if type(name) == "string" then
+				table.insert(names, name)
+			end
+		end
+	end
+	table.sort(names)
+	return names
+end
+
+function ArkxiUI:GetTheme(name)
+	if type(ArkxiUI.Themes) ~= "table" then
+		return nil
+	end
+	local key = name or (ArkxiUI.Theme and ArkxiUI.Theme.Name)
+	if not key then
+		return nil
+	end
+	return ArkxiUI.Themes[key]
+end
+
+function ArkxiUI:CreateTheme(name, overrides, baseName)
+	local cleanName, err = sanitizeStoreName(name)
+	if not cleanName then
+		return nil, err
+	end
+	local resolvedBase = baseName or "Arkxi-Theme"
+	local baseTheme = type(ArkxiUI.Themes) == "table" and ArkxiUI.Themes[resolvedBase] or nil
+	if type(baseTheme) ~= "table" then
+		return nil, "Base theme not found"
+	end
+	local theme = cloneThemeTable(baseTheme)
+	if type(overrides) == "table" then
+		for key, value in pairs(overrides) do
+			if key ~= "Name" then
+				theme[key] = parseOverrideValue(value)
+			end
+		end
+	end
+	theme.Name = cleanName
+	return ArkxiUI:AddTheme(theme)
+end
+
+function ArkxiUI:SaveTheme(name, themeTable)
+	local cleanName, err = sanitizeStoreName(name)
+	if not cleanName then
+		return false, err
+	end
+	local target = themeTable or (type(ArkxiUI.Themes) == "table" and ArkxiUI.Themes[cleanName] or nil)
+	if type(target) ~= "table" then
+		return false, "Theme not found"
+	end
+	local serialized = serializeThemeTable(target)
+	serialized.Name = cleanName
+	local ok, jsonData = pcall(function()
+		return HttpService:JSONEncode(serialized)
+	end)
+	if not ok or type(jsonData) ~= "string" then
+		return false, "Failed to encode theme: " .. tostring(jsonData)
+	end
+	if type(writefile) == "function" then
+		pcall(ensureFolderPath, ArkxiUI.ThemeFolder)
+		local wok, werr = pcall(writefile, getThemeFilePath(cleanName), jsonData)
+		if not wok then
+			return false, "Failed to write theme: " .. tostring(werr)
+		end
+	end
+	return true, jsonData
+end
+
+function ArkxiUI:LoadTheme(name, apply)
+	local cleanName, err = sanitizeStoreName(name)
+	if not cleanName then
+		return nil, err
+	end
+	local path = getThemeFilePath(cleanName)
+	if type(isfile) == "function" and type(readfile) == "function" then
+		local okEx, exists = pcall(isfile, path)
+		if okEx and exists then
+			local rok, raw = pcall(readfile, path)
+			if not rok or type(raw) ~= "string" then
+				return nil, "Failed to read theme: " .. tostring(raw)
+			end
+			local dok, decoded = pcall(function()
+				return HttpService:JSONDecode(raw)
+			end)
+			if not dok or type(decoded) ~= "table" then
+				return nil, "Failed to parse theme: " .. tostring(decoded)
+			end
+			local theme = deserializeThemeTable(decoded, cleanName)
+			ArkxiUI:AddTheme(theme)
+			if apply ~= false then
+				ArkxiUI:SetTheme(cleanName)
+			end
+			return theme
+		end
+	end
+	local existing = type(ArkxiUI.Themes) == "table" and ArkxiUI.Themes[cleanName] or nil
+	if existing then
+		if apply ~= false then
+			ArkxiUI:SetTheme(cleanName)
+		end
+		return existing
+	end
+	return nil, "Theme not found"
+end
+
+function ArkxiUI:GetDefaultTheme()
+	if type(ArkxiUI.Themes) == "table" and ArkxiUI._defaultThemeName and ArkxiUI.Themes[ArkxiUI._defaultThemeName] then
+		return ArkxiUI._defaultThemeName
+	end
+	return "Arkxi-Theme"
+end
+
+function ArkxiUI:SetDefaultTheme(name)
+	local cleanName, err = sanitizeStoreName(name)
+	if not cleanName then
+		return false, err
+	end
+	if type(ArkxiUI.Themes) ~= "table" or not ArkxiUI.Themes[cleanName] then
+		return false, "Theme not found"
+	end
+	ArkxiUI._defaultThemeName = cleanName
+	if type(writefile) == "function" then
+		pcall(ensureFolderPath, ArkxiUI.ThemeFolder)
+		local wok, werr = pcall(writefile, getDefaultThemeFilePath(), cleanName)
+		if not wok then
+			return false, "Failed to persist default theme: " .. tostring(werr)
+		end
+	end
+	return true
+end
+
+function ArkxiUI:DeleteTheme(name)
+	local cleanName, err = sanitizeStoreName(name)
+	if not cleanName then
+		return false, err
+	end
+	if ArkxiUI._builtinThemes and ArkxiUI._builtinThemes[cleanName] then
+		return false, "Cannot delete built-in theme"
+	end
+	local inMem = type(ArkxiUI.Themes) == "table" and ArkxiUI.Themes[cleanName] ~= nil
+	local path = getThemeFilePath(cleanName)
+	local onDisk = false
+	if type(isfile) == "function" then
+		local okEx, exists = pcall(isfile, path)
+		onDisk = okEx and exists == true
+	end
+	if not inMem and not onDisk then
+		return false, "Theme not found"
+	end
+	if onDisk and type(delfile) == "function" then
+		local dok, derr = pcall(delfile, path)
+		if not dok then
+			return false, "Failed to delete theme: " .. tostring(derr)
+		end
+	end
+	if type(ArkxiUI.Themes) == "table" then
+		ArkxiUI.Themes[cleanName] = nil
+	end
+	if ArkxiUI._defaultThemeName == cleanName then
+		ArkxiUI._defaultThemeName = "Arkxi-Theme"
+		if type(writefile) == "function" then
+			pcall(ensureFolderPath, ArkxiUI.ThemeFolder)
+			pcall(writefile, getDefaultThemeFilePath(), "Arkxi-Theme")
+		end
+	end
+	if ArkxiUI.Theme and ArkxiUI.Theme.Name == cleanName then
+		ArkxiUI:SetTheme(ArkxiUI:GetDefaultTheme())
+	end
+	return true
 end
 function ArkxiUI:GetCurrentTheme()
 	return ArkxiUI.Theme and ArkxiUI.Theme.Name or nil
@@ -318,9 +712,37 @@ end
 
 ArkxiUI.Themes = require("./themes/Init")(ArkxiUI, Creator)
 
+ArkxiUI._builtinThemes = {}
+if type(ArkxiUI.Themes) == "table" then
+	for themeName in pairs(ArkxiUI.Themes) do
+		ArkxiUI._builtinThemes[themeName] = true
+	end
+end
+
+if type(isfile) == "function" and type(readfile) == "function" then
+	local defaultPath = getDefaultThemeFilePath()
+	local okEx, exists = pcall(isfile, defaultPath)
+	if okEx and exists then
+		local okRead, rawDefault = pcall(readfile, defaultPath)
+		if okRead and type(rawDefault) == "string" then
+			local cleanDefault = sanitizeStoreName(rawDefault)
+			if cleanDefault then
+				if not ArkxiUI.Themes[cleanDefault] then
+					pcall(function()
+						ArkxiUI:LoadTheme(cleanDefault, false)
+					end)
+				end
+				if ArkxiUI.Themes[cleanDefault] then
+					ArkxiUI._defaultThemeName = cleanDefault
+				end
+			end
+		end
+	end
+end
+
 Creator.Themes = ArkxiUI.Themes
 
-ArkxiUI:SetTheme("Arkxi-Theme")
+ArkxiUI:SetTheme(ArkxiUI:GetDefaultTheme())
 ArkxiUI:SetLanguage(Creator.Language)
 
 function ArkxiUI:CreateWindow(Config)
@@ -348,7 +770,8 @@ function ArkxiUI:CreateWindow(Config)
 
 	local CanLoadWindow = true
 
-	local Theme = ArkxiUI.Themes[Config.Theme or "Arkxi-Theme"] or ArkxiUI.Themes["Arkxi-Theme"]
+	local defaultTheme = ArkxiUI:GetDefaultTheme()
+	local Theme = ArkxiUI.Themes[Config.Theme or defaultTheme] or ArkxiUI.Themes["Arkxi-Theme"]
 
 	if Theme then
 		ArkxiUI.Theme = Theme

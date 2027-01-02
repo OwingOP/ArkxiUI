@@ -113,12 +113,23 @@ function Element:New(Config)
 						or Input.UserInputType == Enum.UserInputType.Touch
 					)
 				then
-					if Config.ArkxiUI.CurrentInput and Config.ArkxiUI.CurrentInput ~= CurInput then
-						-- Prevent permanently stuck CurrentInput from locking all toggles
-						Config.ArkxiUI.CurrentInput = nil
+					local ui = Config.ArkxiUI
+					if type(ui.ClaimInput) == "function" then
+						local claimed = ui:ClaimInput(CurInput, Input, function()
+							if ToggleFunc.ForceCancelDrag then
+								ToggleFunc:ForceCancelDrag()
+							end
+						end)
+						if not claimed then
+							return
+						end
+					else
+						if ui.CurrentInput and ui.CurrentInput ~= CurInput then
+							return
+						end
+						ui.CurrentInput = CurInput
 					end
 
-					Config.ArkxiUI.CurrentInput = CurInput
 					ToggleFunc:Animate(Input, Toggle, CurInput)
 				end
 			end)

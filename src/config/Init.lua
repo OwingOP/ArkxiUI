@@ -4,7 +4,21 @@ local cloneref = (cloneref or clonereference or function(instance) return instan
 local RunService = cloneref(game:GetService("RunService"))
 local HttpService = cloneref(game:GetService("HttpService"))
 
-local Window 
+local Window
+
+local function sanitizeConfigName(name)
+    if type(name) ~= "string" then
+        return nil, "Invalid config name"
+    end
+    local trimmed = name:match("^%s*(.-)%s*$")
+    if not trimmed or trimmed == "" or #trimmed > 64 then
+        return nil, "Invalid config name"
+    end
+    if trimmed == "." or trimmed:find("/", 1, true) or trimmed:find("\\", 1, true) or trimmed:find("..", 1, true) or trimmed:find("[%c]") then
+        return nil, "Invalid config name"
+    end
+    return trimmed
+end
 
 local ConfigManager
 ConfigManager = {
@@ -108,15 +122,33 @@ function ConfigManager:Init(WindowTable)
     ConfigManager.Folder = Window.Folder
     ConfigManager.Path = "ArkxiUI/" .. tostring(ConfigManager.Folder) .. "/config/"
     
-    if not isfolder(ConfigManager.Path) then
+    if type(isfolder) == "function" and type(makefolder) == "function" and not isfolder(ConfigManager.Path) then
         makefolder(ConfigManager.Path)
     end
     
     local files = ConfigManager:AllConfigs()
     
     for _, f in next, files do
-        if isfile and readfile and isfile(f .. ".json") then
-            ConfigManager.Configs[f] = readfile(f .. ".json")
+        if type(ConfigManager.Configs[f]) ~= "table" then
+            local fullPath = ConfigManager.Path .. f .. ".json"
+            if type(isfile) == "function" and type(readfile) == "function" then
+                local okEx, exists = pcall(isfile, fullPath)
+                if okEx and exists then
+                    local okRead, raw = pcall(readfile, fullPath)
+                    if okRead and type(raw) == "string" then
+                        local parsedOk, parsed = pcall(function()
+                            return HttpService:JSONDecode(raw)
+                        end)
+                        ConfigManager.Configs[f] = {
+                            Name = f,
+                            Path = fullPath,
+                            AutoLoad = (parsedOk and type(parsed) == "table" and parsed.__autoload == true),
+                            Elements = {},
+                            CustomData = (parsedOk and type(parsed) == "table" and type(parsed.__custom) == "table" and parsed.__custom) or {},
+                        }
+                    end
+                end
+            end
         end
     end
     
@@ -142,17 +174,25 @@ function ConfigManager:SetPath(customPath)
 end
 
 function ConfigManager:CreateConfig(configFilename, autoload)
+    if not configFilename then
+        return false, "No config file is selected"
+    end
+    local cleanName, nameErr = sanitizeConfigName(configFilename)
+    if not cleanName then
+        return false, nameErr
+    end
+    if not ConfigManager.Path then
+        return false, "Config manager is not initialized"
+    end
+    local currentName = cleanName
     local ConfigModule = {
-        Path = ConfigManager.Path .. configFilename .. ".json",
+        Name = currentName,
+        Path = ConfigManager.Path .. currentName .. ".json",
         Elements = {},
         CustomData = {},
         AutoLoad = autoload or false,
         Version = 1.2,
     }
-    
-    if not configFilename then
-        return false, "No config file is selected"
-    end
     
     function ConfigModule:SetAsCurrent()
         Window:SetCurrentConfig(ConfigModule)
@@ -264,13 +304,21 @@ function ConfigManager:CreateConfig(configFilename, autoload)
             return false, "Failed to delete config file: " .. tostring(err)
         end
         
-        ConfigManager.Configs[configFilename] = nil
+        ConfigManager.Configs[ConfigModule.Name or currentName] = nil
         
-        if Window.CurrentConfig == ConfigModule then
+        if Window and Window.CurrentConfig == ConfigModule then
             Window.CurrentConfig = nil
         end
         
         return true, "Config deleted successfully"
+    end
+    
+    function ConfigModule:Rename(newName)
+        local ok, msg = ConfigManager:RenameConfig(ConfigModule.Name or currentName, newName)
+        if ok then
+            currentName = ConfigModule.Name or currentName
+        end
+        return ok, msg
     end
     
     function ConfigModule:GetData()
@@ -282,7 +330,7 @@ function ConfigManager:CreateConfig(configFilename, autoload)
     end
     
     
-    if isfile(ConfigModule.Path) then
+    if type(isfile) == "function" and isfile(ConfigModule.Path) then
         local success, configData = pcall(function()
             return HttpService:JSONDecode(readfile(ConfigModule.Path))
         end)
@@ -296,9 +344,9 @@ function ConfigManager:CreateConfig(configFilename, autoload)
                     return ConfigModule:Load()
                 end)
                 if success then
-                    if Window.Debug then print("[ ArkxiUI.ConfigManager ] AutoLoaded config: " .. configFilename) end
+                    if Window and Window.Debug then print("[ ArkxiUI.ConfigManager ] AutoLoaded config: " .. (ConfigModule.Name or currentName)) end
                 else
-                    warn("[ ArkxiUI.ConfigManager ] Failed to AutoLoad config: " .. configFilename .. " - " .. tostring(result))
+                    warn("[ ArkxiUI.ConfigManager ] Failed to AutoLoad config: " .. (ConfigModule.Name or currentName) .. " - " .. tostring(result))
                 end
             end)
         end
@@ -306,7 +354,7 @@ function ConfigManager:CreateConfig(configFilename, autoload)
     
     
     ConfigModule:SetAsCurrent()
-    ConfigManager.Configs[configFilename] = ConfigModule
+    ConfigManager.Configs[currentName] = ConfigModule
     return ConfigModule
 end
 
@@ -318,12 +366,89 @@ function ConfigManager:GetAutoLoadConfigs()
     local autoloadConfigs = {}
     
     for configName, configModule in pairs(ConfigManager.Configs) do
-        if configModule.AutoLoad then
+        if type(configModule) == "table" and configModule.AutoLoad then
             table.insert(autoloadConfigs, configName)
         end
     end
     
     return autoloadConfigs
+end
+
+function ConfigManager:RenameConfig(oldName, newName)
+    local cleanOld, oldErr = sanitizeConfigName(oldName)
+    if not cleanOld then
+        return false, oldErr
+    end
+    local cleanNew, newErr = sanitizeConfigName(newName)
+    if not cleanNew then
+        return false, newErr
+    end
+    if cleanOld == cleanNew then
+        return false, "New config name must be different"
+    end
+    if not ConfigManager.Path then
+        return false, "Config manager is not initialized"
+    end
+
+    local oldPath = ConfigManager.Path .. cleanOld .. ".json"
+    local newPath = ConfigManager.Path .. cleanNew .. ".json"
+
+    local diskExists = false
+    if type(isfile) == "function" then
+        local okEx, exists = pcall(isfile, oldPath)
+        diskExists = (okEx and exists == true)
+    end
+
+    local mod = ConfigManager.Configs[cleanOld]
+    if not diskExists and mod == nil then
+        return false, "Config file does not exist"
+    end
+
+    local targetDiskExists = false
+    if type(isfile) == "function" then
+        local okEx, exists = pcall(isfile, newPath)
+        targetDiskExists = (okEx and exists == true)
+    end
+    if targetDiskExists or ConfigManager.Configs[cleanNew] ~= nil then
+        return false, "Target config already exists"
+    end
+
+    if diskExists then
+        if type(readfile) ~= "function" or type(writefile) ~= "function" then
+            return false, "Filesystem functions are not available"
+        end
+        local readOk, raw = pcall(readfile, oldPath)
+        if not readOk or type(raw) ~= "string" then
+            return false, "Failed to read config file: " .. tostring(raw)
+        end
+        local writeOk, writeErr = pcall(writefile, newPath, raw)
+        if not writeOk then
+            return false, "Failed to write target config file: " .. tostring(writeErr)
+        end
+        if type(delfile) == "function" then
+            local delOk, delErr = pcall(delfile, oldPath)
+            if not delOk then
+                return false, "Failed to delete old config file: " .. tostring(delErr)
+            end
+        end
+    end
+
+    if type(mod) == "table" then
+        mod.Path = newPath
+        mod.Name = cleanNew
+        ConfigManager.Configs[cleanNew] = mod
+    elseif diskExists then
+        ConfigManager.Configs[cleanNew] = {
+            Name = cleanNew,
+            Path = newPath,
+            AutoLoad = false,
+            Elements = {},
+            CustomData = {},
+        }
+    end
+    ConfigManager.Configs[cleanOld] = nil
+
+    return true, "Config renamed successfully"
 end
 
 function ConfigManager:DeleteConfig(configName)

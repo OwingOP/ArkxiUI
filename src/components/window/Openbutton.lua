@@ -25,8 +25,24 @@ function OpenButton.New(Window)
 		Button = nil,
 		Compact = false,
 		OnlyIcon = false,
+		IslandMode = true,
 		Destroyed = false,
 	}
+
+	local islandGen = 0
+	local userScale = 1
+	local restingPos = nil
+
+	local function getRestScale()
+		return OpenButtonMain.Compact and (userScale * 0.94) or userScale
+	end
+
+	local function isReducedMotion()
+		if Motion.IsReduced then
+			return Motion.IsReduced()
+		end
+		return false
+	end
 
 	local Conns = {}
 	local function track(sig, fn)
@@ -49,9 +65,10 @@ function OpenButton.New(Window)
 	})
 
 	local dotChildren = {}
+	local dotFrames = {}
 	for row = 0, 2 do
 		for col = 0, 1 do
-			table.insert(dotChildren, New("Frame", {
+			local dot = New("Frame", {
 				Size = UDim2.fromOffset(3, 3),
 				Position = UDim2.new(0.5, col == 0 and -4 or 1, 0.5, (row - 1) * 5 - 1),
 				BackgroundTransparency = 0.55,
@@ -59,7 +76,9 @@ function OpenButton.New(Window)
 				ThemeTag = {
 					BackgroundColor3 = "Icon",
 				},
-			}, { New("UICorner", { CornerRadius = UDim.new(1, 0) }) }))
+			}, { New("UICorner", { CornerRadius = UDim.new(1, 0) }) })
+			table.insert(dotChildren, dot)
+			table.insert(dotFrames, dot)
 		end
 	end
 	local Drag = New("Frame", {
@@ -116,6 +135,15 @@ function OpenButton.New(Window)
 		}),
 	})
 
+	local ButtonStroke = New("UIStroke", {
+		Thickness = 1,
+		ApplyStrokeMode = "Border",
+		Transparency = 0,
+		ThemeTag = {
+			Color = "Outline",
+		},
+	})
+
 	local Button = New("Frame", {
 		Size = UDim2.new(0, 0, 0, 44),
 		AutomaticSize = "X",
@@ -129,14 +157,7 @@ function OpenButton.New(Window)
 	}, {
 		UIScale,
 		New("UICorner", { CornerRadius = UDim.new(1, 0) }),
-		New("UIStroke", {
-			Thickness = 1,
-			ApplyStrokeMode = "Border",
-			Transparency = 0,
-			ThemeTag = {
-				Color = "Outline",
-			},
-		}),
+		ButtonStroke,
 		Drag,
 		Divider,
 		New("UIListLayout", {
@@ -153,6 +174,68 @@ function OpenButton.New(Window)
 
 	OpenButtonMain.Button = Button
 	OpenButtonMain.Container = Container
+	restingPos = Container.Position
+
+	local function cancelIslandTweens()
+		if Motion.Cancel then
+			Motion.Cancel(UIScale, "Scale")
+			Motion.Cancel(Container, "Position")
+		end
+		if Creator.CancelTweens then
+			Creator.CancelTweens(UIScale)
+			Creator.CancelTweens(Container)
+			Creator.CancelTweens(Button)
+			Creator.CancelTweens(ButtonStroke)
+			Creator.CancelTweens(Title)
+			Creator.CancelTweens(Divider)
+			for _, dot in ipairs(dotFrames) do
+				Creator.CancelTweens(dot)
+			end
+			if Icon then
+				Creator.CancelTweens(Icon)
+				local img = Icon:FindFirstChild("ImageLabel")
+				if img then
+					Creator.CancelTweens(img)
+				end
+			end
+		end
+	end
+
+	local function setIslandAlpha(alpha)
+		Button.BackgroundTransparency = alpha
+		if ButtonStroke then
+			ButtonStroke.Transparency = alpha
+		end
+		Title.TextTransparency = alpha
+		Divider.BackgroundTransparency = 0.84 + (1 - 0.84) * alpha
+		for _, dot in ipairs(dotFrames) do
+			dot.BackgroundTransparency = 0.55 + (1 - 0.55) * alpha
+		end
+		if Icon then
+			local img = Icon:FindFirstChild("ImageLabel")
+			if img then
+				img.ImageTransparency = alpha
+			end
+		end
+	end
+
+	local function tweenIslandAlpha(dur, targetAlpha)
+		Tween(Button, dur, { BackgroundTransparency = targetAlpha }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		if ButtonStroke then
+			Tween(ButtonStroke, dur, { Transparency = targetAlpha }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		end
+		Tween(Title, dur, { TextTransparency = targetAlpha }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		Tween(Divider, dur, { BackgroundTransparency = 0.84 + (1 - 0.84) * targetAlpha }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		for _, dot in ipairs(dotFrames) do
+			Tween(dot, dur, { BackgroundTransparency = 0.55 + (1 - 0.55) * targetAlpha }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		end
+		if Icon then
+			local img = Icon:FindFirstChild("ImageLabel")
+			if img then
+				Tween(img, dur, { ImageTransparency = targetAlpha }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			end
+		end
+	end
 
 	local function applyCompactVisuals()
 		local hideTitle = OpenButtonMain.OnlyIcon or OpenButtonMain.Compact
@@ -166,7 +249,7 @@ function OpenButton.New(Window)
 
 	function OpenButtonMain:SetCompact(compact)
 		OpenButtonMain.Compact = (compact == true)
-		Tween(UIScale, 0.16, { Scale = OpenButtonMain.Compact and 0.94 or 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+		Tween(UIScale, 0.16, { Scale = getRestScale() }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 		applyCompactVisuals()
 	end
 
@@ -190,24 +273,42 @@ function OpenButton.New(Window)
 		OpenButtonMain:SetIcon(Window.Icon)
 	end
 
-	local function clampToViewport()
+	local function getViewportSize()
 		local parent = Container.Parent
-		if not parent or not parent:IsA("GuiBase2d") then
-			return
+		if parent and parent:IsA("GuiBase2d") and parent.AbsoluteSize and parent.AbsoluteSize.X > 0 and parent.AbsoluteSize.Y > 0 then
+			return parent.AbsoluteSize
 		end
-		local vp = parent.AbsoluteSize
-		if vp.X <= 0 or vp.Y <= 0 then
-			return
+		local cam = workspace and workspace.CurrentCamera
+		local vp = cam and cam.ViewportSize
+		if vp and vp.X > 0 and vp.Y > 0 then
+			return vp
+		end
+		return nil
+	end
+
+	local function getClampedPosition(pos)
+		local vp = getViewportSize()
+		if not vp then
+			return pos
 		end
 		local halfW = math.max(Container.AbsoluteSize.X, 44) * 0.5
 		local halfH = math.max(Container.AbsoluteSize.Y, 44) * 0.5
 		local topMin = GetSafeTopY() - 28 + halfH
-		local absX = Container.Position.X.Scale * vp.X + Container.Position.X.Offset
-		local absY = Container.Position.Y.Scale * vp.Y + Container.Position.Y.Offset
+		local absX = pos.X.Scale * vp.X + pos.X.Offset
+		local absY = pos.Y.Scale * vp.Y + pos.Y.Offset
 		local clampedX = math.clamp(absX, halfW + 8, math.max(halfW + 8, vp.X - halfW - 8))
 		local clampedY = math.clamp(absY, topMin + 8, math.max(topMin + 8, vp.Y - halfH - 8))
 		if clampedX ~= absX or clampedY ~= absY then
-			Container.Position = UDim2.new(0, clampedX, 0, clampedY)
+			return UDim2.new(0, clampedX, 0, clampedY)
+		end
+		return pos
+	end
+
+	local function clampToViewport()
+		local clamped = getClampedPosition(Container.Position)
+		if clamped ~= Container.Position then
+			Container.Position = clamped
+			restingPos = clamped
 		end
 	end
 
@@ -228,21 +329,130 @@ function OpenButton.New(Window)
 		end
 	end)
 
-	local DragModule = Creator.Drag(Container, { Drag, Container })
+	local DragModule = Creator.Drag(Container, { Drag, Container }, function(dragging, _, targetPos)
+		if not dragging then
+			restingPos = getClampedPosition(targetPos or Container.Position)
+		end
+	end)
+
+	function OpenButtonMain:SetIslandMode(enabled)
+		OpenButtonMain.IslandMode = (enabled ~= false)
+		return OpenButtonMain.IslandMode
+	end
 
 	function OpenButtonMain:Visible(v)
 		if OpenButtonMain.Destroyed then
 			return
 		end
+		islandGen = islandGen + 1
+		cancelIslandTweens()
 		Container.Visible = (v == true)
+		UIScale.Scale = getRestScale()
+		setIslandAlpha(0)
 		if v then
-			clampToViewport()
+			local target = getClampedPosition(restingPos or Container.Position)
+			Container.Position = target
+			restingPos = target
 		end
+	end
+
+	function OpenButtonMain:MorphMinimize(fromPos, fromSize)
+		if OpenButtonMain.Destroyed then
+			return
+		end
+		islandGen = islandGen + 1
+		cancelIslandTweens()
+
+		local restPos = getClampedPosition(restingPos or Container.Position)
+		restingPos = restPos
+		local restScale = getRestScale()
+
+		if not OpenButtonMain.IslandMode or isReducedMotion() then
+			Container.Position = restPos
+			UIScale.Scale = restScale
+			setIslandAlpha(0)
+			Container.Visible = true
+			return
+		end
+
+		local startPos = restPos
+		if typeof(fromPos) == "UDim2" then
+			startPos = getClampedPosition(fromPos)
+		end
+		local startScale = math.max(0.5, restScale * 0.68)
+		if typeof(fromSize) == "Vector2" and fromSize.X > 0 and fromSize.Y > 0 then
+			startScale = math.clamp(restScale * 0.66, 0.5, restScale * 0.85)
+		end
+
+		Container.Position = startPos
+		UIScale.Scale = startScale
+		setIslandAlpha(1)
+		Container.Visible = true
+
+		tweenIslandAlpha(0.22, 0)
+		Motion.Spring(UIScale, "Scale", restScale, "Pop")
+		if startPos ~= restPos then
+			Motion.Spring(Container, "Position", restPos, { response = 0.28, damping = 0.84 })
+		end
+	end
+
+	function OpenButtonMain:MorphRestore(onDone)
+		if OpenButtonMain.Destroyed then
+			return
+		end
+		islandGen = islandGen + 1
+		local myGen = islandGen
+		cancelIslandTweens()
+
+		local doneCalled = false
+		local function fireDone()
+			if doneCalled or OpenButtonMain.Destroyed or islandGen ~= myGen then
+				return
+			end
+			doneCalled = true
+			if type(onDone) == "function" then
+				pcall(onDone)
+			end
+		end
+
+		if not OpenButtonMain.IslandMode or isReducedMotion() or not Container.Visible then
+			Container.Visible = false
+			UIScale.Scale = getRestScale()
+			setIslandAlpha(0)
+			fireDone()
+			return
+		end
+
+		local dur = 0.16
+		tweenIslandAlpha(dur, 1)
+		Motion.Spring(UIScale, "Scale", math.max(0.45, getRestScale() * 0.72), {
+			response = 0.18,
+			damping = 0.9,
+			onComplete = function()
+				if OpenButtonMain.Destroyed or islandGen ~= myGen then
+					return
+				end
+				Container.Visible = false
+				UIScale.Scale = getRestScale()
+				setIslandAlpha(0)
+				fireDone()
+			end,
+		})
+		task.delay(dur + 0.06, function()
+			if OpenButtonMain.Destroyed or islandGen ~= myGen then
+				return
+			end
+			Container.Visible = false
+			UIScale.Scale = getRestScale()
+			setIslandAlpha(0)
+			fireDone()
+		end)
 	end
 
 	function OpenButtonMain:SetScale(scale)
 		if typeof(scale) == "number" then
-			UIScale.Scale = math.clamp(scale, 0.5, 2)
+			userScale = math.clamp(scale, 0.5, 2)
+			UIScale.Scale = userScale
 		end
 	end
 
@@ -264,6 +474,7 @@ function OpenButton.New(Window)
 		end
 		if cfg.Position and Container then
 			Container.Position = cfg.Position
+			restingPos = getClampedPosition(cfg.Position)
 		end
 		if cfg.OnlyIcon ~= nil then
 			OpenButtonMain.OnlyIcon = (cfg.OnlyIcon == true)
@@ -315,7 +526,7 @@ function OpenButton.New(Window)
 				savedTitle = nil
 			end
 			applyCompactVisuals()
-			Motion.Spring(UIScale, "Scale", OpenButtonMain.Compact and 0.94 or 1, "Snappy")
+			Motion.Spring(UIScale, "Scale", getRestScale(), "Snappy")
 		end)
 	end
 
@@ -324,6 +535,8 @@ function OpenButton.New(Window)
 			return
 		end
 		OpenButtonMain.Destroyed = true
+		islandGen = islandGen + 1
+		cancelIslandTweens()
 		if DragModule and DragModule.Destroy then
 			pcall(function()
 				DragModule:Destroy()

@@ -42,6 +42,7 @@ end
 local Acrylic = require("../../utils/Acrylic/Init")
 
 local Creator = require("../../modules/Creator")
+local DynamicShapeModule = require("../../modules/DynamicShape")
 local New = Creator.New
 local Tween = Creator.Tween
 
@@ -55,7 +56,68 @@ local ConfigManager = require("../../config/Init")
 
 local Notified = false
 
+local function normalizeDragStyle(style)
+	local list = Creator.DragStyles
+	if type(style) == "string" and type(list) == "table" then
+		for _, valid in ipairs(list) do
+			if valid == style then
+				return valid
+			end
+		end
+	end
+	return "Off"
+end
+
+local function normalizeDensity(mode)
+	if mode == "Compact" or mode == "Default" or mode == "Comfortable" then
+		return mode
+	end
+	return "Default"
+end
+
 return function(Config)
+	if Config.ArkxiUI and Config.ArkxiUI.DragStyles == nil then
+		Config.ArkxiUI.DragStyles = Creator.DragStyles
+	end
+
+	if Config.Roundness ~= nil then
+		DynamicShapeModule:SetRoundness(Config.Roundness)
+	end
+	local initialRoundness = DynamicShapeModule:GetRoundness()
+
+	local isNewElements = Config.NewElements ~= false
+	local densityMode = normalizeDensity(Config.Density)
+	local densityPresets = {
+		Compact = {
+			Scale = 0.78,
+			UIPadding = 9,
+			Gap = 4,
+			ElementPadding = isNewElements and 8 or 10,
+			ElementInnerY = isNewElements and 4 or 0,
+			MinRowHeightPC = 33,
+			MinRowHeightTouch = 34,
+		},
+		Default = {
+			Scale = 1.0,
+			UIPadding = 12,
+			Gap = 5,
+			ElementPadding = isNewElements and 10 or 13,
+			ElementInnerY = isNewElements and 5 or 0,
+			MinRowHeightPC = 42,
+			MinRowHeightTouch = 44,
+		},
+		Comfortable = {
+			Scale = 1.25,
+			UIPadding = 15,
+			Gap = 6,
+			ElementPadding = isNewElements and 13 or 16,
+			ElementInnerY = isNewElements and 6 or 0,
+			MinRowHeightPC = 53,
+			MinRowHeightTouch = 55,
+		},
+	}
+	local initialPreset = densityPresets[densityMode]
+
 	local Window = {
 		Title = Config.Title or "UI Library",
 		Author = Config.Author,
@@ -93,10 +155,15 @@ return function(Config)
 		AutoScale = Config.AutoScale ~= false,
 		OpenButton = Config.OpenButton,
 		DragFrameSize = 160,
+		DragStyle = normalizeDragStyle(Config.DragStyle),
+		DragStyles = Creator.DragStyles,
 
 		Position = UDim2.new(0.5, 0, 0.5, 0),
 		UICorner = 16, -- Window.Radius (16)
-		UIPadding = 12,
+		Roundness = initialRoundness,
+		Density = densityMode,
+		DensityPresets = densityPresets,
+		UIPadding = initialPreset.UIPadding,
 		UIElements = {},
 		CanDropdown = true,
 		Closed = false,
@@ -118,7 +185,7 @@ return function(Config)
 
 		IsPC = false,
 
-		Gap = 5,
+		Gap = initialPreset.Gap,
 
 		TopBarButtons = {},
 		AllElements = {},
@@ -128,6 +195,12 @@ return function(Config)
 		PendingFlags = {},
 
 		IsToggleDragging = false,
+
+		_densityListeners = {},
+		_userScale = (Config.ArkxiUI and typeof(Config.ArkxiUI.UIScale) == "number" and Config.ArkxiUI.UIScale > 0) and Config.ArkxiUI.UIScale or 1,
+		_fitScale = 1,
+		_userPositioned = false,
+		FitScale = 1,
 	}
 
 	Window.UICorner = Window.Radius
@@ -135,9 +208,44 @@ return function(Config)
 	Window.TopBarButtonIconSize = Window.TopBarButtonIconSize or (Window.Topbar.ButtonsType == "Mac" and 11 or 16)
 
 	Window.ElementConfig = {
-		UIPadding = (Window.NewElements and 10 or 13),
+		UIPadding = initialPreset.ElementPadding,
 		UICorner = Window.ElementsRadius or 12,
 	}
+
+	if Config.ArkxiUI then
+		Config.ArkxiUI.Roundness = initialRoundness
+	end
+
+	local _windowCorners = {}
+	local function trackWindowCorner(corner, baseRadius)
+		if corner and type(baseRadius) == "number" and baseRadius > 0 and baseRadius < 99 then
+			_windowCorners[#_windowCorners + 1] = { inst = corner, base = baseRadius }
+		end
+		return corner
+	end
+	local function scaledCornerRadius(baseRadius)
+		return UDim.new(0, math.floor(baseRadius * (Window.Roundness or 1) + 0.5))
+	end
+	local function applyWindowCornerRadius(mult)
+		local r = (type(mult) == "number" and mult == mult and mult ~= math.huge and mult ~= -math.huge) and mult or DynamicShapeModule:GetRoundness()
+		Window.Roundness = r
+		if Config.ArkxiUI then
+			Config.ArkxiUI.Roundness = r
+		end
+		for i = #_windowCorners, 1, -1 do
+			local item = _windowCorners[i]
+			local corner = item and item.inst
+			local base = item and item.base
+			if corner and type(base) == "number" and base > 0 and base < 99 then
+				local ok = pcall(function()
+					corner.CornerRadius = UDim.new(0, math.floor(base * r + 0.5))
+				end)
+				if not ok then
+					table.remove(_windowCorners, i)
+				end
+			end
+		end
+	end
 
 	local WindowSize = Window.Size or UDim2.new(0, 580, 0, 460)
 	Window.Size = UDim2.new(
@@ -146,6 +254,77 @@ return function(Config)
 		WindowSize.Y.Scale,
 		math.clamp(WindowSize.Y.Offset, Window.MinSize.Y, Window.MaxSize.Y)
 	)
+
+	local function IsIgnoreGuiInset()
+		local sg = Config.ArkxiUI and Config.ArkxiUI.ScreenGui
+		if sg then
+			local ok, val = pcall(function()
+				return sg.IgnoreGuiInset
+			end)
+			if ok then
+				return val == true
+			end
+		end
+		return false
+	end
+
+	local function GetCenterPosition()
+		local insetTop = IsIgnoreGuiInset() and GetGuiTopInset() or 0
+		return UDim2.new(0.5, 0, 0.5, math.floor(insetTop * 0.5 + 0.5))
+	end
+
+	local function ComputeFitScale()
+		if not Window.AutoScale then
+			return 1
+		end
+		local cam = GetCurrentCamera()
+		local vp = cam and cam.ViewportSize
+		if not vp or vp.X <= 0 or vp.Y <= 0 then
+			return 1
+		end
+		local winW = (Window.Size and Window.Size.X and Window.Size.X.Offset) or 0
+		local winH = (Window.Size and Window.Size.Y and Window.Size.Y.Offset) or 0
+		if winW <= 0 or winH <= 0 then
+			return 1
+		end
+		local insetTop = GetGuiTopInset()
+		local usableW = math.max(vp.X - 32, 260)
+		local usableH = math.max(vp.Y - insetTop - 20, 220)
+		return math.clamp(math.min(1, usableW / winW, usableH / winH), 0.55, 1)
+	end
+
+	local function GetTargetScale()
+		return math.clamp((Window._userScale or 1) * (Window._fitScale or 1), 0.3, 2)
+	end
+
+	local function ApplyEffectiveScale(instant)
+		local effective = GetTargetScale()
+		Config.ArkxiUI.UIScale = effective
+		Window.FitScale = Window._fitScale or 1
+		if Creator.SetUIScale then
+			Creator.SetUIScale(effective)
+		else
+			Creator.UIScale = effective
+		end
+		if Config.ArkxiUI.UIScaleObj then
+			local reduced = Config.ArkxiUI and (Config.ArkxiUI.ReducedMotion or Config.ArkxiUI.ReducedMotionEnabled)
+			local dur = (instant or reduced) and 0 or 0.2
+			if dur == 0 then
+				if Creator.CancelTweens then
+					Creator.CancelTweens(Config.ArkxiUI.UIScaleObj)
+				end
+				Config.ArkxiUI.UIScaleObj.Scale = effective
+			else
+				Tween(Config.ArkxiUI.UIScaleObj, dur, { Scale = effective }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			end
+		end
+		if Config.ArkxiUI.DropdownScaleObj then
+			Config.ArkxiUI.DropdownScaleObj.Scale = effective
+		end
+		return effective
+	end
+
+	Window.Position = GetCenterPosition()
 
 	if typeof(Window.Topbar) ~= "table" or next(Window.Topbar) == nil then
 		Window.Topbar = { Height = 52, ButtonsType = "Default" }
@@ -161,9 +340,9 @@ return function(Config)
 		end)
 	end
 
-	local UICorner = New("UICorner", {
-		CornerRadius = UDim.new(0, Window.UICorner),
-	})
+	local UICorner = trackWindowCorner(New("UICorner", {
+		CornerRadius = scaledCornerRadius(Window.UICorner),
+	}), Window.UICorner)
 
 	if Window.Folder then
 		Window.ConfigManager = ConfigManager:Init(Window)
@@ -260,6 +439,23 @@ return function(Config)
 	--     }
 	-- })
 
+	local SideBarFramePadding = New("UIPadding", {
+		--PaddingTop = UDim.new(0,Window.UIPadding/2),
+		--PaddingLeft = UDim.new(0,4+(Window.UIPadding/2)),
+		--PaddingRight = UDim.new(0,4+(Window.UIPadding/2)),
+		PaddingBottom = UDim.new(0, Window.UIPadding / 2),
+	})
+	local SideBarListLayout = New("UIListLayout", {
+		SortOrder = "LayoutOrder",
+		Padding = UDim.new(0, Window.Gap),
+	})
+	local SideBarPadding = New("UIPadding", {
+		--PaddingTop = UDim.new(0,4),
+		PaddingLeft = UDim.new(0, Window.UIPadding / 2),
+		PaddingRight = UDim.new(0, Window.UIPadding / 2),
+		PaddingBottom = UDim.new(0, Window.UIPadding / 2),
+	})
+
 	Window.UIElements.SideBar = New("ScrollingFrame", {
 		Size = UDim2.new(
 			1,
@@ -284,23 +480,10 @@ return function(Config)
 			Size = UDim2.new(1, 0, 0, 0),
 			Name = "Frame",
 		}, {
-			New("UIPadding", {
-				--PaddingTop = UDim.new(0,Window.UIPadding/2),
-				--PaddingLeft = UDim.new(0,4+(Window.UIPadding/2)),
-				--PaddingRight = UDim.new(0,4+(Window.UIPadding/2)),
-				PaddingBottom = UDim.new(0, Window.UIPadding / 2),
-			}),
-			New("UIListLayout", {
-				SortOrder = "LayoutOrder",
-				Padding = UDim.new(0, Window.Gap),
-			}),
+			SideBarFramePadding,
+			SideBarListLayout,
 		}),
-		New("UIPadding", {
-			--PaddingTop = UDim.new(0,4),
-			PaddingLeft = UDim.new(0, Window.UIPadding / 2),
-			PaddingRight = UDim.new(0, Window.UIPadding / 2),
-			PaddingBottom = UDim.new(0, Window.UIPadding / 2),
-		}),
+		SideBarPadding,
 		--TabHighlight
 	})
 
@@ -335,6 +518,13 @@ return function(Config)
 		)
 	end
 
+	local MainBarPadding = New("UIPadding", {
+		--PaddingTop = UDim.new(0,Window.UIPadding/2),
+		PaddingLeft = UDim.new(0, Window.UIPadding / 2),
+		PaddingRight = UDim.new(0, Window.UIPadding / 2),
+		PaddingBottom = UDim.new(0, Window.UIPadding / 2),
+	})
+
 	Window.UIElements.MainBar = New("Frame", {
 		Size = UDim2.new(1, -Window.SideBarWidth, 1, -Window.Topbar.Height),
 		Position = UDim2.new(1, 0, 1, 0),
@@ -354,12 +544,7 @@ return function(Config)
 			Name = "Background",
 			Visible = not Window.HidePanelBackground,
 		}),
-		New("UIPadding", {
-			--PaddingTop = UDim.new(0,Window.UIPadding/2),
-			PaddingLeft = UDim.new(0, Window.UIPadding / 2),
-			PaddingRight = UDim.new(0, Window.UIPadding / 2),
-			PaddingBottom = UDim.new(0, Window.UIPadding / 2),
-		}),
+		MainBarPadding,
 	})
 
 	local Blur = New("ImageLabel", { -- Shadow
@@ -646,9 +831,9 @@ return function(Config)
 			Looped = true,
 			Volume = 0,
 		}, {
-			New("UICorner", {
-				CornerRadius = UDim.new(0, Window.UICorner),
-			}),
+			trackWindowCorner(New("UICorner", {
+				CornerRadius = scaledCornerRadius(Window.UICorner),
+			}), Window.UICorner),
 		})
 		if resolvedVideo ~= "" then
 			pcall(function()
@@ -705,9 +890,9 @@ return function(Config)
 			ImageTransparency = 0,
 			ScaleType = "Crop",
 		}, {
-			New("UICorner", {
-				CornerRadius = UDim.new(0, Window.UICorner),
-			}),
+			trackWindowCorner(New("UICorner", {
+				CornerRadius = scaledCornerRadius(Window.UICorner),
+			}), Window.UICorner),
 		})
 	elseif BGRobloxImage then
 		BGImage = New("ImageLabel", {
@@ -717,9 +902,9 @@ return function(Config)
 			ImageTransparency = 0,
 			ScaleType = "Crop",
 		}, {
-			New("UICorner", {
-				CornerRadius = UDim.new(0, Window.UICorner),
-			}),
+			trackWindowCorner(New("UICorner", {
+				CornerRadius = scaledCornerRadius(Window.UICorner),
+			}), Window.UICorner),
 		})
 	elseif Window.Background then
 		BGImage = New("ImageLabel", {
@@ -729,9 +914,9 @@ return function(Config)
 			ImageTransparency = 1,
 			ScaleType = "Crop",
 		}, {
-			New("UICorner", {
-				CornerRadius = UDim.new(0, Window.UICorner),
-			}),
+			trackWindowCorner(New("UICorner", {
+				CornerRadius = scaledCornerRadius(Window.UICorner),
+			}), Window.UICorner),
 		})
 	end
 
@@ -833,9 +1018,9 @@ return function(Config)
 			Visible = false,
 			ZIndex = 97,
 		}, {
-			New("UICorner", {
-				CornerRadius = UDim.new(0, Window.UICorner),
-			}),
+			trackWindowCorner(New("UICorner", {
+				CornerRadius = scaledCornerRadius(Window.UICorner),
+			}), Window.UICorner),
 			Window.UIElements.SideBarContainer,
 			Window.UIElements.MainBar,
 
@@ -1242,19 +1427,100 @@ return function(Config)
 	local WindowDragModule = Creator.Drag(
 		Window.UIElements.Main,
 		{ Window.UIElements.Main.Main.Topbar, BottomDragFrame.Frame },
-		function(dragging, frame) -- On drag
+		function(dragging, frame, targetPos) -- On drag
 			if not Window.Closed then
+				if dragging then
+					Window._userPositioned = true
+				end
 				if dragging and frame == BottomDragFrame.Frame then
 					Tween(BottomDragFrame, 0.1, { ImageTransparency = 0.35 }):Play()
 				else
 					Tween(BottomDragFrame, 0.2, { ImageTransparency = 0.8 }):Play()
 				end
-				Window.Position = Window.UIElements.Main.Position
+				Window.Position = targetPos or Window.UIElements.Main.Position
 				Window.Dragging = dragging
 			end
 		end,
-		{ Enabled = true, BackgroundAlpha = 0.56, ContentAlpha = 0.44, Duration = 0.16, RestoreDuration = 0.22 }
+		{ Enabled = true, BackgroundAlpha = 0.56, ContentAlpha = 0.44, Duration = 0.16, RestoreDuration = 0.22, DragStyle = Window.DragStyle }
 	)
+
+	function Window:SetDragStyle(style)
+		local normalized = normalizeDragStyle(style)
+		Window.DragStyle = normalized
+		if WindowDragModule and WindowDragModule.SetStyle then
+			normalized = WindowDragModule:SetStyle(normalized)
+			Window.DragStyle = normalized
+		end
+		return normalized
+	end
+
+	function Window:_syncWindowRoundness(value)
+		applyWindowCornerRadius(value)
+		return Window.Roundness
+	end
+
+	function Window:SetRoundness(multiplier)
+		local value = DynamicShapeModule:SetRoundness(multiplier)
+		applyWindowCornerRadius(value)
+		return value
+	end
+	Window.SetCornerRadius = Window.SetRoundness
+
+	function Window:GetRoundness()
+		return DynamicShapeModule:GetRoundness()
+	end
+	Window.GetCornerRadius = Window.GetRoundness
+
+	function Window:SetDensity(mode)
+		local normalized = normalizeDensity(mode)
+		local preset = Window.DensityPresets[normalized] or Window.DensityPresets.Default
+		Window.Density = normalized
+		Window.UIPadding = preset.UIPadding
+		Window.Gap = preset.Gap
+		if Window.ElementConfig then
+			Window.ElementConfig.UIPadding = preset.ElementPadding
+		end
+
+		if SideBarListLayout then
+			SideBarListLayout.Padding = UDim.new(0, preset.Gap)
+		end
+		if SideBarFramePadding then
+			SideBarFramePadding.PaddingBottom = UDim.new(0, preset.UIPadding / 2)
+		end
+		if SideBarPadding then
+			SideBarPadding.PaddingLeft = UDim.new(0, preset.UIPadding / 2)
+			SideBarPadding.PaddingRight = UDim.new(0, preset.UIPadding / 2)
+			SideBarPadding.PaddingBottom = UDim.new(0, preset.UIPadding / 2)
+		end
+		if MainBarPadding then
+			MainBarPadding.PaddingLeft = UDim.new(0, preset.UIPadding / 2)
+			MainBarPadding.PaddingRight = UDim.new(0, preset.UIPadding / 2)
+			MainBarPadding.PaddingBottom = UDim.new(0, preset.UIPadding / 2)
+		end
+
+		local listeners = Window._densityListeners
+		if type(listeners) == "table" then
+			local snapshot = {}
+			for key, fn in pairs(listeners) do
+				if type(fn) == "function" then
+					snapshot[#snapshot + 1] = { key = key, fn = fn }
+				end
+			end
+			for i = 1, #snapshot do
+				local item = snapshot[i]
+				local ok = pcall(item.fn, preset, normalized)
+				if not ok then
+					listeners[item.key] = nil
+				end
+			end
+		end
+
+		return normalized
+	end
+
+	function Window:GetDensity()
+		return Window.Density
+	end
 
 	if not IsVideoBG and Window.Background and typeof(Window.Background) == "table" then
 		local BackgroundGradient = New("UIGradient")
@@ -1350,6 +1616,10 @@ return function(Config)
 			Window.Size = size
 
 			Tween(Window.UIElements.Main, 0.08, { Size = size }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			if not Window.IsFullscreen and Window.AutoScale then
+				Window._fitScale = ComputeFitScale()
+				ApplyEffectiveScale(false)
+			end
 		end
 	end
 
@@ -1535,13 +1805,32 @@ return function(Config)
 			Window.Closed = false
 
 			local dur = (Config.ArkxiUI and (Config.ArkxiUI.ReducedMotion or Config.ArkxiUI.ReducedMotionEnabled)) and 0 or 0.26
-			local winScale = Window.UIElements.Main:FindFirstChildOfClass("UIScale")
+			if not Window.IsFullscreen and Window.AutoScale then
+				Window._fitScale = ComputeFitScale()
+				Window.FitScale = Window._fitScale
+			end
+			local targetScale = GetTargetScale()
+			Config.ArkxiUI.UIScale = targetScale
+			if Creator.SetUIScale then
+				Creator.SetUIScale(targetScale)
+			else
+				Creator.UIScale = targetScale
+			end
+			if Config.ArkxiUI.DropdownScaleObj then
+				Config.ArkxiUI.DropdownScaleObj.Scale = targetScale
+			end
+			local winScale = Config.ArkxiUI.UIScaleObj or Window.UIElements.Main:FindFirstChildOfClass("UIScale")
 			if not winScale then
-				winScale = New("UIScale", { Parent = Window.UIElements.Main, Scale = 1 })
+				winScale = New("UIScale", { Parent = Window.UIElements.Main, Scale = targetScale })
 			end
 			Window.UIElements.Main.Size = Window.Size
-			winScale.Scale = dur == 0 and 1 or 0.94
-			Tween(winScale, dur, { Scale = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			if not Window.IsFullscreen and not Window._userPositioned then
+				local centerPos = GetCenterPosition()
+				Window.Position = centerPos
+				Window.UIElements.Main.Position = centerPos
+			end
+			winScale.Scale = dur == 0 and targetScale or (targetScale * 0.94)
+			Tween(winScale, dur, { Scale = targetScale }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 
 			if Window.UIElements.BackgroundGradient then
 				Tween(Window.UIElements.BackgroundGradient, 0.2, {
@@ -1569,7 +1858,11 @@ return function(Config)
 			end
 
 			if Window.OpenButtonMain and Window.IsOpenButtonEnabled then
-				Window.OpenButtonMain:Visible(false)
+				if Window.OpenButtonMain.MorphRestore then
+					Window.OpenButtonMain:MorphRestore()
+				else
+					Window.OpenButtonMain:Visible(false)
+				end
 			end
 
 			Tween(
@@ -1635,9 +1928,10 @@ return function(Config)
 		Window.Closed = true
 
 		local dur = (Config.ArkxiUI and (Config.ArkxiUI.ReducedMotion or Config.ArkxiUI.ReducedMotionEnabled)) and 0 or 0.20
-		local winScale = Window.UIElements.Main:FindFirstChildOfClass("UIScale")
+		local targetScale = GetTargetScale()
+		local winScale = Config.ArkxiUI.UIScaleObj or Window.UIElements.Main:FindFirstChildOfClass("UIScale")
 		if winScale then
-			Tween(winScale, dur, { Scale = 0.94 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			Tween(winScale, dur, { Scale = targetScale * 0.94 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
 		else
 			Tween(Window.UIElements.Main, dur, {
 				Size = UDim2.new(Window.Size.X.Scale, Window.Size.X.Offset, 0, 0),
@@ -1686,7 +1980,11 @@ return function(Config)
 
 			-- Always show OpenPill if no ToggleKey is bound (even on PC) so user can reopen
 			if Window.OpenButtonMain and Window.IsOpenButtonEnabled and (not Window.IsPC or not Window.ToggleKey) then
-				Window.OpenButtonMain:Visible(true)
+				if Window.OpenButtonMain.MorphMinimize then
+					Window.OpenButtonMain:MorphMinimize(Window.UIElements.Main.Position, Window.UIElements.Main.AbsoluteSize)
+				else
+					Window.OpenButtonMain:Visible(true)
+				end
 			end
 		end)
 
@@ -1697,6 +1995,8 @@ return function(Config)
 			destroyedExecuted = true
 			Window.Destroyed = true
 			openToken = openToken + 1
+			Window._densityListeners = {}
+			_windowCorners = {}
 
 			if resizeEndConn then
 				pcall(function()
@@ -1811,25 +2111,19 @@ return function(Config)
 	end
 
 	function Window:SetUIScale(v)
-		local clamped = math.clamp(tonumber(v) or 1, 0.3, 2)
-		Config.ArkxiUI.UIScale = clamped
-		if Creator.SetUIScale then
-			Creator.SetUIScale(clamped)
-		else
-			Creator.UIScale = clamped
-		end
-		Tween(Config.ArkxiUI.UIScaleObj, 0.2, { Scale = clamped }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
-		if Config.ArkxiUI.DropdownScaleObj then
-			Config.ArkxiUI.DropdownScaleObj.Scale = clamped
-		end
+		Window._userScale = math.clamp(tonumber(v) or 1, 0.3, 2)
+		ApplyEffectiveScale(false)
 		return Window
 	end
 
 	function Window:SetToTheCenter()
+		Window._userPositioned = false
+		local centerPos = GetCenterPosition()
+		Window.Position = centerPos
 		Tween(
 			Window.UIElements.Main,
 			0.45,
-			{ Position = UDim2.new(0.5, 0, 0.5, 0) },
+			{ Position = centerPos },
 			Enum.EasingStyle.Quint,
 			Enum.EasingDirection.Out
 		):Play()
@@ -1842,7 +2136,7 @@ return function(Config)
 
 	do
 		local vpConn = nil
-		local function applyAutoScale()
+		local function applyAutoScale(instant)
 			local cam = GetCurrentCamera()
 			if not cam or Window.Destroyed then
 				return
@@ -1854,20 +2148,20 @@ return function(Config)
 				Window.CanResize = not compact
 			end
 
-			if not Window.IsFullscreen and Window.AutoScale then
-				local Margin = 32
-				local topInset = GetGuiTopInset()
-				local wSize = Vector2.new(Window.Size.X.Offset, Window.Size.Y.Offset)
-				if wSize.X <= 0 or wSize.Y <= 0 then
-					return
+			if not Window.IsFullscreen then
+				local newFit = ComputeFitScale()
+				local prevFit = Window._fitScale or 1
+				Window._fitScale = newFit
+				Window.FitScale = newFit
+				local targetEffective = GetTargetScale()
+				local currentScale = Window:GetUIScale() or 1
+				if instant or math.abs(newFit - prevFit) > 0.005 or math.abs(targetEffective - currentScale) > 0.005 then
+					ApplyEffectiveScale(instant == true)
 				end
-				local AvailableWidth = math.max(200, ViewportSize.X - (Margin * 2))
-				local AvailableHeight = math.max(160, ViewportSize.Y - topInset - (Margin * 2))
-
-				local FinalScale = math.clamp(math.min(AvailableWidth / wSize.X, AvailableHeight / wSize.Y), 0.3, 1.0)
-				local CurrentScale = Window:GetUIScale() or 1
-				if math.abs(FinalScale - CurrentScale) > 0.04 then
-					Window:SetUIScale(FinalScale)
+				if not Window._userPositioned then
+					local centerPos = GetCenterPosition()
+					Window.Position = centerPos
+					Window.UIElements.Main.Position = centerPos
 				end
 			end
 		end
@@ -1879,9 +2173,11 @@ return function(Config)
 			end
 			local cam = GetCurrentCamera()
 			if cam then
-				vpConn = Creator.AddSignal(cam:GetPropertyChangedSignal("ViewportSize"), applyAutoScale)
+				vpConn = Creator.AddSignal(cam:GetPropertyChangedSignal("ViewportSize"), function()
+					applyAutoScale(false)
+				end)
 			end
-			applyAutoScale()
+			applyAutoScale(true)
 		end
 
 		bindCamera()

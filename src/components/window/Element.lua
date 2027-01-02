@@ -57,6 +57,17 @@ local function getOutlineShape(fillShape)
 end
 
 return function(Config)
+	local initPreset = nil
+	if Config.Window and Config.Window.DensityPresets then
+		local densityMode = Config.Window.Density or "Default"
+		initPreset = Config.Window.DensityPresets[densityMode] or Config.Window.DensityPresets.Default
+	end
+	local initElementPadding = (initPreset and initPreset.ElementPadding) or Config.Window.ElementConfig.UIPadding
+	local initElementInnerY = initPreset and initPreset.ElementInnerY or (Config.Window.NewElements and (initElementPadding / 2) or 0)
+	local initMinRowHeight = initPreset
+		and ((Config.Window.IsPC == false) and initPreset.MinRowHeightTouch or initPreset.MinRowHeightPC)
+		or ((Config.Window.IsPC == false) and 44 or 42)
+
 	local Element = {
 		Title = Config.Title,
 		Desc = Config.Desc or nil,
@@ -70,7 +81,7 @@ return function(Config)
 		Scalable = Config.Scalable,
 		Parent = Config.Parent,
 		Justify = Config.Justify or "Between",
-		UIPadding = Config.Window.ElementConfig.UIPadding,
+		UIPadding = initElementPadding,
 		UICorner = Config.Window.ElementConfig.UICorner,
 		Size = Config.Size or "Default",
 		Tags = Config.Tags or {},
@@ -171,6 +182,13 @@ return function(Config)
 	Element.UIElements.Title = Title
 	Element.UIElements.Desc = Desc
 
+	local TagsScrollListLayout = New("UIListLayout", {
+		FillDirection = "Horizontal",
+		VerticalAlignment = "Center",
+		HorizontalAlignment = "Left",
+		Padding = UDim.new(0, Config.Window.UIPadding / 2),
+	})
+
 	local TagsScroll = New("ScrollingFrame", {
 		Size = UDim2.new(1, 0, 0, 0),
 		AutomaticSize = "Y",
@@ -181,12 +199,7 @@ return function(Config)
 		ScrollBarThickness = 0,
 		Visible = false,
 	}, {
-		New("UIListLayout", {
-			FillDirection = "Horizontal",
-			VerticalAlignment = "Center",
-			HorizontalAlignment = "Left",
-			Padding = UDim.new(0, Config.Window.UIPadding / 2),
-		}),
+		TagsScrollListLayout,
 	})
 
 	local TagsSpace = New("Frame", {
@@ -196,17 +209,56 @@ return function(Config)
 		Visible = false,
 	})
 
+	local ContainerListLayout = New("UIListLayout", {
+		Padding = UDim.new(0, Element.UIPadding),
+		FillDirection = "Vertical",
+		VerticalAlignment = "Center",
+		HorizontalAlignment = Element.Justify == "Between" and "Left" or "Center",
+	})
+	local TitleRowListLayout = New("UIListLayout", {
+		Padding = UDim.new(0, Element.UIPadding),
+		FillDirection = "Horizontal",
+		VerticalAlignment = Config.Window.NewElements and (Element.Justify == "Between" and "Top" or "Center")
+			or "Center",
+		HorizontalAlignment = Element.Justify ~= "Between" and Element.Justify or "Center",
+	})
+	local TitleInnerPadding = New("UIPadding", {
+		PaddingTop = UDim.new(0, math.max(0, initElementInnerY + AddPaddingY)),
+		PaddingLeft = UDim.new(0, math.max(0, (Config.Window.NewElements and Element.UIPadding / 2 or 0) + AddPaddingX)),
+		PaddingRight = UDim.new(0, math.max(0, (Config.Window.NewElements and Element.UIPadding / 2 or 0) + AddPaddingX)),
+		PaddingBottom = UDim.new(0, math.max(0, initElementInnerY + AddPaddingY)),
+	})
+	local TitleTextHolder = New("Frame", {
+		BackgroundTransparency = 1,
+		AutomaticSize = Element.Justify == "Between" and "Y" or "XY",
+		Size = UDim2.new(
+			Element.Justify == "Between" and 1 or 0,
+			Element.Justify == "Between" and (ImageFrame and -IconOffset - Element.UIPadding or -IconOffset)
+				or 0,
+			1,
+			0
+		),
+		Name = "TitleFrame",
+	}, {
+		TitleInnerPadding,
+		New("UIListLayout", {
+			Padding = UDim.new(0, 4),
+			FillDirection = "Vertical",
+			VerticalAlignment = "Center",
+			HorizontalAlignment = "Left",
+		}),
+		TagsScroll,
+		TagsSpace,
+		Title,
+		Desc,
+	})
+
 	Element.UIElements.Container = New("Frame", {
 		Size = UDim2.new(1, 0, 1, 0),
 		AutomaticSize = "Y",
 		BackgroundTransparency = 1,
 	}, {
-		New("UIListLayout", {
-			Padding = UDim.new(0, Element.UIPadding),
-			FillDirection = "Vertical",
-			VerticalAlignment = "Center",
-			HorizontalAlignment = Element.Justify == "Between" and "Left" or "Center",
-		}),
+		ContainerListLayout,
 		ThumbnailFrame,
 		New("Frame", {
 			Size = UDim2.new(
@@ -219,43 +271,9 @@ return function(Config)
 			BackgroundTransparency = 1,
 			Name = "TitleFrame",
 		}, {
-			New("UIListLayout", {
-				Padding = UDim.new(0, Element.UIPadding),
-				FillDirection = "Horizontal",
-				VerticalAlignment = Config.Window.NewElements and (Element.Justify == "Between" and "Top" or "Center")
-					or "Center",
-				HorizontalAlignment = Element.Justify ~= "Between" and Element.Justify or "Center",
-			}),
+			TitleRowListLayout,
 			ImageFrame,
-			New("Frame", {
-				BackgroundTransparency = 1,
-				AutomaticSize = Element.Justify == "Between" and "Y" or "XY",
-				Size = UDim2.new(
-					Element.Justify == "Between" and 1 or 0,
-					Element.Justify == "Between" and (ImageFrame and -IconOffset - Element.UIPadding or -IconOffset)
-						or 0,
-					1,
-					0
-				),
-				Name = "TitleFrame",
-			}, {
-				New("UIPadding", {
-					PaddingTop = UDim.new(0, (Config.Window.NewElements and Element.UIPadding / 2 or 0) + AddPaddingY),
-					PaddingLeft = UDim.new(0, (Config.Window.NewElements and Element.UIPadding / 2 or 0) + AddPaddingX),
-					PaddingRight = UDim.new(0, (Config.Window.NewElements and Element.UIPadding / 2 or 0) + AddPaddingX),
-					PaddingBottom = UDim.new(0, (Config.Window.NewElements and Element.UIPadding / 2 or 0) + AddPaddingY),
-				}),
-				New("UIListLayout", {
-					Padding = UDim.new(0, 4),
-					FillDirection = "Vertical",
-					VerticalAlignment = "Center",
-					HorizontalAlignment = "Left",
-				}),
-				TagsScroll,
-				TagsSpace,
-				Title,
-				Desc,
-			}),
+			TitleTextHolder,
 		}),
 	})
 
@@ -431,7 +449,15 @@ return function(Config)
 		ZIndex = 2,
 	}, nil, nil, true)
 
-	local minRowHeight = (Config.Window.IsPC == false) and 44 or 42
+	local MainSizeConstraint = New("UISizeConstraint", {
+		MinSize = Vector2.new(0, initMinRowHeight),
+	})
+	local MainPadding = New("UIPadding", {
+		PaddingTop = UDim.new(0, Element.UIPadding),
+		PaddingLeft = UDim.new(0, Element.UIPadding),
+		PaddingRight = UDim.new(0, Element.UIPadding),
+		PaddingBottom = UDim.new(0, Element.UIPadding),
+	})
 	local Main, MainTable = NewRoundFrame(Element.UICorner, "Squircle", {
 		Size = UDim2.new(1, 0, 0, 0),
 		AutomaticSize = "Y",
@@ -447,22 +473,71 @@ return function(Config)
 			Creator.Colors[Element.Color]
 		) or typeof(Element.Color) == "Color3" and Element.Color) or nil,
 	}, {
-		New("UISizeConstraint", {
-			MinSize = Vector2.new(0, minRowHeight),
-		}),
+		MainSizeConstraint,
 		CardOutline,
 		Element.UIElements.Container,
 		ElementFullFrame,
-		New("UIPadding", {
-			PaddingTop = UDim.new(0, Element.UIPadding),
-			PaddingLeft = UDim.new(0, Element.UIPadding),
-			PaddingRight = UDim.new(0, Element.UIPadding),
-			PaddingBottom = UDim.new(0, Element.UIPadding),
-		}),
+		MainPadding,
 	}, true, true)
 
 	Element.UIElements.Main = Main
 	Element.UIElements.Locked = Locked
+
+	local densityDestroyed = false
+	local function applyDensity(preset)
+		if densityDestroyed or not preset then
+			return
+		end
+		local ePad = preset.ElementPadding or Element.UIPadding
+		local eInnerY = preset.ElementInnerY
+		if eInnerY == nil then
+			eInnerY = Config.Window.NewElements and (ePad / 2) or 0
+		end
+		local wPad = preset.UIPadding or Config.Window.UIPadding
+		local minH = (Config.Window.IsPC == false)
+			and (preset.MinRowHeightTouch or 44)
+			or (preset.MinRowHeightPC or 42)
+
+		Element.UIPadding = ePad
+		TagsScrollListLayout.Padding = UDim.new(0, wPad / 2)
+		ContainerListLayout.Padding = UDim.new(0, ePad)
+		TitleRowListLayout.Padding = UDim.new(0, ePad)
+		local innerX = Config.Window.NewElements and (ePad / 2) or 0
+		TitleInnerPadding.PaddingTop = UDim.new(0, math.max(0, eInnerY + AddPaddingY))
+		TitleInnerPadding.PaddingBottom = UDim.new(0, math.max(0, eInnerY + AddPaddingY))
+		TitleInnerPadding.PaddingLeft = UDim.new(0, math.max(0, innerX + AddPaddingX))
+		TitleInnerPadding.PaddingRight = UDim.new(0, math.max(0, innerX + AddPaddingX))
+		MainSizeConstraint.MinSize = Vector2.new(0, minH)
+		MainPadding.PaddingTop = UDim.new(0, ePad)
+		MainPadding.PaddingLeft = UDim.new(0, ePad)
+		MainPadding.PaddingRight = UDim.new(0, ePad)
+		MainPadding.PaddingBottom = UDim.new(0, ePad)
+		ElementFullFrame.Size = UDim2.new(1, ePad * 2, 1, ePad * 2)
+		CardOutline.Size = UDim2.new(1, ePad * 2, 1, ePad * 2)
+		if TitleTextHolder and Element.Justify == "Between" then
+			TitleTextHolder.Size = UDim2.new(
+				1,
+				ImageFrame and (-ImageSize - ePad) or 0,
+				1,
+				0
+			)
+		end
+	end
+
+	local function cleanupDensityListener()
+		if densityDestroyed then
+			return
+		end
+		densityDestroyed = true
+		if Config.Window and type(Config.Window._densityListeners) == "table" then
+			Config.Window._densityListeners[applyDensity] = nil
+		end
+	end
+
+	if Config.Window and type(Config.Window._densityListeners) == "table" then
+		Config.Window._densityListeners[applyDensity] = applyDensity
+	end
+	local densityDestroyConn = Creator.AddSignal(Main.Destroying, cleanupDensityListener)
 
 	local hoverMoveConn = nil
 	local function disconnectHoverMove()
@@ -609,6 +684,17 @@ return function(Config)
 	end
 
 	function Element:Destroy()
+		cleanupDensityListener()
+		if densityDestroyConn then
+			if Creator.RemoveSignal then
+				Creator.RemoveSignal(densityDestroyConn)
+			else
+				pcall(function()
+					densityDestroyConn:Disconnect()
+				end)
+			end
+			densityDestroyConn = nil
+		end
 		disconnectHoverMove()
 		Main:Destroy()
 	end

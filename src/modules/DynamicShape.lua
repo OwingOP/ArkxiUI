@@ -3,6 +3,7 @@ local Creator
 local DynamicShapeModule = {
 	New = nil,
 	Init = nil,
+	Roundness = 1.0,
 	Radii = {
 		Window  = 24,
 		Panel   = 18,
@@ -121,24 +122,64 @@ local _autoShapes = setmetatable({}, { __mode = "k" })
 local _viewportConn = nil
 local _flushPending = false
 
+local function _isFiniteNumber(v)
+	return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+local function _isScalableRadius(r)
+	return _isFiniteNumber(r) and r > 0 and r < 99
+end
+
 local function _syncEntry(inst, entry)
 	if not inst or not inst.Parent or not entry then
 		return
 	end
+	local rawRadius = entry.radius
+	local isScalable = _isScalableRadius(rawRadius)
+	local targetRadius = isScalable and (rawRadius * DynamicShapeModule.Roundness) or rawRadius
 	local abs = inst.AbsoluteSize
-	if not abs then
-		return
-	end
 	local liveScale = math.max((Creator and Creator.UIScale) or 1, 0.05)
-	local X = math.round(abs.X / liveScale)
-	local Y = math.round(abs.Y / liveScale)
+	local X = abs and math.floor((abs.X / liveScale) + 0.5) or 0
+	local Y = abs and math.floor((abs.Y / liveScale) + 0.5) or 0
 	if X <= 0 or Y <= 0 then
+		if isScalable and entry.lastScaledRadius ~= targetRadius then
+			entry.lastScaledRadius = targetRadius
+			if entry.wrapper then
+				entry.wrapper:SetRadius(targetRadius)
+			else
+				local sp = DynamicShapeModule.Shapes[entry.lastType]
+				if sp then
+					inst.SliceScale = math.max(targetRadius / sp.Radius, 0.0001)
+				end
+			end
+		end
 		return
 	end
-	local radius = entry.radius
-	local effectiveRadius = (radius and radius ~= 0) and math.min(radius, math.min(X, Y) / 2) or (math.min(X, Y) / 2)
+	local minDim = math.min(X, Y)
+	local effectiveRadius
+	if isScalable then
+		effectiveRadius = math.min(targetRadius, minDim / 2)
+	else
+		effectiveRadius = (rawRadius and rawRadius ~= 0) and math.min(rawRadius, minDim / 2) or (minDim / 2)
+	end
+	local curType = (entry.wrapper and entry.wrapper:GetType()) or entry.lastType
+	local curShape = curType and DynamicShapeModule.Shapes[curType]
+	if curShape and curShape.AutoChange == false then
+		if isScalable then
+			if entry.wrapper then
+				if entry.lastScaledRadius ~= targetRadius then
+					entry.lastScaledRadius = targetRadius
+					entry.wrapper:SetRadius(targetRadius)
+				end
+			elseif entry.lastScaledRadius ~= effectiveRadius then
+				entry.lastScaledRadius = effectiveRadius
+				inst.SliceScale = math.max(effectiveRadius / curShape.Radius, 0.0001)
+			end
+		end
+		return
+	end
 	local SquircleRatio = DynamicShapeModule.Shapes.Squircle.Radius / 1024
-	local RadiusRatio = effectiveRadius / math.min(X, Y)
+	local RadiusRatio = effectiveRadius / minDim
 	local suffix = entry.suffix or ""
 	local newType
 	if X > Y * 1.12 then
@@ -152,13 +193,23 @@ local function _syncEntry(inst, entry)
 	end
 	if entry.wrapper then
 		if newType ~= entry.wrapper:GetType() then
-			entry.wrapper:SetType(newType)
+			entry.wrapper:SetType(newType, isScalable)
+			if isScalable then
+				entry.lastScaledRadius = targetRadius
+				entry.wrapper:SetRadius(targetRadius)
+			end
+		elseif isScalable and entry.lastScaledRadius ~= targetRadius then
+			entry.lastScaledRadius = targetRadius
+			entry.wrapper:SetRadius(targetRadius)
 		end
 	else
-		if newType ~= entry.lastType then
+		if newType ~= entry.lastType or (isScalable and entry.lastScaledRadius ~= effectiveRadius) then
 			local sp = DynamicShapeModule.Shapes[newType]
 			if sp then
 				entry.lastType = newType
+				if isScalable then
+					entry.lastScaledRadius = effectiveRadius
+				end
 				inst.Image = sp.Image
 				inst.SliceCenter = sp.Rect
 				inst.SliceScale = math.max(effectiveRadius / sp.Radius, 0.0001)
@@ -168,12 +219,49 @@ local function _syncEntry(inst, entry)
 end
 
 function DynamicShapeModule.SyncAll()
+	local stale = nil
 	for inst, entry in pairs(_autoShapes) do
-		if inst and inst.Parent then
+		local okParent, parent = pcall(function()
+			return inst and inst.Parent
+		end)
+		if not inst or not okParent then
+			stale = stale or {}
+			stale[#stale + 1] = inst
+		elseif parent == nil then
+			local okDead, isDead = pcall(function()
+				return inst._destroyed == true
+			end)
+			if okDead and isDead then
+				stale = stale or {}
+				stale[#stale + 1] = inst
+			end
+		else
 			pcall(_syncEntry, inst, entry)
 		end
 	end
+	if stale then
+		for i = 1, #stale do
+			_autoShapes[stale[i]] = nil
+		end
+	end
 end
+
+function DynamicShapeModule:SetRoundness(multiplier)
+	local num = tonumber(multiplier)
+	if _isFiniteNumber(num) then
+		DynamicShapeModule.Roundness = math.max(0, math.min(1.5, num))
+	end
+	DynamicShapeModule.SyncAll()
+	return DynamicShapeModule.Roundness
+end
+
+DynamicShapeModule.SetCornerRadius = DynamicShapeModule.SetRoundness
+
+function DynamicShapeModule:GetRoundness()
+	return DynamicShapeModule.Roundness
+end
+
+DynamicShapeModule.GetCornerRadius = DynamicShapeModule.GetRoundness
 
 local function _ensureViewportWatch()
 	if _viewportConn or not Creator or not Creator.AddSignal then
@@ -279,8 +367,10 @@ function DynamicShapeModule:New(Radius, Type, Properties, Children, IsButton, Is
 		return Wrapper.Type
 	end
 
+	local initialRadius = _isScalableRadius(Radius) and (Radius * DynamicShapeModule.Roundness) or (Radius or 0)
+
 	Wrapper:SetType(Type, true)
-	Wrapper:SetRadius(Radius)
+	Wrapper:SetRadius(initialRadius)
 
 	local initShape = GetShape(Type)
 	if initShape.AutoChange ~= false and string.find(Wrapper.Type, "Squircle", 1, true) then

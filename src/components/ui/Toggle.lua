@@ -196,14 +196,39 @@ function Toggle.New(Value, Icon, IconSize, Parent, Callback, NewElement, Config)
 			if resetWindowFlag ~= false and Window then
 				Window.IsToggleDragging = false
 			end
-			if resetWindowFlag ~= false and ArkxiUI and (not activeOwnerToken or ArkxiUI.CurrentInput == activeOwnerToken) then
-				ArkxiUI.CurrentInput = nil
+			if resetWindowFlag ~= false and ArkxiUI then
+				if type(ArkxiUI.ReleaseInput) == "function" then
+					if activeOwnerToken then
+						ArkxiUI:ReleaseInput(activeOwnerToken)
+					end
+				elseif not activeOwnerToken or ArkxiUI.CurrentInput == activeOwnerToken then
+					ArkxiUI.CurrentInput = nil
+				end
 			end
-			activeOwnerToken = nil
+			if resetWindowFlag ~= false then
+				activeOwnerToken = nil
+			end
 		end
 	end
 
-	local function ApplyVisualState(toggled, instant)
+	local ApplyVisualState
+
+	function ToggleObj:ForceCancelDrag()
+		if not isThisDragging and not dragConnection and not endConnection then
+			return
+		end
+		CleanupDrag(true)
+		if not destroyed then
+			if not ReducedMotion() then
+				Tween(ThumbBar.UIScale, 0.2, { Scale = 1 }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out):Play()
+			else
+				ThumbBar.UIScale.Scale = 1
+			end
+			ApplyVisualState(CurrentValue, false)
+		end
+	end
+
+	ApplyVisualState = function(toggled, instant)
 		local trackOn, thumbOn = GetOnColors()
 		local trackOff, thumbOff = GetOffColors()
 		local targetX = toggled and (TrackWidth - ThumbWidth - ThumbPadding) or ThumbPadding
@@ -326,6 +351,7 @@ function Toggle.New(Value, Icon, IconSize, Parent, Callback, NewElement, Config)
 		end
 
 		CleanupDrag(false)
+		activeOwnerToken = ownerToken
 		isThisDragging = true
 
 		dragConnection = UserInputService.InputChanged:Connect(function(inputChanged)
